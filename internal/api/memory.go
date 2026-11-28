@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,6 +121,14 @@ func (h *memoryHandlers) query(w http.ResponseWriter, r *http.Request) {
 	mq := memory.Query{
 		Text: q.Get("q"), Branch: q.Get("branch"), Agent: q.Get("agent"), SourcePrefix: q.Get("source"),
 		Status: q.Get("status"), Limit: queryInt(r, "limit", 10),
+	}
+	if v := q.Get("include_superseded"); v != "" {
+		inc, err := strconv.ParseBool(v)
+		if err != nil {
+			h.s.WriteError(w, &service.BadRequest{Msg: "include_superseded must be true or false"})
+			return
+		}
+		mq.IncludeSuperseded = inc
 	}
 	for _, k := range strings.Split(q.Get("kind"), ",") {
 		if k = strings.TrimSpace(k); k != "" {

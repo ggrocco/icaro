@@ -582,13 +582,14 @@ icaro memory query [TEXT...] [flags]
 ```
 
 ```text
-      --agent string    filter by agent
-      --branch string   this branch plus project-wide memories
-      --kind strings    filter by kind (repeatable)
-      --limit int       maximum results (default 10)
-      --since string    only newer than a duration (24h) or RFC 3339 time
-      --source string   source prefix (e.g. internal/api/)
-      --status string   handoff status: pending | accepted
+      --agent string         filter by agent
+      --branch string        this branch plus project-wide memories
+      --include-superseded   also list memories a newer memory supersedes
+      --kind strings         filter by kind (repeatable)
+      --limit int            maximum results (default 10)
+      --since string         only newer than a duration (24h) or RFC 3339 time
+      --source string        source prefix (e.g. internal/api/)
+      --status string        handoff status: pending | accepted
 ```
 
 ## `icaro memory show`

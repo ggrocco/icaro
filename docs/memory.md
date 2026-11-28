@@ -8,6 +8,21 @@
 - Every read and write is bound to one project, taken from the caller's identity: the session for agents in containers, the `--project` directory for host CLIs. Tool arguments never choose the project; an MCP call that passes `project_id` is rejected.
 - Writes are stamped with branch, worktree, agent, session, origin (`agent`, `cli`, `api`, `ingest`, `import:<format>`) and time. Every memory returned carries `source`, `link`, `created_at` and `scope`.
 - A memory may have a TTL (`ttl_seconds`, `--ttl`); expired memories are hidden at once and purged by the daemon. `icaro doctor` reports and purges stragglers.
+- A write may **supersede** an earlier memory (`supersedes`, `--supersedes`). While the newer memory is live, queries and the pending-handoff list leave the earlier one out. `include_superseded` (`--include-superseded`) returns it too, with `superseded_by` set. Provenance (`memory_provenance`, `icaro memory show`) always lists `superseded_by`: the live memories that replace it, oldest first. Removing every successor, or letting it expire, brings the earlier memory back. `icaro memory ingest` and other listings by origin are not affected.
+
+## Secrets
+
+Memory is shared with every session of the project, whatever that session's egress allowlist, so it must not hold credentials ([03-security](../blueprint/docs/03-security.md), [ADR 0004](../blueprint/docs/adr/0004-memory-mcp.md#amendment-secrets-and-supersession)).
+
+- A write (`memory_write`, `POST /api/v1/memory`, `icaro memory write`) is **refused** when its title, body, source or metadata contains:
+  - the value of a secret in Ícaro's secret store (6 characters or more);
+  - a well-known token format (GitHub, GitLab, Slack, OpenAI/Anthropic, Linear, Sentry, AWS access key ids, Stripe keys, `Bearer`/`Basic` values, PEM private keys);
+  - a credential assigned to a secret-named key, such as `GH_TOKEN=…`, `export DB_PASSWORD="…"`, `password: …` or `"api_key": "…"`, or a metadata key named like one.
+
+  The error says where (`body line 3`, `metadata key "auth.token"`) and what (`a GitHub token`), never the value; over HTTP it is a 400. Record where the secret is kept instead: its name in the secret store, the file, or the variable.
+- References, placeholders and prose are fine: `GH_TOKEN=$GH_TOKEN`, `${{ secrets.NPM }}`, `<your key>`, `***`, `Token: rotated weekly`.
+- If the secret store cannot be read, writes fail rather than go unchecked.
+- Imports (`icaro memory import`) and the assistant's distilled memories are batch writes, so they **redact** with the same rules instead of refusing.
 
 ## Kinds
 
@@ -45,8 +60,8 @@ For agents without MCP. Over the daemon socket no token is needed; over TCP send
 | Method and path | Body / query | Result |
 |---|---|---|
 | `POST /api/v1/memory` | `{project, kind, title, body?, source?, source_line?, ttl_seconds?, supersedes?, metadata?, branch?, worktree?, agent?, session_id?}` | the memory (201) |
-| `GET /api/v1/memory` | `project, q?, kind? (comma list), branch?, agent?, since? (RFC 3339), source? (prefix), status?, limit?` | `{scope, count, results, timestamp}` |
-| `GET /api/v1/memory/{id}` | `project` | provenance with edges |
+| `GET /api/v1/memory` | `project, q?, kind? (comma list), branch?, agent?, since? (RFC 3339), source? (prefix), status?, limit?, include_superseded? (true/false)` | `{scope, count, results, timestamp}` |
+| `GET /api/v1/memory/{id}` | `project` | provenance with edges and `superseded_by` |
 | `GET /api/v1/memory/handoffs` | `project, branch?` | pending handoffs |
 | `POST /api/v1/memory/{id}/accept` | `{project, agent?, session_id?}` | the accepted handoff |
 | `POST /api/v1/memory/ingest` | `{path, project?, commits?}` | `{project, report}` |
@@ -57,9 +72,9 @@ Memories of another project answer 404.
 ## CLI fallback
 
 ```sh
-icaro memory write --kind decision --title "Use SQLite" --body "single writer"   # --ttl 72h, --source, --agent
-icaro memory query sqlite --kind decision --since 24h                           # --branch --source --status --limit --json
-icaro memory show <id>
+icaro memory write --kind decision --title "Use SQLite" --body "single writer"   # --ttl 72h, --source, --agent, --supersedes ID
+icaro memory query sqlite --kind decision --since 24h                           # --branch --source --status --limit --include-superseded --json
+icaro memory show <id>               # provenance, edges, superseded by
 icaro memory handoff list            # --branch
 icaro memory handoff accept <id>     # --agent
 icaro memory ingest [PATH]           # --commits N (default 200, -1 none)

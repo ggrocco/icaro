@@ -8,6 +8,7 @@
 4. A Slack/email/DNS token exposed in a log or a world-readable file.
 5. A duplicate process competing for Docker, the DB, or previews.
 6. A malicious integration pack templating a stored credential into an attacker-controlled URL, or an action URL targeting the daemon/LAN (SSRF).
+7. An agent writing a secret it read into shared project memory, which other sessions of the project read whatever their egress.
 
 ## Mandatory policies
 
@@ -40,6 +41,7 @@
 - Secrets in the macOS keychain / Linux secret store when available; fallback to an encrypted `0600` file only after an explicit password.
 - Logs: a secret redactor for every known secret value (6+ characters), known patterns, and structured records, covering HTTP response bodies from integration actions; never log the full env.
 - MCP surface (architecture §10): same auth as the API; no tool returns a secret value; no destructive tools in v1.
+- **Project memory holds no secrets** ([ADR 0004](adr/0004-memory-mcp.md#amendment-secrets-and-supersession)). Memory is served to every session of the project, whatever its egress, so a write is refused when it holds the value of a stored secret, a well-known token format, or a credential assigned to a secret-named key. The error names where and what, never the value. A write that cannot be checked is refused. Distilled and imported memories are redacted with the same rules; ingest skips and redacts as before. A memory that a live memory supersedes is hidden from queries, so a replaced decision or handoff is not served as current.
 - **Agent steps run only under profiles the operator lists** ([ADR 0037](adr/0037-agent-steps.md)). `workflows.agent_profiles` is empty by default and is the boundary: a workflow cannot choose any other profile, and validation refuses an unlisted one. Each attempt gets a fresh home layer over the profile's seed, discarded when it ends, and the profile's own egress allowlist (never `workflows.profile`'s); with `inject` the CLI gets a capability token, not the key. The prompt cannot read `secrets`, the stream is capped, parsed as untrusted input and redacted into the log, and the image is pinned by digest for the run. A prompt fed by an integration trigger is treated as untrusted: validation warns, and the agent can reach only its allowlist, its workspace, its home layer and its memory scope, with no daemon API.
 - **The workflow assistant writes nothing on its own** ([ADR 0035](adr/0035-workflow-assistant-chat.md)). An `assist` session's socket serves the read-only authoring tools to a read-only caller, plus `propose_workflow` (a draft only the person applies) and `run_workflow`, which starts nothing until a person approves it over the authenticated API. The tool set comes from the session's kind, server-side. The CLI runs with the `icaro` server as its only MCP server and its built-in shell, file and web tools denied. Its stream and log are capped, parsed as untrusted input and secret-redacted as written. Ícaro runs the vendor's CLI under the profile's login and never reads that login itself.
 

@@ -173,7 +173,7 @@ Do not copy Graphify or ai-memory as a core dependency. Integrate via adapters/i
 - query with FTS plus filters;
 - read provenance.
 
-Scope is enforced server-side from the session identity. Deterministic ingest runs without the agent. Non-MCP agents use a documented HTTP/CLI fallback. How the MCP endpoint reaches the agent inside its container is feasibility spike S3.
+Scope is enforced server-side from the session identity. A write that holds a secret is refused, and a memory another one supersedes is hidden from queries unless asked for. Deterministic ingest runs without the agent. Non-MCP agents use a documented HTTP/CLI fallback. How the MCP endpoint reaches the agent inside its container is feasibility spike S3.
 
 Handoffs only help if agents use them. Each agent session gets a short, configurable preamble telling it to accept a pending handoff before starting and to leave one when done.
 
