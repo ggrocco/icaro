@@ -25,6 +25,9 @@ type ReportOptions struct {
 	LimitUSD float64
 	// Now is the clock; zero means time.Now.
 	Now time.Time
+	// InjectProfiles lists the profiles that inject an API key
+	// (profiles.<name>.inject); only their CLI cost figures are shown.
+	InjectProfiles map[string]bool
 	// Store, when set, supplies saved snapshots for rows whose transcript
 	// is gone (MergeSnapshots). BuildReport only reads it.
 	Store *store.Store
@@ -47,8 +50,9 @@ type BadOption struct{ Msg string }
 func (e *BadOption) Error() string { return e.Msg }
 
 // BuildReport collects the Claude Code transcripts under opts.Roots (and,
-// with a Store, the usage workflow agent steps recorded) and
-// fills in stored snapshots for rows whose transcript is gone. Provider
+// with a Store, the usage workflow agent steps and assistant chats
+// recorded, whose own transcripts it then skips) and fills in stored
+// snapshots for rows whose transcript is gone. Provider
 // and snapshot failures become unavailable rows, as in Collect; only a
 // bad option is an error.
 func BuildReport(ctx context.Context, opts ReportOptions) (*Report, error) {
@@ -68,9 +72,14 @@ func BuildReport(ctx context.Context, opts ReportOptions) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	providers := []Provider{&ClaudeCode{Roots: opts.Roots}}
+	cc := &ClaudeCode{Roots: opts.Roots}
+	providers := []Provider{cc}
 	if opts.Store != nil {
-		providers = append(providers, &AgentSteps{Store: opts.Store})
+		// The database records agent steps' and assistant chats' usage, so
+		// their session layers' transcripts are not counted again.
+		cc.SkipSession = recordedSessions(ctx, opts.Store)
+		providers = append(providers, &AgentSteps{Store: opts.Store, Inject: opts.InjectProfiles},
+			&AssistantChats{Store: opts.Store, Inject: opts.InjectProfiles})
 	}
 	recs := Collect(ctx, providers, since, loc)
 	if opts.Store != nil {

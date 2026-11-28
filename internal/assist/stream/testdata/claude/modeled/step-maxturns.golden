@@ -31,5 +31,9 @@
     }
   ],
   "dropped": 0,
-  "terminal": "error"
+  "terminal": "error",
+  "usage": {
+    "input": 900,
+    "output": 40
+  }
 }

@@ -57,5 +57,12 @@
     }
   ],
   "dropped": 0,
-  "terminal": "done"
+  "terminal": "done",
+  "usage": {
+    "input": 2400,
+    "output": 310,
+    "cache_read": 800,
+    "cache_write": 120,
+    "cost_usd": 0.0421
+  }
 }

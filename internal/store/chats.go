@@ -51,8 +51,9 @@ type ChatMessage struct {
 	OutputTokens int64
 	CacheRead    int64
 	CacheWrite   int64
-	// CostMicro is the CLI's own cost figure in millionths of a dollar
-	// (API-key profiles only; an estimate).
+	// CostMicro is the CLI's own cost figure in millionths of a dollar,
+	// an estimate; stored for every profile, shown only for profiles that
+	// inject an API key (ADR 0022).
 	CostMicro  int64
 	LogOffset  int64
 	ResetAt    *time.Time
@@ -447,4 +448,37 @@ func (s *Store) ExpireChatApprovals(ctx context.Context) (int, error) {
 func (s *Store) SetChatApprovalResult(ctx context.Context, id, result string) error {
 	res, err := s.exec(ctx, `UPDATE chat_approvals SET result = ? WHERE id = ?`, result, id)
 	return wrote(res, err)
+}
+
+// ChatUsage is one assistant turn's token usage (ADR 0035), with its
+// chat's profile and workflow.
+type ChatUsage struct {
+	ChatID, Profile, Workflow                       string
+	CreatedAt                                       time.Time
+	Input, Output, CacheRead, CacheWrite, CostMicro int64
+}
+
+// ListChatUsage returns the assistant turns that recorded token usage and
+// were created at or after since, oldest first.
+func (s *Store) ListChatUsage(ctx context.Context, since time.Time) ([]*ChatUsage, error) {
+	rows, err := s.query(ctx, `SELECT m.chat_id, c.profile, c.workflow, m.created_at,
+		m.input_tokens, m.output_tokens, m.cache_read, m.cache_write, m.cost_micro
+		FROM chat_messages m JOIN chats c ON c.id = m.chat_id
+		WHERE m.role = ? AND m.created_at >= ? AND m.input_tokens + m.output_tokens + m.cache_read + m.cache_write > 0
+		ORDER BY m.created_at, m.chat_id, m.seq`, RoleAssistant, ts(since))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*ChatUsage
+	for rows.Next() {
+		var u ChatUsage
+		var created string
+		if err := rows.Scan(&u.ChatID, &u.Profile, &u.Workflow, &created, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &u.CostMicro); err != nil {
+			return nil, err
+		}
+		u.CreatedAt = parseTS(created)
+		out = append(out, &u)
+	}
+	return out, rows.Err()
 }

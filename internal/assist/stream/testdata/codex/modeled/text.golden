@@ -21,5 +21,10 @@
     }
   ],
   "dropped": 0,
-  "terminal": "done"
+  "terminal": "done",
+  "usage": {
+    "input": 2400,
+    "output": 12,
+    "cache_read": 2000
+  }
 }

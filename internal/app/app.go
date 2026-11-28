@@ -293,7 +293,8 @@ type CheckFactory func(ctx context.Context, cfg *config.Config, st *store.Store,
 func AgentOptions(cfg *config.Config) *workflow.AgentOptions {
 	o := &workflow.AgentOptions{Profiles: []workflow.AgentProfile{}}
 	for _, name := range cfg.Workflows.AgentProfiles {
-		o.Profiles = append(o.Profiles, workflow.AgentProfile{Name: name, Agent: cfg.Profiles[name].Agent})
+		p := cfg.Profiles[name]
+		o.Profiles = append(o.Profiles, workflow.AgentProfile{Name: name, Agent: p.Agent, Inject: len(p.Inject) > 0})
 	}
 	return o
 }

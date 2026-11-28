@@ -47,6 +47,11 @@ func TestClaudeCodeTranscripts(t *testing.T) {
 	if opus == nil || opus.Day != "2025-03-01" || *opus.CostUSD != 5 {
 		t.Fatalf("opus: %+v", opus)
 	}
+	// A later 4.x is priced as itself ($5/MTok input), not as the
+	// claude-opus-4 prefix ($15) it starts with.
+	if o46 := find(recs, "profile:claude", "claude-opus-4-6"); o46 == nil || o46.CostUSD == nil || *o46.CostUSD != 5 {
+		t.Fatalf("opus 4.6: %+v", o46)
+	}
 	future := find(recs, "profile:claude", "claude-future-9")
 	if future == nil || future.CostUSD != nil {
 		t.Fatalf("unpriced model must have no cost: %+v", future)
@@ -117,12 +122,6 @@ func TestAlerts(t *testing.T) {
 	}
 	if l, _ := Location("Local"); l != time.Local {
 		t.Fatal("local")
-	}
-	if _, ok := PriceFor("claude-opus-4-1-2025"); !ok {
-		t.Fatal("prefix")
-	}
-	if p, _ := PriceFor("claude-opus-4-5-x"); p.Input != 5 {
-		t.Fatal("longest prefix wins")
 	}
 }
 
