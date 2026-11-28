@@ -1,0 +1,73 @@
+# Phase 20 — Browser desktop and microVM sessions
+
+**Objective:** an agent session can run in a small Linux microVM with a light desktop, Google Chrome and its drivers, the popular agent CLIs and asdf. Agents drive the browser over MCP, and a person can watch or take over through the web UI. As decided in [ADR 0042](../adr/0042-microvm-runtime.md) and [ADR 0044](../adr/0044-session-desktop.md).
+
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Phase 1 (profiles and images), ADR 0029's runtime seam, and [Phase 21](21-vault.md) for logins.
+
+The phase is built in three parts, each with its own exit:
+- **Part A:** the image and the agent catalog.
+- **Part B:** the desktop facet and the viewer.
+- **Part C:** the Kata runtime, which starts after spike S14.
+
+## Spike S14 — Kata under Docker
+
+Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
+
+- [ ] `docker run --runtime io.containerd.kata.v2` starts a container with the session baseline: the read-only root, the tmpfs mounts, seccomp, no capabilities, the limits.
+- [ ] The worktree bind mount, the `.git` read-only mounts and the overlay home volume work over virtiofs; if the overlay volume does not, copy mode does.
+- [ ] A container on the profile's internal network reaches `icaro-egress` and nothing else.
+- [ ] Confirm that a bind-mounted host Unix socket cannot be connected from the guest, so the memory MCP needs the relay.
+- [ ] `uname -r` inside differs from the host's.
+- [ ] Record what works, with versions, in ADR 0042.
+
+## Deliverables
+
+### Part A — image and agents
+
+- [ ] `@google/gemini-cli`, pinned, in the base image's `INSTALL_AGENTS`.
+- [ ] `images/agent-browser/Dockerfile`, built `FROM` the base image, with:
+  - Chrome stable from Google's signed repository on amd64, with the key fingerprint checked, or Debian's Chromium on arm64;
+  - `chromedriver` from Chrome for Testing, checksum verified;
+  - pinned `playwright` and `@playwright/mcp`, with no browser download;
+  - Xvfb, openbox, xterm, x11vnc and fonts;
+  - the `icaro-desktop` launcher.
+- [ ] `make image-browser` and a release job beside the base image's.
+- [ ] A `gemini` entry in the agent catalog: run, login, and MCP configuration in `~/.gemini/settings.json`.
+
+### Part B — desktop facet and viewer
+
+- [ ] **Config.** `profiles.<name>.desktop` (`enabled`, `resolution`, `shm`), validated at load, plus a built-in `browser` profile.
+- [ ] **Container spec.** With a desktop, the spec gets the `icaro-desktop` command, `ShmSize` and `ICARO_DESKTOP` in the env. The baseline is otherwise unchanged.
+- [ ] **Agent configuration.** A desktop profile also gets a `browser` MCP server (`@playwright/mcp --cdp-endpoint http://127.0.0.1:9222`) and a preamble line about the browser and the vault.
+- [ ] **Relay.** `icaro tcp-relay HOST:PORT`, a hidden command that copies stdin and stdout to a loopback TCP port and refuses any non-loopback host.
+- [ ] **API.** `GET /api/v1/sessions/{id}/desktop` (`write`), a WebSocket bridged to `docker exec … icaro tcp-relay 127.0.0.1:5900`. Opens and closes are audited.
+- [ ] **UI.** A session desktop page using noVNC, and `icaro session desktop NAME`, which opens it.
+
+### Part C — Kata runtime (after S14)
+
+- [ ] `container.IsMicroVM`, `ICARO_MICROVM=1` and the `/etc/hosts` proxy entry.
+- [ ] **Memory MCP over the relay.**
+  - The `/mcp/` relay prefix.
+  - The per-profile daemon MCP socket.
+  - The token-to-caller resolver.
+  - `icaro mcp --url`.
+  - The proxy is started for a microVM profile even when its allowlist is empty.
+- [ ] **Doctor.** Checks for `/dev/kvm`, `kata-runtime check` and the Docker Desktop message.
+- [ ] **CI.** A `kata` job with `ICARO_TEST_RUNTIME=io.containerd.kata.v2`.
+- [ ] **Docs.** `docs/browser.md` and `docs/sessions.md` (isolation levels).
+
+## Acceptance criteria
+
+- [ ] A session of the `browser` profile reaches CDP at `127.0.0.1:9222` inside the container. Its Chrome loads an allowlisted page, and a page outside the allowlist fails.
+- [ ] Claude Code in that session lists the `browser` MCP tools and can navigate and take a snapshot.
+- [ ] The desktop page shows Chrome and accepts keyboard and mouse input. Opening it without `write` is refused. The open is audited.
+- [ ] Under Kata: the guest kernel differs from the host's; the memory tools work over the relay; a request with another session's token, or after the session stopped, is refused.
+- [ ] Doctor reports a microVM profile on a host without `/dev/kvm`.
+- [ ] Coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
+
+## Where it lives
+
+- Images: `images/agent-browser`, `images/agent-base`.
+- Config: `internal/config`; container spec and runtime classifier: `internal/container`; agent catalog: `internal/creds`.
+- Relay and viewer: `internal/cli` (`tcp-relay`), `internal/api`, `internal/session`, `web/src`.
+- MCP relay: `internal/container/egressproxy`, `internal/memory`, `internal/app`.
