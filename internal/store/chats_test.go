@@ -192,6 +192,43 @@ func TestChats(t *testing.T) {
 			t.Fatalf("all: %+v", all)
 		}
 
+		// An approved call settles with a result or an error, once; the
+		// unsettled ones are those a restart caught in between.
+		stranded := &ChatApproval{ChatID: c.ID, Tool: "run_workflow", Request: "{}", ExpiresAt: time.Now().Add(time.Minute)}
+		otherTool := &ChatApproval{ChatID: c.ID, Tool: "other_tool", Request: "{}", ExpiresAt: time.Now().Add(time.Minute)}
+		for _, a := range []*ChatApproval{stranded, otherTool} {
+			if err := s.CreateChatApproval(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DecideChatApproval(ctx, a.ID, "approved", "local", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if u, err := s.ListUnsettledChatApprovals(ctx, "run_workflow"); err != nil || len(u) != 1 || u[0].ID != stranded.ID {
+			t.Fatalf("unsettled %+v %v", u, err)
+		}
+		if err := s.FailChatApproval(ctx, stranded.ID, "the daemon restarted"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.GetChatApproval(ctx, stranded.ID); got.Error != "the daemon restarted" || got.Result != "" || got.Decision != "approved" {
+			t.Fatalf("%+v", got)
+		}
+		if err := s.FailChatApproval(ctx, stranded.ID, "again"); !errors.Is(err, ErrConflict) {
+			t.Fatalf("failed twice: %v", err)
+		}
+		if err := s.FailChatApproval(ctx, ap.ID, "x"); !errors.Is(err, ErrConflict) {
+			t.Fatalf("one with a result: %v", err)
+		}
+		if err := s.FailChatApproval(ctx, stale.ID, "x"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("an expired one: %v", err)
+		}
+		if err := s.FailChatApproval(ctx, "nope", "x"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		if u, err := s.ListUnsettledChatApprovals(ctx, "run_workflow"); err != nil || len(u) != 0 {
+			t.Fatalf("still unsettled %+v %v", u, err)
+		}
+
 		// Delete removes the children too.
 		if err := s.DeleteChat(ctx, c.ID); err != nil {
 			t.Fatal(err)
@@ -244,5 +281,11 @@ func TestChatsClosedStore(t *testing.T) {
 	}
 	if _, err := s.ExpireChatApprovals(ctx); err == nil {
 		t.Error("expire")
+	}
+	if _, err := s.ListUnsettledChatApprovals(ctx, "run_workflow"); err == nil {
+		t.Error("unsettled")
+	}
+	if err := s.FailChatApproval(ctx, "a", "x"); err == nil {
+		t.Error("fail")
 	}
 }
