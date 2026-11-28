@@ -29,6 +29,8 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"Workflow assistant unavailable":                   "workflow assistant",
 	"Agent step profile not ready":                     "agent steps",
 	"Memory distiller model unverified or unreachable": "memory distiller",
+	"A microVM profile on a host without a usable `/dev/kvm`, or `kata-runtime check` failing": "container runtimes",
+	"Vault entry with no grant": "vault grants",
 }
 
 func TestDoctorCoversSecurityTable(t *testing.T) {

@@ -168,7 +168,7 @@ func TestNewWiresEveryArea(t *testing.T) {
 
 	if a.Store == nil || a.Key == nil || a.Docker == nil || a.Secrets == nil || a.Sessions == nil ||
 		a.Egress == nil || a.Images == nil || a.Homes == nil || a.Service == nil || a.API == nil ||
-		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil {
+		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Vault == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil {
 		t.Fatalf("an area is not wired: %+v", a)
 	}
 	if a.KeyInfo.Backend == "" {
@@ -185,7 +185,7 @@ func TestNewWiresEveryArea(t *testing.T) {
 		t.Error("no handler")
 	}
 	names := strings.Join(checkNames(a.Checks()), ",")
-	for _, want := range []string{"docker", "database migrations", "master key", "memory socket path", "orphaned sessions", "pinned images", "preview proxy network"} {
+	for _, want := range []string{"docker", "database migrations", "master key", "memory socket path", "orphaned sessions", "pinned images", "preview proxy network", "vault grants"} {
 		if !strings.Contains(names, want) {
 			t.Errorf("check %q missing from %s", want, names)
 		}

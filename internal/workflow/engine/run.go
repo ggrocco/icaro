@@ -279,6 +279,15 @@ func (rx *runExec) prepare(ctx context.Context) error {
 			}
 		}
 	}
+	// A resolver that also knows other values to hide (the vault's,
+	// ADR 0043) adds them; duplicates are harmless.
+	if vl, ok := e.d.Secrets.(valueLister); ok {
+		more, err := vl.Values(ctx)
+		if err != nil {
+			return fmt.Errorf("list values to redact: %w", err)
+		}
+		values = append(values, more...)
+	}
 	rx.redact = logs.NewRedactor(values)
 
 	if err := rx.pinAgentImages(ctx); err != nil {
@@ -529,4 +538,9 @@ func (rx *runExec) settle(ctx context.Context, row *store.StepRun, status, msg s
 		rx.e.log.Error("persist step", "run", rx.run.ID, "step", row.StepID, "err", err)
 	}
 	rx.e.publish(events.Event{Type: events.TypeStep, RunID: rx.run.ID, Step: row.StepID, Status: status})
+}
+
+// valueLister is a SecretResolver that also lists every value to redact.
+type valueLister interface {
+	Values(ctx context.Context) ([]string, error)
 }

@@ -49,6 +49,14 @@ type Config struct {
 	Integrations map[string]IntegrationConfig `yaml:"integrations"`
 	Usage        UsageConfig                  `yaml:"usage"`
 	Update       UpdateConfig                 `yaml:"update"`
+	Vault        VaultConfig                  `yaml:"vault"`
+}
+
+// VaultConfig tunes the vault (ADR 0043).
+type VaultConfig struct {
+	// AuditRetention prunes audit rows older than this, once an hour.
+	// Zero (the default) keeps the audit trail forever.
+	AuditRetention time.Duration `yaml:"audit_retention"`
 }
 
 // DaemonConfig controls `icaro serve` and how clients reach it.
@@ -468,6 +476,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Home == "" {
 		errs = append(errs, errors.New("home is required"))
+	}
+	if c.Vault.AuditRetention < 0 {
+		errs = append(errs, errors.New("vault.audit_retention must not be negative (0 keeps the audit forever)"))
 	}
 	switch c.Database.Driver {
 	case "sqlite", "postgres":

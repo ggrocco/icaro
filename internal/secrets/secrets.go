@@ -42,6 +42,17 @@ type Info struct {
 type Store struct {
 	db  *store.Store
 	key *crypto.Key
+	// redact are more sources of values to redact, such as the vault's
+	// (ADR 0043). They are added while the daemon is wired, before
+	// anything reads Values.
+	redact []func(context.Context) ([]string, error)
+}
+
+// AddRedactionSource makes Values also return fn's values, so every
+// redactor built from the secret store also hides them. Call it only while
+// wiring, before serving.
+func (s *Store) AddRedactionSource(fn func(context.Context) ([]string, error)) {
+	s.redact = append(s.redact, fn)
 }
 
 // New returns a Store.
@@ -214,7 +225,15 @@ func (s *Store) Values(ctx context.Context) ([]string, error) {
 			out = append(out, string(plain))
 		}
 	}
-	return out, nil
+	// A failing source still returns every other value with the error:
+	// callers that redact on a best-effort basis must not lose the rest.
+	var errs []error
+	for _, fn := range s.redact {
+		more, err := fn(ctx)
+		errs = append(errs, err)
+		out = append(out, more...)
+	}
+	return out, errors.Join(errs...)
 }
 
 func orEmpty(s []string) []string {

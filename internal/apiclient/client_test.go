@@ -189,6 +189,18 @@ func TestEndpoints(t *testing.T) {
 		{"Do", func(ctx context.Context, c *Client) error {
 			return c.Do(ctx, "PATCH", "/x", map[string]int{"a": 1}, nil)
 		}, "PATCH", "/x", `{"a":1}`},
+		{"ListVault", func(ctx context.Context, c *Client) error { _, err := c.ListVault(ctx); return err }, "GET", "/api/v1/vault", ""},
+		{"SetVault", func(ctx context.Context, c *Client) error {
+			return c.SetVault(ctx, "a b", VaultEntry{Kind: "login", Fields: map[string]string{"password": "p"}})
+		}, "PUT", "/api/v1/vault/a%20b", `{"kind":"login","fields":{"password":"p"}}`},
+		{"DeleteVault", func(ctx context.Context, c *Client) error { return c.DeleteVault(ctx, "gh") }, "DELETE", "/api/v1/vault/gh", ""},
+		{"GrantVault", func(ctx context.Context, c *Client) error { return c.GrantVault(ctx, "gh", "browser", "/src", true) }, "PUT", "/api/v1/vault/gh/grants", `{"profile":"browser","project":"/src"}`},
+		{"RevokeVault", func(ctx context.Context, c *Client) error { return c.GrantVault(ctx, "gh", "browser", "", false) }, "DELETE", "/api/v1/vault/gh/grants", `{"profile":"browser","project":""}`},
+		{"VaultAudit", func(ctx context.Context, c *Client) error { _, err := c.VaultAudit(ctx, VaultAuditQuery{}); return err }, "GET", "/api/v1/vault/audit", ""},
+		{"VaultAuditFiltered", func(ctx context.Context, c *Client) error {
+			_, err := c.VaultAudit(ctx, VaultAuditQuery{Entry: "gh", Session: "s1", Action: "get", Since: since, Limit: 5})
+			return err
+		}, "GET", "/api/v1/vault/audit?action=get&entry=gh&limit=5&session=s1&since=2026-01-02T02%3A04%3A05Z", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
