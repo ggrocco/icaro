@@ -39,7 +39,7 @@ URLs look like `http://<slug>.localhost:8780`. `*.localhost` resolves to loopbac
 
 ## Hot reload
 
-Code changes reach the dev server through the bind mount, and reloading is the app's job. Ícaro restarts a preview only when its configuration changes: the compose files, `.env`, `Dockerfile` or a known lockfile. On macOS, Docker Desktop does not deliver file events into containers reliably, so Ícaro sets `CHOKIDAR_USEPOLLING=true` and `WATCHPACK_POLLING=true` on the routed service. Configure polling in other watchers too, for example Vite's `server.watch.usePolling`.
+Code changes reach the dev server through the bind mount, and reloading is the app's job. Ícaro restarts a preview only when its configuration changes: the compose files, `.env`, `Dockerfile` or a known lockfile. It reads those files only if they are regular files of at most 64 MiB inside the worktree. A symlink that leads out of the worktree, a FIFO or a device is refused: the watcher leaves that worktree out, and `icaro preview add` fails with the file's name. Symlinks that stay inside the worktree are fine. On macOS, Docker Desktop does not deliver file events into containers reliably, so Ícaro sets `CHOKIDAR_USEPOLLING=true` and `WATCHPACK_POLLING=true` on the routed service. Configure polling in other watchers too, for example Vite's `server.watch.usePolling`.
 
 ## The compose lint
 

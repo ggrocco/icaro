@@ -787,7 +787,7 @@ steps:
 	if v := f.outputs(run.ID, "writes")["report"]; v != "report" {
 		t.Fatalf("file capture %v %s", v, f.dump(run.ID))
 	}
-	want := map[string]string{"escapes": "outside /workspace", "missing-key": "output.json has no nope", "bad-json": "not a JSON object", "big": "exceeds"}
+	want := map[string]string{"escapes": "file escape: path escapes from parent", "missing-key": "output.json has no nope", "bad-json": "not a JSON object", "big": "exceeds"}
 	for id, msg := range want {
 		if r := f.step(run.ID, id); r.Status != store.StepFailed || !strings.Contains(r.Error, msg) {
 			t.Fatalf("%s: %+v", id, r)

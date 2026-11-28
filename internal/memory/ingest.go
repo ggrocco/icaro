@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"icaro/internal/safefile"
 	"icaro/internal/store"
 )
 
@@ -144,7 +145,9 @@ func (e *Engine) Ingest(ctx context.Context, scope Scope, root string, opts Inge
 	}
 
 	// Reads go through an os.Root so a symlink swapped in during the walk
-	// cannot escape the ingested tree.
+	// cannot escape the ingested tree, and through safefile so a FIFO or
+	// a file that grew past the cap after the walk saw it is skipped, not
+	// read (the tree may be an agent's worktree).
 	fsRoot, err := os.OpenRoot(abs)
 	if err != nil {
 		return nil, err
@@ -185,7 +188,7 @@ func (e *Engine) Ingest(ctx context.Context, scope Scope, root string, opts Inge
 			rep.Skipped++
 			return nil
 		}
-		content, err := fsRoot.ReadFile(filepath.FromSlash(inRoot))
+		content, err := safefile.ReadFile(fsRoot, filepath.FromSlash(inRoot), opts.MaxFileSize)
 		if err != nil || isBinary(content) {
 			rep.Skipped++
 			return nil

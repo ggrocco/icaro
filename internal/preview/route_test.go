@@ -1,6 +1,8 @@
 package preview
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -145,5 +147,25 @@ func TestConfigHashIgnoresCodeEdits(t *testing.T) {
 		if after, _ := ConfigHash(dir); after == before {
 			t.Fatalf("%s did not change the hash", f)
 		}
+	}
+}
+
+// The hash is persisted with each preview and compared after an upgrade,
+// so its input format must not change: name NUL content NUL for each
+// present file, in name order.
+func TestConfigHashFormatIsStable(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "compose.yaml", "services: {web: {image: x}}\n")
+	write(t, dir, ".env", "")
+	got, err := ConfigHash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(".env\x00\x00compose.yaml\x00services: {web: {image: x}}\n\x00"))
+	if want := hex.EncodeToString(sum[:])[:16]; got != want {
+		t.Fatalf("hash %s, want %s", got, want)
+	}
+	if _, err := ConfigHash(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("a missing worktree is an error")
 	}
 }

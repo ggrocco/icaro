@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"icaro/internal/paths"
+	"icaro/internal/safefile"
 	"icaro/internal/store"
 )
 
@@ -391,7 +392,9 @@ func (m *Manager) loadProject(ctx context.Context, dir string, files []string) (
 	}
 	var p *Project
 	for _, f := range files {
-		raw, err := os.ReadFile(f)
+		// The compose files are in the agent's worktree: read them as
+		// ConfigHash does.
+		raw, err := safefile.ReadFileIn(filepath.Dir(f), filepath.Base(f), maxConfigFileSize)
 		if err != nil {
 			return nil, err
 		}
