@@ -235,3 +235,32 @@ Exposing these tools *inside* agent containers, so a running agent can invoke or
   - `run_workflow`, gated on a person's approval.
 
   It works on a subscription login with no API key, because Ícaro only runs the vendor's CLI.
+
+## 11. Bots and computers
+
+*Proposed in [ADR 0043](adr/0043-bots.md) to [ADR 0048](adr/0048-live-view-and-takeover.md). Nothing here is built yet. [Phases 20–22](04-roadmap.md#dependencies) implement it once the ADRs are accepted.*
+
+A **bot** is a persistent agent identity: a name, standing instructions, a conversation that continues across days, its own files and memory, and optionally its own computer with a browser. Bots sit beside coding sessions and reuse the same spine. A bot runs in a session of kind `bot`, which has no worktree facet.
+
+```text
+bot (bots table: name, profile, instructions, computer, status)
+  ├── inbox      bot_messages + bot_deliveries; origin per message; one turn at a time (ADR 0044)
+  ├── bot session  long-lived agent container under a listed profile; kept home layer; /workspace (ADR 0043)
+  │     └── MCP socket: memory (scope bot:<id>), bot tools, browser tools, sign_in
+  └── computer   own container: Xvfb + Openbox + Chromium, gVisor, own network + guarded egress (ADR 0045)
+        ├── driven only by the daemon over a docker-exec bridge (CDP over a pipe) (ADR 0046)
+        ├── vault entry: values typed in an isolated world, never returned (ADR 0047)
+        └── live view + takeover over the daemon's HTTP API (ADR 0048)
+```
+
+- **Who manages bots.** Only people create bots, change their profile, computer or instructions, and grant them vault logins. No MCP tool does it.
+- **How work arrives.** Work reaches a bot as a message from a person, from another bot (asynchronously, with depth and budget brakes), or from a workflow's `bot` step. Schedules and webhooks reach bots only through workflows.
+- **Authority follows the message's origin,** server-side. Text that did not come from a person is wrapped as untrusted data, cannot use vault logins unless the grant allows unattended use, and cannot leave pending handoffs in memory.
+- **Isolation.** A bot's computer shares nothing with other bots or with the bot's own agent container:
+  - its own network and egress proxy, which refuses private and metadata addresses after resolving;
+  - its own browser profile on a per-bot volume;
+  - no listening port;
+  - no credentials.
+
+  The agent drives it only through the daemon's browser tools, which return accessibility snapshots wrapped as untrusted data, check every action, and log it.
+- **Saved logins** live in the vault, sealed per item and bound to exact origins. `sign_in` checks the grant, the page and frame origins and the field kinds, then the computer types the values with focus and document checks. Values never return to the agent and are redacted everywhere. A person can watch any bot's browser and take it over through a leased, audited hold.

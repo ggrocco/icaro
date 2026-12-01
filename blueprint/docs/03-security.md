@@ -8,6 +8,8 @@
 4. A Slack/email/DNS token exposed in a log or a world-readable file.
 5. A duplicate process competing for Docker, the DB, or previews.
 6. A malicious integration pack templating a stored credential into an attacker-controlled URL, or an action URL targeting the daemon/LAN (SSRF).
+7. *(Proposed, with bots: [ADR 0045](adr/0045-computers.md), [ADR 0046](adr/0046-browser-tools.md).)* A web page a bot opens instructing the bot, or attacking its browser, to reach other bots, the host, the LAN or cloud metadata, or to act through a signed-in session.
+8. *(Proposed, with the vault: [ADR 0047](adr/0047-vault.md).)* A saved login reaching the model, a log, a frame, a URL, a lookalike site or a frame of another origin.
 
 ## Mandatory policies
 
@@ -51,6 +53,23 @@
 - **Integration credentials are host-bound.** Secrets used by `uses:` actions live in the daemon's secret store with a host allowlist the user confirms at setup. The HTTP executor refuses to attach a secret to a request whose host is outside that binding — a malicious pack update gets a refusal, not the token. These secrets never enter a container.
 - **HTTP action executor:** private-range URLs (localhost, link-local, RFC 1918) blocked by default; self-hosted services need a per-integration user opt-in that a pack cannot grant itself.
 - `icaro integration add` shows the pack's complete permission summary (hosts, auth kinds) before activation — complete because manifests execute no code.
+
+**Bots, computers and the vault** *(proposed: [ADR 0043](adr/0043-bots.md)–[ADR 0048](adr/0048-live-view-and-takeover.md); these become mandatory when the ADRs are accepted)*
+
+- **Who manages bots and grants.** Bots run only under profiles listed in `bots.profiles`, empty by default. Only people create bots, change a bot's profile, computer or instructions, and grant vault logins. No MCP tool can, including for the bot itself.
+- **Authority follows a message's origin,** server-side. Text from another bot or a workflow is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory.
+- **A computer** runs under the full container baseline. On Linux it runs on gVisor unless the operator sets `runc`, which doctor reports.
+  - It sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry.
+  - It listens on no port.
+  - It holds no profile home, `inject` token, worktree or secret.
+  - Its browser profile belongs to one bot.
+- **The agent never holds a browser connection.** The daemon drives the browser over a `docker exec` stdio bridge. Every tool result is untrusted data with secret-like URL parameters redacted. There is no page-script (`evaluate`) tool.
+- **Vault values are sealed per item.** The associated data binds each item to its id and exact origins.
+  - Values are never returned by any API or MCP tool, except an `admin`-scope, logged display to a person.
+  - They are typed only by the computer, into fields of the right kind, whose frame and form origins match the grant.
+  - Each use is claimed once. A use interrupted after the first character is `uncertain` and never replayed.
+  - URLs carrying a value are blocked, every encoded form of a value is redacted, and captures are refused while a value is visible.
+- **A takeover is a leased hold.** It refuses every agent tool on the tab. Its input needs the lease, the UI cookie, the CSRF header and `write` scope. Frames are withheld during a vault entry.
 
 **Operations**
 

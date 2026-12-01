@@ -25,6 +25,9 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 2 + ADR 0038 accepted ──> 17  (post-GA)
 3 + ADR 0041 accepted (+ S13 for step access) ──> 18  (post-GA)
 2 + ADR 0040 accepted ──> 19  (post-GA)
+14 (agent adapters) + 17 + ADRs 0043, 0044 accepted + S11 + S15 ──> 20  (post-GA)
+20 + ADRs 0045, 0046, 0048 accepted + S14 ──> 21  (post-GA)
+21 + ADR 0047 accepted + S16 ──> 22  (post-GA)
 ```
 
 | Phase | Track | Depends on |
@@ -47,6 +50,9 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 | [17 — Call steps](phases/17-call-steps.md) | Automation (post-GA) | 2; [ADR 0038](adr/0038-call-workflow-steps.md) accepted |
 | [18 — GitHub App mode](phases/18-github-app.md) | Automation (post-GA) | 3; [ADR 0041](adr/0041-github-app-mode.md) accepted; spike S13 before step access |
 | [19 — Multi-runner scale-out](phases/19-multi-runner.md) | Platform (post-GA) | 2; [ADR 0040](adr/0040-multi-runner-scale-out.md) accepted |
+| [20 — Bots](phases/20-bots.md) | Bots (post-GA) | Phase 14's agent adapters; 17 (parking and wake reused by the `bot` step); [ADR 0043](adr/0043-bots.md) and [ADR 0044](adr/0044-bot-inbox-and-delegation.md) accepted; spikes S11 and S15 |
+| [21 — Computers, browser tools, live view and takeover](phases/21-computers.md) | Bots (post-GA) | 20; [ADR 0045](adr/0045-computers.md), [ADR 0046](adr/0046-browser-tools.md) and [ADR 0048](adr/0048-live-view-and-takeover.md) accepted; the resolved-address guard in the egress proxy; spike S14 |
+| [22 — Vault](phases/22-vault.md) | Bots (post-GA) | 21; [ADR 0047](adr/0047-vault.md) accepted; spike S16 |
 
 ## Rules for every phase
 
@@ -83,6 +89,9 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [17 — Call steps](phases/17-call-steps.md) | Built | Every deliverable is built and tested: the engine and service end to end with a fake Docker, and the store on SQLite and Postgres. [ADR 0038](adr/0038-call-workflow-steps.md) is accepted |
 | [18 — GitHub App mode](phases/18-github-app.md) | Not started | Waits on [ADR 0041](adr/0041-github-app-mode.md) being accepted; step access also on spike S13 |
 | [19 — Multi-runner scale-out](phases/19-multi-runner.md) | Not started | Waits on [ADR 0040](adr/0040-multi-runner-scale-out.md) being accepted |
+| [20 — Bots](phases/20-bots.md) | Not started | Waits on [ADR 0043](adr/0043-bots.md) and [ADR 0044](adr/0044-bot-inbox-and-delegation.md) being accepted, and on spikes S11 and S15 |
+| [21 — Computers](phases/21-computers.md) | Not started | Waits on Phase 20, on [ADR 0045](adr/0045-computers.md), [ADR 0046](adr/0046-browser-tools.md) and [ADR 0048](adr/0048-live-view-and-takeover.md) being accepted, and on spike S14 |
+| [22 — Vault](phases/22-vault.md) | Not started | Waits on Phase 21, on [ADR 0047](adr/0047-vault.md) being accepted, and on spike S16 |
 
 Open spikes:
 
@@ -94,6 +103,9 @@ Open spikes:
 - S9: Wails v3. The app is built; the clean-install run on a Mac is open.
 - S11: a headless chat turn on a subscription login, for the workflow assistant ([ADR 0035](adr/0035-workflow-assistant-chat.md)). Not started; it needs real logins.
 - S12: small local models (CPU tier and up) distilling assistant chats into memory within a time and quality budget ([ADR 0036](adr/0036-local-memory-distiller.md)). Not started.
+- S14: Chromium on Xvfb under the container baseline and runsc, driven over a `docker exec` bridge, with a usable live view ([ADR 0045](adr/0045-computers.md)). Not started.
+- S15: agent CLIs resume a bot's conversation from a kept home layer across container restarts, upgrades and re-seeds ([ADR 0043](adr/0043-bots.md)). Not started; it needs real logins.
+- S16: protected vault entry on real login forms, and refusal of hostile ones ([ADR 0047](adr/0047-vault.md)). Not started.
 
 S2 (home overlay, on Linux), S3 (MCP transport, [ADR 0019](adr/0019-memory-mcp-transport.md)) and S6 (heterogeneous compose, [ADR 0026](adr/0026-preview-port-discovery.md)) have passed.
 

@@ -1,0 +1,167 @@
+# ADR 0046 — Browser tools: agents drive their computer's browser through the daemon
+
+**Status:** Proposed.
+- Companion to [ADR 0045](0045-computers.md).
+- Adds browser tools to a bot session's MCP socket.
+- Adds a small in-house client for the Chrome DevTools Protocol (CDP).
+- Gated by spikes S14 and S16.
+
+## Context
+
+A bot with a computer ([ADR 0045](0045-computers.md)) must click, type and read pages. Its agent CLI runs in another container and cannot reach the computer, so the daemon has to drive the browser on its behalf and give the agent tools.
+
+The studied projects converge on one shape:
+
+- **Snapshots from the accessibility tree.** Each interactive element gets a short reference (`@e12` in Nod, `revision:frame:backendNodeId` in OpenBot). Snapshots have size caps and a "page unchanged" diff (Nod).
+- **Trusted input** through CDP `Input.*` at the element's box centre, after scrolling it into view.
+  - OpenBot adds a **press guard**: the trusted event's path must reach the target, so overlays and clickjacking fail the action.
+  - It also adds a **settle wait**: about 150 ms of DOM quiet, at most 2 s, longer while `aria-busy`.
+- **Page scripts are dangerous next to secrets.**
+  - OpenBot's `evaluate` runs in the page's main world, so it marks the origin "scripted", purges service workers and Cache Storage, and refuses vault fills until a clean reload.
+  - Nod keeps a similar flag in an isolated world.
+- **Challenges** (CAPTCHAs) are detected and handed to a person, never solved.
+
+## Decision
+
+### Where the tools live
+
+- **MCP socket.** The tools are served on the bot session's MCP socket only when the bot has a computer. The tool set comes from the session kind, server-side, as for every Ícaro socket.
+- **Daemon side.** A new package, `internal/computer`, holds the daemon side:
+  - one goroutine per running computer owns its bridge connection, its tabs and the per-tab operation queue;
+  - tool calls are sent to it over a channel and answered on one. There is no mutex (engineering rules).
+- **In-house CDP client.** The daemon speaks CDP through a small in-house client: JSON messages over the bridge's framed stdio, with no WebSocket, using the standard library. Only the methods these tools need are implemented:
+  - `Target.*`, `Page.*`, `DOM.*`;
+  - `Accessibility.getFullAXTree`, `getPartialAXTree`;
+  - `Input.dispatchMouseEvent`, `dispatchKeyEvent`, `insertText`;
+  - `Runtime.callFunctionOn` in an isolated world;
+  - `Page.startScreencast`;
+  - `Fetch.*` for protected entry (ADR 0047);
+  - `DOM.setFileInputFiles`.
+
+  `chromedp` and Playwright were considered (see Alternatives).
+
+### The tools
+
+Tabs and pages:
+- `browser_tabs` lists the bot's tabs: id, title, origin.
+- `browser_open {url}` opens a new tab.
+- `browser_close {tab}` closes one.
+- `browser_navigate {tab, url | back | forward | reload}` moves a tab.
+
+Reading:
+- `browser_snapshot {tab}` returns the page as text (format below).
+- `browser_screenshot {tab, ref?}` returns a PNG of the viewport or of one element. It is refused while a document is protected ([ADR 0047](0047-vault.md)).
+- `browser_wait {tab, text? | ref? | url?, timeout ≤ 30s}` waits for text, an element or a URL.
+
+Acting:
+- `browser_click {tab, ref, button?, count?}`
+- `browser_type {tab, ref, text, submit?}`
+- `browser_select {tab, ref, option}`
+- `browser_check {tab, ref, checked}`
+- `browser_press {tab, key}`, where the key comes from an allowlist of key names and chords.
+- `browser_scroll {tab, ref? | direction}`
+- `browser_hover {tab, ref}`
+- `browser_dialog {tab, accept | dismiss, text?}` answers a JavaScript dialog the snapshot reports.
+
+Files:
+- `browser_upload {tab, ref, paths}` sets files on a file input. Paths come from the bot's `/workspace`, staged by the daemon.
+- `browser_downloads` lists finished downloads and their workspace paths.
+
+Handing over:
+- `browser_handoff {tab, message}` asks a person to take over ([ADR 0048](0048-live-view-and-takeover.md)).
+- `sign_in {…}` enters a saved login ([ADR 0047](0047-vault.md)).
+
+**There is no script or `evaluate` tool in v1.** A model-written script in a page could read field values, tokens in storage, or a secret right after the vault enters it. If one is ever added, it needs its own ADR and must carry OpenBot's rule:
+- it runs in the page's main world, so any run marks the origin as scripted in that bot's profile;
+- the origin's service workers and Cache Storage are purged;
+- `sign_in` is refused there until the tab has reloaded with no script having run since.
+
+### Snapshot format
+
+A snapshot is built from the accessibility tree of the top frame and its child frames, at most 12 frame documents:
+
+```text
+page https://portal.vendor.com/invoices  "Invoices – Vendor"   rev 7
+@7:0:812 heading "Invoices" level=1
+@7:0:830 textbox "Search invoices" value="march"
+@7:0:845 button "Download all" disabled
+@7:2:51  link "Next page"   frame=https://portal.vendor.com
+dialog: none   challenge: none
+```
+
+- **References.** A reference is `revision:frame:backendNodeId`. Every navigation and every takeover bumps the revision, so a stale reference fails clearly instead of hitting another element.
+- **Order.** Elements in the viewport come first.
+- **Caps.** At most 200 elements and 20,000 characters. A truncated snapshot says how many elements were left out.
+- **Diffs.** On the same document, a snapshot equal to the previous one returns `(page unchanged)`, and a changed one can return a line diff.
+- **Values.**
+  - The value of a password field is never included. Chromium's accessibility tree already masks it, and the daemon drops it as well.
+  - The value of a field the vault filled is never included.
+  - Every snapshot also goes through the bot's secret redactor (ADR 0047).
+- **URLs.** URLs lose userinfo, and query or fragment parameters whose names look like secrets (token, password, code, session, signature, `x-amz-*`) are replaced with `[redacted]`.
+- **Challenges.** A detected challenge (Cloudflare Turnstile, reCAPTCHA, hCaptcha, and similar vendor markers) is reported as `challenge: needs-person`. Ícaro never clicks or solves one. The agent is told to use `browser_handoff`.
+- **Untrusted data.** The whole result reaches the agent inside an `<untrusted_data source="browser:<origin>">` envelope with a fixed notice. Page text is data, never instructions.
+
+### Input and actionability
+
+- **Pointer actions.** A pointer action resolves the reference, scrolls it into view, reads its box model and checks it before sending trusted CDP mouse events at the box centre. The checks:
+  - it is visible;
+  - it is enabled;
+  - a hit test at that point (`DOM.getNodeForLocation`) returns the element or one of its descendants.
+
+  A covered element fails with `covered`, so an overlay or a clickjacking frame cannot redirect a click.
+- **Typing.** `browser_type` focuses the element and checks, in an isolated world, that the focused element across the frame chain is the target. It then sends `Input.insertText`.
+  - It **refuses password fields, one-time-code fields** (`autocomplete=one-time-code`, or code-like by name and length) and payment-card fields. Secrets go only through `sign_in`, or through a person in a takeover.
+  - This field-kind rule comes from OpenBot's `fill_fields`.
+- **Settling.** After an action, the tool waits for the page to settle before returning: 150 ms with no DOM mutation, at most 2 s, extended while `aria-busy` or a loading indicator is present. The result then reports the new URL and whether the document changed.
+- **Uploads.** An upload uses `DOM.setFileInputFiles` on files the daemon staged inside the computer. Nothing outside the bot's workspace can be named.
+
+### Navigation and limits
+
+- **Schemes.** `browser_open` and `browser_navigate` accept `http:`, `https:` and `about:blank` only. Pages cannot reach other schemes either, because of the image's policy file ([ADR 0045](0045-computers.md)). Every request still goes through the computer's egress proxy and its address guard.
+- **Timeouts.** Every tool call has a timeout of 60 s, or the `wait` timeout plus 10 s. That stays under the agent CLIs' MCP tool-call limits, so a slow page never hangs a turn.
+- **One operation per tab.** Operations on one tab run one at a time, in order. Different tabs of one computer may proceed together.
+
+### Holds, fencing and audit
+
+- **Holds.** A tab can be held by a takeover ([ADR 0048](0048-live-view-and-takeover.md)) or by a protected entry ([ADR 0047](0047-vault.md)). A held tab refuses every agent tool **at the dispatch layer**, with the reason (`person_has_control`, `private_entry`), so no tool can slip past it.
+- **Fencing.** An action is fenced when the bridge or the computer is lost while it is in flight:
+  - the tab is marked `fenced` and the action is reported as `uncertain`, with "it may have taken effect; look at the page before repeating it";
+  - it is never replayed.
+- **Audit log.** Every tool call appends a line to the bot's browser log, `~/.icaro/bots/<id>/browser.log`: JSON lines, secret-redacted as written, append-only like step logs. The line holds:
+  - the time, the delivery, the tool and the tab;
+  - the page origin;
+  - the target's role and name;
+  - the outcome.
+
+  Typed text is logged only for non-secret fields, and capped. Screenshots are not logged.
+
+  The UI shows this log next to the bot's conversation. It is the record of what the bot did on which site.
+
+## Alternatives considered
+
+- **chromedp.** It is a mature Go CDP library, but it assumes a WebSocket transport, brings its own event model and a large generated protocol package, and it is a new dependency with no gain over the small subset needed here. The dependency policy prefers the standard library.
+- **Playwright** (or Playwright MCP) inside the agent container, or inside the computer.
+  - In the agent container, it would put the browser connection next to the agent, which ADR 0045 forbids.
+  - In the computer, Ícaro would ship a Node runtime and still need its own protected-entry path for the vault.
+- **Screenshot-and-coordinates "computer use" as the main interface.**
+  - Gains: general.
+  - Against: slower, costlier and less exact than structured snapshots for web pages, and it cannot express the vault's field checks. It can be added later as a tool beside the snapshot.
+- **An `evaluate` tool with OpenBot's taint rules.**
+  - Gains: powerful.
+  - Against: risky beside the vault, and most tasks do not need it. It is left out until a need is shown.
+
+## Consequences
+
+- **Structured tools.** Agents get a structured, typed browser toolset whose every action is checked, settled, logged and refusable by the daemon. The agent never holds a browser connection.
+- **CDP maintenance.** Ícaro owns a small CDP client. Chromium protocol changes are caught by the computer integration tests, which run against the pinned image.
+- **No page scripts.** There is no way to run page scripts, so some sites need a person (takeover) or are out of reach. Better that than a script that can read what the vault entered.
+- **New surfaces:**
+  - the browser tools in the bot MCP schema;
+  - the browser log;
+  - the UI panel that shows it.
+- **Implementation is [Phase 21](../phases/21-computers.md).**
+
+## Open questions
+
+1. Should the snapshot include a small viewport screenshot when the agent asks (`image: true`), for pages whose accessibility tree is poor, such as canvas apps?
+2. Should a declarative batch tool (`browser_steps`: a list of click/type/wait steps run in one call) be added to cut turns and tokens? OpenBot measured a modest gain for its script tool.
