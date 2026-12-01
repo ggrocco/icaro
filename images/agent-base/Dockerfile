@@ -17,7 +17,7 @@
 #   base   docker buildx imagetools inspect debian:trixie-slim  (the index digest)
 #   node   https://nodejs.org/dist/<version>/SHASUMS256.txt     (linux-x64 / linux-arm64 .tar.xz)
 #   agents npm view @anthropic-ai/claude-code version; npm view @openai/codex version
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # asdf ships one static binary per architecture; the release only publishes
 # md5 files, so the SHA-256 of each tarball is pinned here.
