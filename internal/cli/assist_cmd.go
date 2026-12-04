@@ -13,14 +13,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/assist"
-	"icaro/internal/assist/stream"
-	"icaro/internal/store"
 )
 
 func init() { register(newAssistCmd) }
 
-func newAssistCmd(opts *rootOpts) *cobra.Command {
+func newAssistCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "assist",
 		Short: "Talk to the workflow assistant (the chat beside the web UI's editor)",
@@ -32,7 +29,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
 	withClient := func(run func(ctx context.Context, c *apiclient.Client, cmd *cobra.Command, args []string) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -50,7 +47,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), chats)
+				return PrintJSON(cmd.OutOrStdout(), chats)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tTITLE\tWORKFLOW\tAGENT\tCONTAINER\tUPDATED")
@@ -61,7 +58,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 		}),
 	}
 
-	var newReq assist.CreateRequest
+	var newReq apiclient.CreateChatRequest
 	var yamlFile string
 	newChat := &cobra.Command{
 		Use:   "new",
@@ -80,7 +77,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), d)
+				return PrintJSON(cmd.OutOrStdout(), d)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), d.ID)
 			return nil
@@ -101,7 +98,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), d)
+				return PrintJSON(cmd.OutOrStdout(), d)
 			}
 			printChat(cmd.OutOrStdout(), d)
 			return nil
@@ -120,7 +117,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 			}
 			if noWait || len(msgs) < 2 {
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), msgs)
+					return PrintJSON(cmd.OutOrStdout(), msgs)
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "queued", msgs[len(msgs)-1].ID)
 				return nil
@@ -131,7 +128,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), final)
+				return PrintJSON(cmd.OutOrStdout(), final)
 			}
 			return replyError(final)
 		}),
@@ -162,7 +159,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 					return err
 				}
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), a)
+					return PrintJSON(cmd.OutOrStdout(), a)
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), a.Decision)
 				return nil
@@ -177,12 +174,12 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !yes {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Delete chat %s, its container and its log?", args[0]))
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Delete chat %s, its container and its log?", args[0]))
 				if err != nil || !ok {
 					return err
 				}
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -201,7 +198,7 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), m)
+				return PrintJSON(cmd.OutOrStdout(), m)
 			}
 			w := cmd.OutOrStdout()
 			fmt.Fprintf(w, "Started with %d note(s) from earlier chats:\n", len(m.Used))
@@ -242,12 +239,12 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !forgetYes {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Remove memory %s? The chat will not write it again.", args[1]))
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Remove memory %s? The chat will not write it again.", args[1]))
 				if err != nil || !ok {
 					return err
 				}
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -265,13 +262,13 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), st)
+				return PrintJSON(cmd.OutOrStdout(), st)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
 			fmt.Fprintln(tw, "\tCHATS\tCLEAN DRAFT\tCHECKS TO CLEAN\tSAVED\tTURNS TO SAVE\tMEDIAN TIME TO SAVE\tSAVES/PROPOSAL")
 			for _, g := range []struct {
 				name string
-				g    assist.StatsGroup
+				g    apiclient.AssistantStatsGroup
 			}{{"with memory", st.WithMemory}, {"without", st.WithoutMemory}} {
 				fmt.Fprintf(tw, "%s\t%d\t%d\t%.1f\t%d\t%.1f\t%s\t%.2f\n", g.name, g.g.Chats, g.g.Converged, g.g.AvgValidations, g.g.Saved,
 					g.g.AvgTurnsToSave, (time.Duration(g.g.MedianSecondsToSave) * time.Second).String(), g.g.AcceptRate)
@@ -283,16 +280,16 @@ func newAssistCmd(opts *rootOpts) *cobra.Command {
 	return cmd
 }
 
-func printChat(w io.Writer, d *assist.ChatDetail) {
+func printChat(w io.Writer, d *apiclient.ChatDetail) {
 	fmt.Fprintf(w, "%s  %s\n", d.ID, dash(d.Title))
 	fmt.Fprintf(w, "agent %s (profile %s), workflow %s, container %s\n\n", d.Agent, d.Profile, dash(d.Workflow), dash(d.SessionStatus))
 	for _, m := range d.Messages {
 		who := "you"
-		if m.Role == store.RoleAssistant {
+		if m.Role == apiclient.RoleAssistant {
 			who = "assistant"
 		}
 		fmt.Fprintf(w, "[%s] %s\n", who, strings.TrimSpace(m.Text))
-		if m.Status != store.TurnDone {
+		if m.Status != apiclient.TurnDone {
 			fmt.Fprintf(w, "  (%s) %s\n", m.Status, m.Error)
 		}
 	}
@@ -308,21 +305,21 @@ func printChat(w io.Writer, d *assist.ChatDetail) {
 
 // chatLogEntry is the part of a chat log entry the CLI reads.
 type chatLogEntry struct {
-	Type      string               `json:"type"`
-	MessageID string               `json:"message_id"`
-	Status    string               `json:"status"`
-	Note      string               `json:"note"`
-	Message   *assist.MessageInfo  `json:"message"`
-	Event     *stream.Event        `json:"event"`
-	Approval  *assist.ApprovalInfo `json:"approval"`
+	Type      string                  `json:"type"`
+	MessageID string                  `json:"message_id"`
+	Status    string                  `json:"status"`
+	Note      string                  `json:"note"`
+	Message   *apiclient.ChatMessage  `json:"message"`
+	Event     *apiclient.StreamEvent  `json:"event"`
+	Approval  *apiclient.ChatApproval `json:"approval"`
 }
 
 // followReply prints a reply's text and tool calls as they stream, and
 // returns the settled message.
-func followReply(ctx context.Context, c *apiclient.Client, chatID string, reply assist.MessageInfo, out io.Writer) (*assist.MessageInfo, error) {
+func followReply(ctx context.Context, c *apiclient.Client, chatID string, reply apiclient.ChatMessage, out io.Writer) (*apiclient.ChatMessage, error) {
 	offset := reply.LogOffset
 	for {
-		var final *assist.MessageInfo
+		var final *apiclient.ChatMessage
 		err := c.ChatEvents(ctx, chatID, offset, func(e apiclient.ChatEntry) bool {
 			if e.Resync {
 				return false
@@ -333,23 +330,23 @@ func followReply(ctx context.Context, c *apiclient.Client, chatID string, reply 
 				return true
 			}
 			switch {
-			case en.Type == assist.EntryApproval && en.Approval != nil && en.Approval.Decision == "":
+			case en.Type == apiclient.EntryApproval && en.Approval != nil && en.Approval.Decision == "":
 				fmt.Fprintf(out, "\n[waiting for you] %s %s\n  icaro assist approve %s %s   (or decline)\n", en.Approval.Tool, en.Approval.Request, chatID, en.Approval.ID)
 			case en.MessageID != reply.ID:
-			case en.Type == assist.EntryEvent && en.Event != nil:
+			case en.Type == apiclient.EntryEvent && en.Event != nil:
 				switch en.Event.Kind {
-				case stream.KindText:
+				case apiclient.KindText:
 					fmt.Fprint(out, en.Event.Text)
-				case stream.KindToolCall:
+				case apiclient.KindToolCall:
 					fmt.Fprintf(out, "\n→ %s\n", en.Event.Tool)
 				}
-			case en.Type == assist.EntryStatus && en.Note != "" && en.Status == store.TurnQueued:
+			case en.Type == apiclient.EntryStatus && en.Note != "" && en.Status == apiclient.TurnQueued:
 				fmt.Fprintln(out, en.Note)
-			case en.Type == assist.EntryStatus && en.Status != store.TurnQueued && en.Status != store.TurnRunning:
+			case en.Type == apiclient.EntryStatus && en.Status != apiclient.TurnQueued && en.Status != apiclient.TurnRunning:
 				if en.Message != nil {
 					final = en.Message
 				} else {
-					final = &assist.MessageInfo{ID: reply.ID, Status: en.Status, Error: en.Note}
+					final = &apiclient.ChatMessage{ID: reply.ID, Status: en.Status, Error: en.Note}
 				}
 				return false
 			}
@@ -369,13 +366,13 @@ func followReply(ctx context.Context, c *apiclient.Client, chatID string, reply 
 }
 
 // replyError turns a reply that did not finish into the command's error.
-func replyError(m *assist.MessageInfo) error {
+func replyError(m *apiclient.ChatMessage) error {
 	switch m.Status {
-	case store.TurnDone:
+	case apiclient.TurnDone:
 		return nil
-	case store.TurnAuthRequired:
+	case apiclient.TurnAuthRequired:
 		return fmt.Errorf("the assistant's profile is not signed in (%s); run icaro login", m.Error)
-	case store.TurnRateLimited:
+	case apiclient.TurnRateLimited:
 		msg := "the provider's usage limit was reached"
 		if m.ResetAt != nil {
 			msg += "; it resets at " + m.ResetAt.Local().Format(time.DateTime)

@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"encoding/json"
@@ -11,10 +11,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"icaro/internal/cli"
 	"icaro/skills"
 )
 
-func init() { register(newSkillCmd) }
+func init() { register("", newSkillCmd) }
 
 // skillTarget says where an agent CLI keeps skills and MCP servers.
 type skillTarget struct {
@@ -39,7 +40,7 @@ var skillTargets = map[string]skillTarget{
 	},
 }
 
-func newSkillCmd(_ *rootOpts) *cobra.Command {
+func newSkillCmd(_ *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "skill", Short: "Install the agent skills shipped with icaro"}
 	var target, home string
 	var noMCP bool

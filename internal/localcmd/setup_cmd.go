@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
+	"icaro/internal/cli"
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
@@ -21,9 +22,9 @@ import (
 	"icaro/internal/store"
 )
 
-func init() { register(newSetupCmd) }
+func init() { registerHost("", newSetupCmd) }
 
-func newSetupCmd(opts *rootOpts) *cobra.Command {
+func newSetupCmd(opts *cli.Options) *cobra.Command {
 	var yes, skipImages, updateImages bool
 	cmd := &cobra.Command{
 		Use:   "setup",
@@ -31,11 +32,11 @@ func newSetupCmd(opts *rootOpts) *cobra.Command {
 		Long: "setup is idempotent: it shows a diff of every change and asks before applying it.\n" +
 			"Running it again changes nothing unless something is missing or you pass --update-images.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
-			s := &setup{cmd: cmd, cfg: cfg, yes: yes, out: cmd.OutOrStdout(), path: opts.configPath}
+			s := &setup{cmd: cmd, cfg: cfg, yes: yes, out: cmd.OutOrStdout(), path: opts.ConfigPath()}
 			if s.path == "" {
 				s.path = cfg.Layout().ConfigFile()
 			}
@@ -62,7 +63,7 @@ func (s *setup) consent(question string) (bool, error) {
 	if s.yes {
 		return true, nil
 	}
-	return confirm(s.cmd.InOrStdin(), s.cmd.ErrOrStderr(), question)
+	return cli.Confirm(s.cmd.InOrStdin(), s.cmd.ErrOrStderr(), question)
 }
 
 func (s *setup) run(ctx context.Context, skipImages, updateImages bool) error {

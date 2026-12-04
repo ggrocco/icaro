@@ -95,30 +95,60 @@ linters:
             - pkg: golang.org/x/crypto
               desc: "sealing and key derivation live in internal/crypto and internal/secrets (security boundary, 03-security)"
         cli-framework:
-          files: ["$all", "!**/internal/cli/**", "!**/hack/gendocs/**"]
+          files: ["$all", "!**/internal/cli/**", "!**/internal/localcmd/**", "!**/hack/gendocs/**"]
           deny:
             - pkg: github.com/spf13/cobra
-              desc: "Cobra stays in internal/cli; business rules belong in the daemon's service layer"
+              desc: "Cobra stays in internal/cli and internal/localcmd; business rules belong in the daemon's service layer"
 
         # Layers: clients and transports sit on top; the daemon never imports them.
         composition-root:
-          files: ["$all", "!**/internal/cli/**"]
+          # The CLI's tests start a daemon in-process.
+          files: ["$all", "!**/internal/localcmd/**", "!**/internal/cli/*_test.go"]
           deny:
             - pkg: icaro/internal/app$
-              desc: "internal/app is the composition root, built only by `icaro serve` (internal/cli); components never construct each other"
+              desc: "internal/app is the composition root, built only by the process entrypoints in internal/localcmd (`icaro serve`, `icaro doctor`); components never construct each other"
         no-upward-imports:
-          files: ["**/internal/**", "!**/internal/app/**", "!**/internal/cli/**", "!$test"]
+          files: ["**/internal/**", "!**/internal/app/**", "!**/internal/cli/**", "!**/internal/localcmd/**", "!$test"]
           deny:
             - pkg: icaro/internal/api$
               desc: "internal/api is a transport over internal/service; only internal/app mounts it"
             - pkg: icaro/internal/apiclient$
               desc: "apiclient is the CLI's client of the daemon; daemon code calls the service layer, and remote daemons go through apiclient/rest"
             - pkg: icaro/internal/cli
-              desc: "internal/cli is a thin client; move shared logic into the daemon"
+              desc: "internal/cli and internal/localcmd are clients; move shared logic into the daemon"
+            - pkg: icaro/internal/localcmd
+              desc: "internal/cli and internal/localcmd are clients; move shared logic into the daemon"
             - pkg: icaro/cmd
               desc: "internal packages never import binaries"
             - pkg: icaro/hack
               desc: "internal packages never import repository tooling"
+        thin-cli:
+          # ADR 0044: internal/cli is an API client. Its commands reach the
+          # daemon through apiclient and its DTOs; a command that must link a
+          # domain package (it runs offline or acts on this machine) lives in
+          # internal/localcmd.
+          files: ["**/internal/cli/**", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/spf13/cobra
+            - go.yaml.in/yaml/v3
+            - icaro/internal/apiclient
+            - icaro/internal/config
+            - icaro/internal/daemon
+            - icaro/internal/paths
+            - icaro/internal/platform
+            - icaro/internal/project
+            - icaro/internal/workflow/issue
+        api-client:
+          # ADR 0044: the client's types are its own DTOs (types_*.go), kept in
+          # step with the daemon's JSON by a drift test in internal/api.
+          files: ["**/internal/apiclient/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/apiclient/rest
+            - icaro/internal/workflow/issue
         wire-transport:
           # rest carries requests and errors with no knowledge of the daemon's types.
           files: ["**/internal/apiclient/rest/**"]
@@ -146,6 +176,7 @@ linters:
             - "**/internal/expr/**"
             - "**/internal/logs/**"
             - "**/internal/paths/**"
+            - "**/internal/project/**"
             - "**/internal/platform/**"
             - "**/internal/crypto/**"
             - "**/internal/serial/**"

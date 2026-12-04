@@ -4,26 +4,22 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-
-	"icaro/internal/container"
-	"icaro/internal/secrets"
-	"icaro/internal/session"
 )
 
 // CreateSession creates an agent session.
-func (c *Client) CreateSession(ctx context.Context, req session.CreateRequest) (*session.Session, error) {
-	var out session.Session
+func (c *Client) CreateSession(ctx context.Context, req CreateSessionRequest) (*Session, error) {
+	var out Session
 	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/sessions", req, &out)
 }
 
 // EnsureSession returns a running session for the repo, creating one.
-func (c *Client) EnsureSession(ctx context.Context, req session.CreateRequest) (*session.Session, error) {
-	var out session.Session
+func (c *Client) EnsureSession(ctx context.Context, req CreateSessionRequest) (*Session, error) {
+	var out Session
 	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/ensure", req, &out)
 }
 
 // ListSessions lists sessions.
-func (c *Client) ListSessions(ctx context.Context, project, kind, status string) ([]*session.Session, error) {
+func (c *Client) ListSessions(ctx context.Context, project, kind, status string) ([]*Session, error) {
 	q := url.Values{}
 	for k, v := range map[string]string{"project": project, "kind": kind, "status": status} {
 		if v != "" {
@@ -31,7 +27,7 @@ func (c *Client) ListSessions(ctx context.Context, project, kind, status string)
 		}
 	}
 	var out struct {
-		Sessions []*session.Session `json:"sessions"`
+		Sessions []*Session `json:"sessions"`
 	}
 	path := "/api/v1/sessions"
 	if len(q) > 0 {
@@ -41,32 +37,32 @@ func (c *Client) ListSessions(ctx context.Context, project, kind, status string)
 }
 
 // GetSession fetches a session.
-func (c *Client) GetSession(ctx context.Context, id string) (*session.Session, error) {
-	var out session.Session
+func (c *Client) GetSession(ctx context.Context, id string) (*Session, error) {
+	var out Session
 	return &out, c.doJSON(ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id), nil, &out)
 }
 
 // SessionExec returns the exec target of a running session.
-func (c *Client) SessionExec(ctx context.Context, id string) (*session.ExecInfo, error) {
-	var out session.ExecInfo
+func (c *Client) SessionExec(ctx context.Context, id string) (*SessionExec, error) {
+	var out SessionExec
 	return &out, c.doJSON(ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id)+"/exec", nil, &out)
 }
 
 // StopSession stops a session.
-func (c *Client) StopSession(ctx context.Context, id string) (*session.Session, error) {
-	var out session.Session
+func (c *Client) StopSession(ctx context.Context, id string) (*Session, error) {
+	var out Session
 	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/stop", nil, &out)
 }
 
 // StartSession restarts a stopped session.
-func (c *Client) StartSession(ctx context.Context, id string) (*session.Session, error) {
-	var out session.Session
+func (c *Client) StartSession(ctx context.Context, id string) (*Session, error) {
+	var out Session
 	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/start", nil, &out)
 }
 
 // PushSession pushes the session's own branch from the host.
-func (c *Client) PushSession(ctx context.Context, id string, req session.PushRequest) (*session.PushResult, error) {
-	var out session.PushResult
+func (c *Client) PushSession(ctx context.Context, id string, req PushRequest) (*PushResult, error) {
+	var out PushResult
 	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/push", req, &out)
 }
 
@@ -113,12 +109,12 @@ func (c *Client) ListProfiles(ctx context.Context) ([]Profile, error) {
 
 // LoginInfo mirrors api.LoginInfo.
 type LoginInfo struct {
-	Profile string               `json:"profile"`
-	Image   string               `json:"image"`
-	SeedDir string               `json:"seed_dir"`
-	User    string               `json:"user"`
-	Command []string             `json:"command"`
-	Egress  container.Attachment `json:"egress"`
+	Profile string     `json:"profile"`
+	Image   string     `json:"image"`
+	SeedDir string     `json:"seed_dir"`
+	User    string     `json:"user"`
+	Command []string   `json:"command"`
+	Egress  Attachment `json:"egress"`
 }
 
 // PrepareLogin provisions what `icaro login` needs for a profile. The
@@ -139,9 +135,9 @@ func (c *Client) EndLogin(ctx context.Context, profile string) error {
 }
 
 // ListSecrets lists secret names and bindings (never values).
-func (c *Client) ListSecrets(ctx context.Context) ([]secrets.Info, error) {
+func (c *Client) ListSecrets(ctx context.Context) ([]Secret, error) {
 	var out struct {
-		Secrets []secrets.Info `json:"secrets"`
+		Secrets []Secret `json:"secrets"`
 	}
 	return out.Secrets, c.doJSON(ctx, http.MethodGet, "/api/v1/secrets", nil, &out)
 }

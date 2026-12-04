@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"log/slog"
@@ -7,14 +7,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"icaro/internal/cli"
 	"icaro/internal/container/egressproxy"
 )
 
-func init() { register(newEgressProxyCmd) }
+func init() { register("", newEgressProxyCmd) }
 
 // newEgressProxyCmd is the internal command the egress helper container
 // runs; users never call it directly.
-func newEgressProxyCmd(*rootOpts) *cobra.Command {
+func newEgressProxyCmd(*cli.Options) *cobra.Command {
 	var listen, allow, injectListen, injectSocket string
 	cmd := &cobra.Command{
 		Use:    "egress-proxy",

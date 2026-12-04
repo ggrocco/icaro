@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"context"
@@ -8,16 +8,17 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/app"
+	"icaro/internal/cli"
 	"icaro/internal/container/docker"
 	"icaro/internal/doctor"
 )
 
-func init() { register(newDoctorCmd) }
+func init() { registerHost("", newDoctorCmd) }
 
 // doctorChecks builds the check list without a daemon, so doctor works
 // when the daemon is down (its most important case).
-var doctorChecks = func(cmd *cobra.Command, opts *rootOpts) ([]doctor.Check, func(), error) {
-	cfg, err := opts.loadConfig()
+var doctorChecks = func(cmd *cobra.Command, opts *cli.Options) ([]doctor.Check, func(), error) {
+	cfg, err := opts.LoadConfig()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -51,7 +52,7 @@ var doctorChecks = func(cmd *cobra.Command, opts *rootOpts) ([]doctor.Check, fun
 // extraDoctorChecks lets other command files contribute checks.
 var extraDoctorChecks []app.CheckFactory
 
-func newDoctorCmd(opts *rootOpts) *cobra.Command {
+func newDoctorCmd(opts *cli.Options) *cobra.Command {
 	var fix, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "doctor",

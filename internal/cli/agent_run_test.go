@@ -2,20 +2,19 @@ package cli
 
 import (
 	"encoding/json"
+	"icaro/internal/apiclient"
 	"strings"
 	"testing"
-
-	"icaro/internal/service"
 )
 
 func TestPrintAgentStep(t *testing.T) {
 	cost := 0.0125
-	run := &service.RunInfo{ID: "r1", Workflow: "review", Version: 1, Status: "succeeded", Steps: []service.StepInfo{
-		{ID: "review", Kind: "agent", Status: "succeeded", Attempt: 1, Outputs: json.RawMessage(`{"result":"ok"}`), Agent: &service.AgentStepInfo{
+	run := &apiclient.Run{ID: "r1", Workflow: "review", Version: 1, Status: "succeeded", Steps: []apiclient.Step{
+		{ID: "review", Kind: "agent", Status: "succeeded", Attempt: 1, Outputs: json.RawMessage(`{"result":"ok"}`), Agent: &apiclient.AgentStep{
 			Profile: "reviewer", CLI: "claude", ImageDigest: "reg/a@sha256:1", Params: map[string]any{"model": "sonnet", "max_turns": 30},
-			Memory: false, Prompt: "Review\nit", Usage: service.AgentUsageInfo{Input: 10, Output: 3, CacheRead: 2, CostUSD: &cost},
+			Memory: false, Prompt: "Review\nit", Usage: apiclient.AgentUsage{Input: 10, Output: 3, CacheRead: 2, CostUSD: &cost},
 		}},
-		{ID: "later", Kind: "agent", Status: "pending", Outputs: json.RawMessage(`{}`), Agent: &service.AgentStepInfo{Profile: "gone", Memory: true}},
+		{ID: "later", Kind: "agent", Status: "pending", Outputs: json.RawMessage(`{}`), Agent: &apiclient.AgentStep{Profile: "gone", Memory: true}},
 	}}
 	var b strings.Builder
 	printRun(&b, run)

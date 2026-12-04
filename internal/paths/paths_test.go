@@ -87,3 +87,45 @@ func TestEnsureFails(t *testing.T) {
 		t.Fatal("Ensure over a file must fail")
 	}
 }
+
+func TestResolve(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	want, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An existing path through a symlink, and a missing one under it,
+	// resolve the same before and after the directory exists.
+	for in, out := range map[string]string{
+		link:                                want,
+		filepath.Join(link, "gone/x"):       filepath.Join(want, "gone", "x"),
+		filepath.Join(link, "a", "..", "b"): filepath.Join(want, "b"),
+	} {
+		if got, err := Resolve(in); err != nil || got != out {
+			t.Errorf("Resolve(%q) = %q, %v; want %q", in, got, err, out)
+		}
+	}
+	// Relative paths are taken from the working directory.
+	t.Chdir(link)
+	if got, err := Resolve("sub"); err != nil || got != filepath.Join(want, "sub") {
+		t.Errorf("Resolve(sub) = %q, %v", got, err)
+	}
+}
+
+func TestResolveWithoutAWorkingDirectory(t *testing.T) {
+	gone := t.TempDir()
+	t.Chdir(gone)
+	if err := os.Remove(gone); err != nil {
+		t.Skip("cannot remove the working directory here:", err)
+	}
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("this platform still reports a working directory")
+	}
+	if _, err := Resolve("x"); err == nil {
+		t.Fatal("a relative path with no working directory resolved")
+	}
+}

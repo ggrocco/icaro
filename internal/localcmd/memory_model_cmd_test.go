@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"crypto/sha256"

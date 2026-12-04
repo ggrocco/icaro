@@ -1,4 +1,4 @@
-package cli
+package app
 
 import (
 	"context"
@@ -11,70 +11,22 @@ import (
 	"os"
 	"time"
 
-	"github.com/spf13/cobra"
-
-	"icaro/internal/app"
 	"icaro/internal/config"
 	"icaro/internal/daemon"
 )
 
-func init() { register(newServeCmd) }
-
-func newServeCmd(opts *rootOpts) *cobra.Command {
-	var logLevel, listen string
-	var background, pprofOn, allowRemote bool
-	cmd := &cobra.Command{
-		Use:   "serve",
-		Short: "Run the daemon (one per user; Unix socket, optional TCP with --listen)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
-			if err != nil {
-				return err
-			}
-			if listen != "" {
-				cfg.Daemon.Listen = listen
-			}
-			if allowRemote {
-				cfg.Daemon.AllowRemote = true
-			}
-			if err := cfg.Validate(); err != nil {
-				return err
-			}
-			if pprofOn {
-				cfg.Daemon.Pprof = true
-			}
-			if background {
-				if err := daemon.StartBackground(cmd.Context(), cfg.Layout(), opts.daemonArgs(), 15*time.Second); err != nil {
-					return err
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "daemon started; socket %s, log %s\n", cfg.Layout().Socket(), cfg.Layout().DaemonLog())
-				return nil
-			}
-			var lvl slog.Level
-			if err := lvl.UnmarshalText([]byte(logLevel)); err != nil {
-				return fmt.Errorf("invalid --log-level %q", logLevel)
-			}
-			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
-			return runDaemon(cmd.Context(), cfg, log)
-		},
-	}
-	cmd.Flags().StringVar(&listen, "listen", "", "also listen on TCP (e.g. 127.0.0.1:8787); every TCP request needs an API token")
-	cmd.Flags().BoolVar(&allowRemote, "allow-remote", false, "let --listen bind a non-loopback address (plain HTTP; prefer a TLS reverse proxy to 127.0.0.1)")
-	cmd.Flags().BoolVar(&background, "background", false, "start the daemon detached and return once it answers")
-	cmd.Flags().StringVar(&logLevel, "log-level", "info", "debug | info | warn | error")
-	cmd.Flags().BoolVar(&pprofOn, "pprof", false, "serve /debug/pprof on the Unix socket only (also daemon.pprof)")
-	return cmd
-}
-
-// runDaemon holds the single-daemon lock for the lifetime of the process.
-func runDaemon(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
+// Serve runs the daemon until ctx ends: it holds the single-daemon lock
+// (ADR 0001), builds the App, serves its handler on the Unix socket (and
+// on TCP when daemon.listen is set), and runs the components. `icaro
+// serve` calls it; so do the CLI's tests, which start a real daemon.
+func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	inst, err := daemon.Acquire(cfg.Layout())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = inst.Close() }()
 
-	a, err := app.New(ctx, cfg, log)
+	a, err := New(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -129,7 +81,7 @@ func newHTTPServer(h http.Handler, base context.Context) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return base },
-		ConnContext:       app.ConnContext,
+		ConnContext:       ConnContext,
 	}
 }
 

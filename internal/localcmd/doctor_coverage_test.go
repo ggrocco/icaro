@@ -1,7 +1,8 @@
-package cli
+package localcmd
 
 import (
 	"context"
+	"icaro/internal/cli"
 	"os"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func TestDoctorCoversSecurityTable(t *testing.T) {
 	t.Setenv("ICARO_CONFIG", "")
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
-	checks, cleanup, err := doctorChecks(cmd, &rootOpts{home: home})
+	checks, cleanup, err := doctorChecks(cmd, &cli.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

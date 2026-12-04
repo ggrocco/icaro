@@ -1,8 +1,9 @@
-package cli
+package localcmd
 
 import (
 	"context"
 	"errors"
+	"icaro/internal/cli"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func TestRunDockerCLIUsesDockerHost(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///from/env.sock")
 
 	err := runDockerCLI(context.Background(), "tcp://engine:2376", []string{"version"})
-	var ee *ExitError
+	var ee *cli.ExitError
 	if !errors.As(err, &ee) || ee.Code != 3 {
 		t.Fatalf("exit code: %v", err)
 	}

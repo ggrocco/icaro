@@ -1,8 +1,9 @@
-package cli
+package localcmd
 
 import (
 	"bytes"
 	"encoding/json"
+	"icaro/internal/cli"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ func TestSkillInstallClaudeAndCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"claude", "codex", "codex"} {
-		cmd := newRootCmd()
+		cmd := cli.Tree(Commands()...)
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"skill", "install", "--target", target, "--home-dir", home})
@@ -40,7 +41,7 @@ func TestSkillInstallClaudeAndCodex(t *testing.T) {
 	if strings.Count(string(toml), "[mcp_servers.icaro]") != 1 {
 		t.Fatalf("codex config: %s", toml)
 	}
-	cmd := newRootCmd()
+	cmd := cli.Tree(Commands()...)
 	cmd.SetArgs([]string{"skill", "install", "nope", "--home-dir", home})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("unknown skill accepted")

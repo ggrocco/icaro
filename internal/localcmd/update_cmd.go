@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"errors"
@@ -8,12 +8,16 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"icaro/internal/cli"
 	"icaro/internal/update"
 )
 
-func init() { register(newUpdateCmd) }
+func init() { registerHost("", newUpdateCmd) }
 
-func newUpdateCmd(opts *rootOpts) *cobra.Command {
+// currentVersion is the running binary's version (replaced in tests).
+var currentVersion = cli.Version
+
+func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	var check, rollback, yes, noRestart bool
 	var target string
 	cmd := &cobra.Command{
@@ -24,7 +28,7 @@ verifies both, smoke-tests the new binary, swaps it in atomically and keeps
 the previous binary for --rollback. Config and the database under ~/.icaro are
 never touched; a running daemon is restarted and re-attaches its sessions.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -42,7 +46,7 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 				if m, err := serviceManager(opts, cfg, exe); err == nil {
 					sv = m
 				}
-				restarted, err := update.RestartDaemon(cmd.Context(), cfg.Layout(), exe, opts.daemonArgs(), sv)
+				restarted, err := update.RestartDaemon(cmd.Context(), cfg.Layout(), exe, opts.DaemonArgs(), sv)
 				if err != nil {
 					return fmt.Errorf("binary updated, but restarting the daemon failed: %w", err)
 				}
@@ -63,10 +67,10 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 			}
 
 			hc := &http.Client{Timeout: 5 * time.Minute}
-			u := &update.Updater{Exe: exe, Current: version, Source: update.NewSource(cfg.Update.BaseURL, hc), HTTP: hc}
+			u := &update.Updater{Exe: exe, Current: currentVersion(), Source: update.NewSource(cfg.Update.BaseURL, hc), HTTP: hc}
 			plan, err := u.Check(cmd.Context())
 			if target != "" {
-				plan = update.Plan{Current: version, Latest: target, Available: true, Release: u.Source.At(target)}
+				plan = update.Plan{Current: currentVersion(), Latest: target, Available: true, Release: u.Source.At(target)}
 				err = nil
 			}
 			if err != nil {
