@@ -6,27 +6,27 @@
 
 ## Deliverables
 
-- [ ] **Store.** Migration `00022_vault` in both dialects:
+- [x] **Store.** Migration `00022_vault` in both dialects:
   - `vault_entries`: name, kind, URL, sealed fields, timestamps, creator.
   - `vault_grants`: entry, profile, optional project, creation time, creator.
   - `vault_audit`: append-only, indexed by time, entry and session.
 
   Repository methods use compare-and-set and transactions. There is no `UPDATE` or `DELETE` on `vault_audit` except retention pruning. Store tests pass on SQLite and Postgres.
-- [ ] **Package `internal/vault`.**
+- [x] **Package `internal/vault`.**
   - Seal and open with the master key.
   - Name and field validation.
   - Grant matching: profile, and project if set.
   - Audit before value: `Get` returns nothing if the audit write fails.
   - Retention pruning.
-- [ ] **MCP.** `vault_list` and `vault_get` on the per-session server of agent and step sessions, registered through a hook wired in `internal/app`. They are not on the host `/mcp` or on assistant sessions. Returned values join the redactor set.
-- [ ] **API.**
+- [x] **MCP.** `vault_list` and `vault_get` on the per-session server of agent and step sessions, registered through a hook wired in `internal/app`. They are not on the host `/mcp` or on assistant sessions. Returned values join the redactor set.
+- [x] **API.**
   - `GET /api/v1/vault` (`read`)
   - `PUT` / `DELETE /api/v1/vault/{name}` (`admin`)
   - `PUT` / `DELETE /api/v1/vault/{name}/grants` (`admin`)
   - `GET /api/v1/vault/audit` (`read`, filters: entry, session, action, since, limit)
 
   No response carries a value.
-- [ ] **CLI.**
+- [x] **CLI.**
   - `icaro vault set NAME [--kind] [--url] [--field k=v]…`: secret fields come from stdin or a hidden prompt.
   - `icaro vault ls`
   - `icaro vault rm NAME --yes`
@@ -35,16 +35,16 @@
 
   Then run `go run ./hack/gendocs`.
 - [x] **Web UI.** A Vault page with entries (no values), their grants, and a filterable audit table. Entries and grants change only through `icaro vault`, so the UI never handles a value. Refresh the README and the screenshots.
-- [ ] **Docs.** `docs/vault.md` covers setup, grants, use from an agent, the audit, and the threat model.
+- [x] **Docs.** `docs/vault.md` covers setup, grants, use from an agent, the audit, and the threat model.
 
 ## Acceptance criteria
 
-- [ ] An entry granted to profile `browser` is returned by `vault_get` in a `browser` session and leaves a `get` row with the session, profile and field.
-- [ ] The same call from a session of another profile, of another project when the grant is narrowed, or of a stopped session is refused and leaves a `denied` row with the reason.
-- [ ] When the audit write fails, `vault_get` returns an error and no value.
-- [ ] No value appears in any API response, CLI output, log line, audit row or SQL cell outside `vault_entries.fields_ct`. A value returned to an agent is shown as `***` in step and assistant logs.
-- [ ] `icaro vault set` refuses a value passed in argv.
-- [ ] Coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
+- [x] An entry granted to profile `browser` is returned by `vault_get` in a `browser` session and leaves a `get` row with the session, profile and field.
+- [x] The same call from a session of another profile, of another project when the grant is narrowed, or of a stopped session is refused and leaves a `denied` row with the reason.
+- [x] When the audit write fails, `vault_get` returns an error and no value.
+- [x] No value appears in any API response, CLI output, log line, audit row or SQL cell outside `vault_entries.fields_ct`. A value returned to an agent is shown as `***` in step and assistant logs.
+- [x] `icaro vault set` refuses a value passed in argv.
+- [x] Coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
 
 ## Follow-ups (not in this phase)
 

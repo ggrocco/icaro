@@ -52,6 +52,8 @@ Signing in exchanges the link or token for an `HttpOnly`, `SameSite=Strict` sess
 - **Usage:** the `icaro usage` report for the profile homes over the last 1–90 days: totals, a per-day table, and every source and model with its confidence. Costs are labelled as estimates, unpriced usage shows `n/a` (and turns a total into "at least"), days over `usage.daily_limit_usd` raise an alert, and an unreadable source is shown instead of hidden. Your own `~/.claude` is read only by `icaro usage --host-claude`.
 - **Hosts:** this machine and every remote Ícaro daemon the daemon is signed in to, any number at once. **Sign in to a host** takes an alias (the short name references use, as in `prod:deploy`), a label, the daemon's URL and an API token created there (`icaro token create --name me --scope read`). The daemon checks the token, seals it and sends it only to that URL; **Sign out** forgets it. Signing in needs an `admin` session. From a terminal: `icaro host login prod https://icaro.example.com --label Production`, `icaro host list`, `icaro host logout prod`.
 - **Integrations:** the installed integrations, and a manifest editor that validates an edit and commits it to your `local` pack. An invalid edit is rejected before anything is written, and **Push** stays a manual button.
+- **Vault:** the [vault](vault.md)'s entries with their kinds, URLs and field names (never values), and the audit trail, filtered by entry, session and action. Desktop rows link to the session's desktop.
+- **Session desktop:** a [browser session](browser.md)'s screen, opened with `icaro session desktop ID` or from the Vault page. It is view-only until you choose **Take control**; opening it needs `write` scope and is audited.
 
 ## Building it
 

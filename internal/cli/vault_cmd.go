@@ -261,7 +261,7 @@ func vaultAuditCmd(opts *rootOpts) *cobra.Command {
 	}
 	audit.Flags().StringVar(&q.Entry, "entry", "", "only this entry")
 	audit.Flags().StringVar(&q.Session, "session", "", "only this session id")
-	audit.Flags().StringVar(&q.Action, "action", "", "only this action (list, get, set, delete, grant, revoke, denied, desktop_open)")
+	audit.Flags().StringVar(&q.Action, "action", "", "only this action (list, get, set, delete, grant, revoke, denied, desktop_open, desktop_close)")
 	audit.Flags().DurationVar(&since, "since", 0, "only rows newer than this, e.g. 24h")
 	audit.Flags().IntVar(&q.Limit, "limit", 100, "at most this many rows (max 1000)")
 	audit.Flags().BoolVar(&asJSON, "json", false, "print JSON")

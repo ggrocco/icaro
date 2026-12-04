@@ -1232,7 +1232,7 @@ icaro vault audit [--entry NAME] [--session ID] [--action get|denied|...] [--sin
 ```
 
 ```text
-      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open)
+      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open, desktop_close)
       --entry string     only this entry
       --json             print JSON
       --limit int        at most this many rows (max 1000) (default 100)

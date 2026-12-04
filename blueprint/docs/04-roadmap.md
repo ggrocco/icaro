@@ -87,8 +87,8 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [17 — Call steps](phases/17-call-steps.md) | Built | Every deliverable is built and tested: the engine and service end to end with a fake Docker, and the store on SQLite and Postgres. [ADR 0038](adr/0038-call-workflow-steps.md) is accepted |
 | [18 — GitHub App mode](phases/18-github-app.md) | Not started | Waits on [ADR 0041](adr/0041-github-app-mode.md) being accepted; step access also on spike S13 |
 | [19 — Multi-runner scale-out](phases/19-multi-runner.md) | Not started | Waits on [ADR 0040](adr/0040-multi-runner-scale-out.md) being accepted |
-| [20 — Browser desktop and microVM sessions](phases/20-browser-microvm.md) | In progress | Part C (Kata) waits on spike S14 |
-| [21 — Vault](phases/21-vault.md) | In progress | — |
+| [20 — Browser desktop and microVM sessions](phases/20-browser-microvm.md) | Built; S14 open | Parts A–C are built and tested. The browser image and the desktop viewer were checked end to end against Docker. Open: spike S14 on a KVM host (which also pins the opt-in `kata` CI job), the Kata acceptance run, and Claude Code driving the `browser` tools with a real login |
+| [21 — Vault](phases/21-vault.md) | Built | Every deliverable is built and tested, the store on SQLite and Postgres, with the web UI's Vault page and `docs/vault.md` |
 
 Open spikes:
 

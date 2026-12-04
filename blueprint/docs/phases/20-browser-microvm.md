@@ -54,16 +54,16 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
   - The proxy is started for a microVM profile even when its allowlist is empty.
 - [x] **Doctor.** Checks for `/dev/kvm`, `kata-runtime check` and the Docker Desktop message; a shim name needs no `daemon.json` entry.
 - [x] **CI.** A `kata` job with `ICARO_TEST_RUNTIME=io.containerd.kata.v2`, opt-in (`ICARO_KATA_CI`) until S14 pins `KATA_VERSION` and `KATA_SHA256`. The integration tests check the guest kernel, and the e2e spine reaches memory over the relay from inside the guest.
-- [ ] **Docs.** `docs/browser.md` and `docs/sessions.md` (isolation levels).
+- [x] **Docs.** `docs/browser.md` and `docs/sessions.md` (isolation levels).
 
 ## Acceptance criteria
 
-- [ ] A session of the `browser` profile reaches CDP at `127.0.0.1:9222` inside the container. Its Chrome loads an allowlisted page, and a page outside the allowlist fails.
+- [x] A session of the `browser` profile reaches CDP at `127.0.0.1:9222` inside the container. Its Chrome loads an allowlisted page, and a page outside the allowlist fails.
 - [ ] Claude Code in that session lists the `browser` MCP tools and can navigate and take a snapshot.
-- [ ] The desktop page shows Chrome and accepts keyboard and mouse input. Opening it without `write` is refused. The open is audited.
+- [x] The desktop page shows Chrome and accepts keyboard and mouse input. Opening it without `write` is refused. The open is audited.
 - [ ] Under Kata: the guest kernel differs from the host's; the memory tools work over the relay; a request with another session's token, or after the session stopped, is refused.
-- [ ] Doctor reports a microVM profile on a host without `/dev/kvm`.
-- [ ] Coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
+- [x] Doctor reports a microVM profile on a host without `/dev/kvm`.
+- [x] Coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
 
 ## Where it lives
 

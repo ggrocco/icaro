@@ -22,7 +22,8 @@ When several agents work on the same project, they need room to work independent
 | Turn a repeated task into automation | Connect container steps, agent steps, integration actions, approvals, and waits in a workflow, and call one workflow from another. Run it manually, on a schedule, or from an event. |
 | Write workflows faster | Describe what you want to the workflow assistant. It drafts and validates the YAML with your own Claude Code or Codex login, and you review each change as a diff before saving. |
 | Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs fail. |
-| Control what agents can access | Use profile-based network allowlists, a strict mount policy, and host-bound integration credentials. |
+| Let agents use a browser | Give a profile a desktop with Google Chrome that the agent drives over MCP. Watch it or take over from the web UI, and run it in a Kata microVM. |
+| Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
 Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. [Integration packs](docs/integrations.md) let you add more using YAML manifests.
 
@@ -66,7 +67,7 @@ cd ~/src/my-app          # your existing git repository
 icaro claude
 ```
 
-Your agent works on a new branch in its own worktree. Profile logins are kept separately from your own `~/.claude`. For Codex, use `icaro login codex` and `icaro codex`.
+Your agent works on a new branch in its own worktree. Profile logins are kept separately from your own `~/.claude`. For Codex, use `icaro login codex` and `icaro codex`; for Gemini CLI, `icaro login gemini` and `icaro gemini`.
 
 In another terminal:
 
@@ -129,13 +130,14 @@ Terminal / Web UI / Desktop app / MCP client
      shared project memory
 ```
 
-Workflows support parallel steps with dependencies, retries, timeouts, cancellation, and recovery after a daemon restart. Agent sessions use managed profile homes and network allowlists. Read the [security guide](docs/security.md) for the isolation model and its limits, including optional gVisor on Linux.
+Workflows support parallel steps with dependencies, retries, timeouts, cancellation, and recovery after a daemon restart. Agent sessions use managed profile homes and network allowlists. Read the [security guide](docs/security.md) for the isolation model and its limits, including optional gVisor or Kata microVMs on Linux.
 
 ## Learn more
 
 | Guide | What you will find |
 | --- | --- |
-| [Sessions](docs/sessions.md) and [previews](docs/previews.md) | Profiles, worktrees, provider logins, network policy, and per-session preview URLs |
+| [Sessions](docs/sessions.md) and [previews](docs/previews.md) | Profiles, worktrees, provider logins, network policy, isolation levels, and per-session preview URLs |
+| [Browser sessions](docs/browser.md) and the [vault](docs/vault.md) | A desktop with Chrome that agents drive and you can take over, and audited logins and tokens for them |
 | [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent and call steps, inputs and outputs, schedules, approvals, and runnable YAML |
 | [Workflow assistant](docs/assistant.md) | Draft workflows in a chat beside the editor, using your own agent CLI login |
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
