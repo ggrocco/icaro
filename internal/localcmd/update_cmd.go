@@ -32,7 +32,7 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 			if err != nil {
 				return err
 			}
-			exe, err := update.Executable()
+			exe, err := host.executable()
 			if err != nil {
 				return err
 			}

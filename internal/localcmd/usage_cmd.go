@@ -3,7 +3,6 @@ package localcmd
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"text/tabwriter"
 
@@ -34,7 +33,7 @@ a day's estimated spend reaches usage.daily_limit_usd, in usage.timezone.`,
 			}
 			roots := usage.ProfileRoots(cfg.Layout().Homes())
 			if hostClaude {
-				if home, err := os.UserHomeDir(); err == nil {
+				if home, err := host.userHome(); err == nil {
 					roots = append(roots, usage.Root{Label: "host", Dir: filepath.Join(home, ".claude"), Required: true})
 				}
 			}

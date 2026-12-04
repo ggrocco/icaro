@@ -58,7 +58,7 @@ func newSkillCmd(_ *cli.Options) *cobra.Command {
 				return fmt.Errorf("--target must be claude or codex")
 			}
 			if home == "" {
-				h, err := os.UserHomeDir()
+				h, err := host.userHome()
 				if err != nil {
 					return err
 				}
@@ -79,7 +79,7 @@ func newSkillCmd(_ *cli.Options) *cobra.Command {
 			if noMCP {
 				return nil
 			}
-			exe, err := os.Executable()
+			exe, err := host.self()
 			if err != nil {
 				return err
 			}
