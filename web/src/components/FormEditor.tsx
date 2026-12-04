@@ -1,6 +1,7 @@
-import { cloneElement, useEffect, useId, useMemo, useState } from "react";
+import { cloneElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ActionInfo, AgentProfileInfo, IntegrationInfo, WorkflowInfo } from "../api";
 import { stepSummary } from "../graph";
+import { loadCollapsed, saveCollapsed } from "../prefs";
 import { getIn, parse, setIn, stepCount } from "../yamldoc";
 import { Icon } from "./icons";
 
@@ -19,6 +20,9 @@ interface Props {
   // focus opens a step and scrolls to it (a click on the graph); seq makes
   // a second click on the same step count.
   focus?: { id: string; seq: number };
+  // remember names the stored workflow being edited; its collapsed steps
+  // are kept in this browser between visits. A new workflow has none.
+  remember?: string;
 }
 
 // stepIssues counts the issues whose JSON Pointer is inside step i.
@@ -31,14 +35,29 @@ type KV = Record<string, string>;
 // FormEditor edits a workflow through the YAML Document, so unknown
 // fields and comments survive every edit (Phase 4: "a round-trip does not
 // lose unknown fields").
-export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], workflows = [], issues = [], focus }: Props) {
+export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], workflows = [], issues = [], focus, remember }: Props) {
   const doc = useMemo(() => parse(yaml), [yaml]);
   // Collapsed steps, by id: a long workflow folds down to one line a step.
   // A step's id only changes while it is open, so the key holds.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => (remember ? loadCollapsed(remember) : new Set()));
+  // Only a person's own folding is saved, never the state a load set.
+  const touched = useRef(false);
+  useEffect(() => {
+    touched.current = false;
+    setCollapsed(remember ? loadCollapsed(remember) : new Set());
+  }, [remember]);
+  useEffect(() => {
+    if (!remember || !touched.current || doc.errors.length) return;
+    // Keep only ids the workflow still has, so removed steps drop out.
+    const present = new Set(Array.from({ length: stepCount(doc) }, (_, i) => String(getIn(doc, ["steps", i, "id"]) ?? "")));
+    saveCollapsed(remember, [...collapsed].filter((id) => present.has(id)));
+    // doc is read as of this change; a later edit alone saves nothing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collapsed, remember]);
   const uid = useId();
   useEffect(() => {
     if (!focus) return;
+    touched.current = true;
     setCollapsed((c) => {
       const next = new Set(c);
       next.delete(focus.id);
@@ -76,12 +95,18 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
   const ids = Array.from({ length: n }, (_, i) => String(getIn(doc, ["steps", i, "id"]) ?? ""));
   const triggers = (getIn<unknown[]>(doc, ["triggers"]) ?? []) as Record<string, string>[];
   const keyOf = (i: number) => ids[i] || `#${i}`;
-  const toggle = (k: string) =>
+  const fold = (next: ReadonlySet<string>) => {
+    touched.current = true;
+    setCollapsed(next);
+  };
+  const toggle = (k: string) => {
+    touched.current = true;
     setCollapsed((c) => {
       const next = new Set(c);
       if (!next.delete(k)) next.add(k);
       return next;
     });
+  };
   const allCollapsed = n > 0 && ids.every((_, i) => collapsed.has(keyOf(i)));
 
   return (
@@ -165,7 +190,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
       {n > 1 && (
         <div className="steps-head">
           <h3 className="h4">Steps ({n})</h3>
-          <button type="button" className="ghost" onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(ids.map((_, i) => keyOf(i))))}>
+          <button type="button" className="ghost" onClick={() => fold(allCollapsed ? new Set() : new Set(ids.map((_, i) => keyOf(i))))}>
             {allCollapsed ? "Expand all" : "Collapse all"}
           </button>
         </div>
