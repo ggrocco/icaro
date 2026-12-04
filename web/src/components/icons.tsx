@@ -74,6 +74,18 @@ const paths: Record<string, React.ReactNode> = {
       <path d="M3 12h5.5M15.5 12H21" />
     </>
   ),
+  vault: (
+    <>
+      <rect x="4" y="10" width="16" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+    </>
+  ),
+  desktop: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </>
+  ),
 };
 
 export type IconName = keyof typeof paths;

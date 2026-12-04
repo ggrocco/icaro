@@ -34,7 +34,7 @@
   - `icaro vault audit [--entry] [--session] [--action] [--since] [--limit] [--json]`
 
   Then run `go run ./hack/gendocs`.
-- [ ] **Web UI.** A Vault page with entries (no values), their grants, and a filterable audit table. Refresh the README and the screenshots.
+- [x] **Web UI.** A Vault page with entries (no values), their grants, and a filterable audit table. Entries and grants change only through `icaro vault`, so the UI never handles a value. Refresh the README and the screenshots.
 - [ ] **Docs.** `docs/vault.md` covers setup, grants, use from an agent, the audit, and the threat model.
 
 ## Acceptance criteria

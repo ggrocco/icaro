@@ -41,7 +41,7 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
 - [x] **Agent configuration.** A desktop profile also gets a `browser` MCP server (`@playwright/mcp --cdp-endpoint http://127.0.0.1:9222`) and a preamble line about the browser and the vault.
 - [x] **Relay.** `icaro tcp-relay HOST:PORT`, a hidden command that copies stdin and stdout to a loopback TCP port and refuses any non-loopback host.
 - [x] **API.** `GET /api/v1/sessions/{id}/desktop` (`write`, same-origin only), a WebSocket bridged to `docker exec … icaro tcp-relay 127.0.0.1:5900`. Opens and closes are audited (`desktop_open`, `desktop_close`), and a failed audit write refuses the view. The WebSocket is a small in-tree RFC 6455 server (`internal/wsock`, fuzzed), not a dependency.
-- [ ] **UI.** A session desktop page using noVNC, and `icaro session desktop NAME`, which opens it.
+- [x] **UI.** A session desktop page using noVNC (view-only until the person takes control), and `icaro session desktop ID`, which opens it.
 
 ### Part C — Kata runtime (after S14)
 
