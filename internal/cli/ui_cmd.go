@@ -41,7 +41,7 @@ func openUI(cmd *cobra.Command, opts *Options, fragment string, printOnly bool) 
 		fmt.Fprintf(cmd.OutOrStdout(), "%s\n(single use, valid for %ds)\n", link, out.Expires)
 	}
 	if !printOnly {
-		_ = openBrowser(link)
+		_ = console.open(link)
 	}
 	return nil
 }
