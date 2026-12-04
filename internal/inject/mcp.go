@@ -36,17 +36,19 @@ func (h *Handler) serveMCP(w http.ResponseWriter, r *http.Request) {
 	sid, err := h.Auth.Authorize(r.Context(), h.Profile, clientToken(r.Header))
 	if err != nil {
 		if errors.Is(err, ErrRefused) {
-			h.log().Warn("MCP relay refused: bad or stale session token", "profile", h.Profile, "reason", err)
+			// Nothing derived from the token is logged here: the refusal
+			// says enough, and the session can be found from its profile.
+			h.log().Warn("MCP relay refused: bad or stale session token", "profile", h.Profile)
 			writeError(w, http.StatusUnauthorized, "this session's token is not valid (is the session running?)")
 			return
 		}
-		h.log().Error("MCP relay: authorize", "profile", h.Profile, "err", err)
+		h.log().Error("MCP relay: cannot check a session token", "profile", h.Profile)
 		writeError(w, http.StatusServiceUnavailable, "cannot check the session token now")
 		return
 	}
 	next, err := h.MCP.SessionMCP(r.Context(), sid)
 	if err != nil {
-		h.log().Warn("MCP relay: no server for session", "profile", h.Profile, "session", sid, "err", err)
+		h.log().Warn("MCP relay: the session has no MCP server", "profile", h.Profile)
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
