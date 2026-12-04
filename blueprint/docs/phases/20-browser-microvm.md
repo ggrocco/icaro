@@ -24,14 +24,14 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
 
 ### Part A — image and agents
 
-- [ ] `@google/gemini-cli`, pinned, in the base image's `INSTALL_AGENTS`.
-- [ ] `images/agent-browser/Dockerfile`, built `FROM` the base image, with:
+- [x] `@google/gemini-cli`, pinned, in the base image's `INSTALL_AGENTS`.
+- [x] `images/agent-browser/Dockerfile`, built `FROM` the base image, with:
   - Chrome stable from Google's signed repository on amd64, with the key fingerprint checked, or Debian's Chromium on arm64;
-  - `chromedriver` from Chrome for Testing, checksum verified;
+  - `chromedriver` from Chrome for Testing, the build matching the installed Chrome, over HTTPS with its SHA-256 recorded in the image (Chrome for Testing publishes no checksums);
   - pinned `playwright` and `@playwright/mcp`, with no browser download;
   - Xvfb, openbox, xterm, x11vnc and fonts;
   - the `icaro-desktop` launcher.
-- [ ] `make image-browser` and a release job beside the base image's.
+- [x] `make image-browser` and a release job beside the base image's.
 - [ ] A `gemini` entry in the agent catalog: run, login, and MCP configuration in `~/.gemini/settings.json`.
 
 ### Part B — desktop facet and viewer
