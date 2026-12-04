@@ -1,6 +1,6 @@
 # Vault
 
-The vault holds the logins, tokens and notes that agents need for work in a browser or against an API: a test account's username and password, a service token, a recovery note. It lives inside the Ícaro daemon, sealed with the same master key as [workflow secrets](workflows.md#secrets), and **every access is written to an audit trail** before a value is returned ([ADR 0046](../blueprint/docs/adr/0046-vault.md)).
+The vault holds the logins, tokens and notes that agents need for work in a browser or against an API: a test account's username and password, a service token, a recovery note. It lives inside the Ícaro daemon, sealed with the same master key as [workflow secrets](workflows.md#secrets), and **every access is written to an audit trail** before a value is returned ([ADR 0047](../blueprint/docs/adr/0047-vault.md)).
 
 Vault entries are separate from workflow secrets and integration credentials. Those are never returned to anything. A vault entry is meant to be read by an agent, but only by sessions you granted it to, and each read is recorded.
 

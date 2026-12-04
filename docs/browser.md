@@ -1,6 +1,6 @@
 # Browser sessions
 
-Some agent work needs a real browser: signing in to a dashboard, reproducing a bug in a web app, filling a form that has no API. A profile with a **desktop** gives each of its sessions a small Linux desktop with Google Chrome, which the agent drives through the [Playwright MCP server](https://github.com/microsoft/playwright-mcp) and which you can watch or take over from the web UI ([ADR 0047](../blueprint/docs/adr/0047-session-desktop.md)). Logins and tokens come from the [vault](vault.md), and every read is audited.
+Some agent work needs a real browser: signing in to a dashboard, reproducing a bug in a web app, filling a form that has no API. A profile with a **desktop** gives each of its sessions a small Linux desktop with Google Chrome, which the agent drives through the [Playwright MCP server](https://github.com/microsoft/playwright-mcp) and which you can watch or take over from the web UI ([ADR 0048](../blueprint/docs/adr/0048-session-desktop.md)). Logins and tokens come from the [vault](vault.md), and every read is audited.
 
 ## The browser image
 

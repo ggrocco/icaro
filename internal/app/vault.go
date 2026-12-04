@@ -10,6 +10,8 @@ import (
 	"icaro/internal/config"
 	"icaro/internal/container/docker"
 	"icaro/internal/doctor"
+	"icaro/internal/service/desktopsvc"
+	"icaro/internal/service/vaultsvc"
 	"icaro/internal/store"
 	"icaro/internal/vault"
 )
@@ -30,10 +32,10 @@ func init() {
 		if a.Memory != nil {
 			vault.RegisterSessionTools(a.Memory.SessionServer(), a.Vault)
 		}
-		api.RegisterVault(a.API, a.Vault)
+		api.RegisterVault(a.API, vaultsvc.New(a.Vault))
 		if a.Sessions != nil {
 			// The desktop viewer's opens land in the vault's audit trail.
-			api.RegisterDesktop(a.API, a.Sessions, a.Vault)
+			api.RegisterDesktop(a.API, desktopsvc.New(a.Sessions, a.Vault))
 		}
 		a.AddCheck(VaultCheck(a.Vault))
 		a.Add(&vaultPruner{v: a.Vault, retention: a.Cfg.Vault.AuditRetention, log: a.Log.With("component", "vault")})

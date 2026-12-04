@@ -187,7 +187,7 @@ func TestSessionSpine(t *testing.T) {
 	// host CLI in the same repository (same project scope).
 	write := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_write","arguments":{"kind":"handoff","title":"spine handoff","body":"v2 is live"}}}`
 	if container.IsMicroVM(rt) {
-		// A microVM session has no socket (ADR 0045): from inside the
+		// A microVM session has no socket (ADR 0046): from inside the
 		// guest, post to the egress relay with the session's token file.
 		out := h.icaro(ctx, "sh", s.ID, "--", "sh", "-c", `test -e /icaro/mcp.sock && echo SOCKET; wget -Y off -q -O- --header "Authorization: Bearer $(cat /icaro/mcp.token)" --header "Content-Type: application/json" --post-data '`+write+`' http://icaro-egress:3129/mcp/`)
 		if strings.Contains(out, "SOCKET") || !strings.Contains(out, `"result"`) {

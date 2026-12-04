@@ -220,7 +220,7 @@ jobs:
         run: sudo sh -c 'grep -rhE "^[WE][0-9]{4} |panic" /tmp/runsc | tail -n 300' || true
 
   kata:
-    # Spike S14 (ADR 0045): sessions in Kata microVMs. Opt-in until the
+    # Spike S14 (ADR 0046): sessions in Kata microVMs. Opt-in until the
     # spike pins a Kata release: set the repository variable
     # ICARO_KATA_CI=true and KATA_VERSION/KATA_SHA256 below. Needs a runner
     # that exposes /dev/kvm (GitHub's larger Linux runners do).

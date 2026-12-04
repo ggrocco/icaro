@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// VaultEntryRow is a sealed vault entry (ADR 0046). FieldsCT is the sealed
+// VaultEntryRow is a sealed vault entry (ADR 0047). FieldsCT is the sealed
 // JSON object of the entry's fields; FieldNames lists their names, which
 // are not secret, so listings never need the key.
 type VaultEntryRow struct {

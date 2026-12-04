@@ -30,7 +30,7 @@ func newVaultCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault",
 		Short: "Keep passwords and tokens for agents; every access is audited",
-		Long: "The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0046).\n" +
+		Long: "The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0047).\n" +
 			"An entry is readable only by sessions of a profile it is granted to. Every read, refusal and change is\n" +
 			"recorded in the audit log (icaro vault audit). No command prints a value.",
 	}

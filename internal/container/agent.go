@@ -63,7 +63,7 @@ type AgentSpec struct {
 	Runtime string
 	Egress  Attachment
 	// Desktop runs the image's desktop launcher instead of KeepAlive
-	// (ADR 0047); nil for a terminal-only session.
+	// (ADR 0048); nil for a terminal-only session.
 	Desktop *Desktop
 }
 

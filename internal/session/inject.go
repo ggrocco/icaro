@@ -33,7 +33,7 @@ func (m *Manager) injectEnv(ctx context.Context, row *store.SessionRow, provider
 
 // sessionToken issues the session's capability token when it injects
 // credentials or reaches its MCP server over the relay (relay, a microVM
-// session: ADR 0045), and returns the provider variables and the token.
+// session: ADR 0046), and returns the provider variables and the token.
 // One token serves both; issuing replaces the previous one.
 func (m *Manager) sessionToken(ctx context.Context, row *store.SessionRow, providers map[string]string, att container.Attachment, relay bool) ([]string, string, error) {
 	if len(providers) == 0 && !relay {
@@ -59,7 +59,7 @@ func (m *Manager) sessionToken(ctx context.Context, row *store.SessionRow, provi
 
 // relayMCP reports whether a session reaches its MCP server over the
 // egress relay instead of a Unix socket: an agent session with memory on
-// a microVM runtime, where a socket cannot cross virtiofs (ADR 0045).
+// a microVM runtime, where a socket cannot cross virtiofs (ADR 0046).
 func (m *Manager) relayMCP(row *store.SessionRow) bool {
 	return row.Kind == KindAgent && m.o.Memory != nil && container.IsMicroVM(m.o.Config.Profiles[row.Profile].Runtime)
 }

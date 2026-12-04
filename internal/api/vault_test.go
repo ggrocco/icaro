@@ -13,6 +13,7 @@ import (
 
 	"icaro/internal/crypto"
 	"icaro/internal/service"
+	"icaro/internal/service/vaultsvc"
 	"icaro/internal/store"
 	"icaro/internal/vault"
 )
@@ -40,7 +41,7 @@ func newVaultFixture(t *testing.T) *vaultFixture {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
 	f := &vaultFixture{t: t, st: st, v: vault.New(st, key)}
-	RegisterVault(s, f.v)
+	RegisterVault(s, vaultsvc.New(f.v))
 	f.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(f.srv.Close)
 	for _, tok := range []struct {
@@ -142,12 +143,5 @@ func TestVaultRoutes(t *testing.T) {
 		if code, _ := f.do("GET", p, f.read, ""); code != 500 {
 			t.Fatalf("%s on a closed store: %d", p, code)
 		}
-	}
-}
-
-func TestVaultActorUnknown(t *testing.T) {
-	r := httptest.NewRequest("GET", "/", nil)
-	if a := vaultActor(r); a.Principal != "unknown" {
-		t.Fatal(a)
 	}
 }

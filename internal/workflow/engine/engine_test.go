@@ -971,7 +971,7 @@ func TestInvalidStoredWorkflowFailsRun(t *testing.T) {
 }
 
 // listingSecrets is a resolver that also lists values that are not named
-// secrets, like the vault's (ADR 0046).
+// secrets, like the vault's (ADR 0047).
 type listingSecrets struct {
 	fakeSecrets
 	extra []string

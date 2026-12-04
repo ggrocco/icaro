@@ -15,7 +15,7 @@ const MCPSocket = "/icaro/mcp.sock"
 var MCPCommand = []string{"icaro", "mcp", "--socket", MCPSocket}
 
 // MCPTokenFile is where a microVM session's capability token appears in
-// its container (ADR 0045). A file crosses virtiofs; a socket does not.
+// its container (ADR 0046). A file crosses virtiofs; a socket does not.
 const MCPTokenFile = "/icaro/mcp.token" //nolint:gosec // a path, not a credential
 
 // RelayMCPCommand is the MCP bridge of a microVM session: streamable HTTP
@@ -136,7 +136,7 @@ type HomeFiles interface {
 var Agents = map[string]Agent{
 	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, addMCP: addMCPClaude, notes: ".claude/CLAUDE.md", chat: chatClaude, step: stepClaude},
 	"codex":  {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, addMCP: addMCPCodex, notes: ".codex/AGENTS.md", chat: chatCodex, step: stepCodex},
-	// Gemini CLI (ADR 0045): interactive sessions only; it has no
+	// Gemini CLI (ADR 0046): interactive sessions only; it has no
 	// headless chat or step mode in Ícaro yet. NO_BROWSER makes its login
 	// print a URL and read the code back, since the container has no
 	// browser to open.
@@ -182,7 +182,7 @@ func (a Agent) ConfigureCommand(h HomeFiles, command []string, preamble string) 
 }
 
 // BrowserCDP is where a desktop session's Chrome serves the DevTools
-// protocol, on the container's loopback (ADR 0047).
+// protocol, on the container's loopback (ADR 0048).
 const BrowserCDP = "http://127.0.0.1:9222"
 
 // BrowserMCPCommand is the browser MCP server of a desktop session:
@@ -194,7 +194,7 @@ const BrowserPreamble = "This session has a desktop with Google Chrome. Drive it
 	"When a site needs a login or token, list what you may use with `vault_list` and read it with `vault_get`; every read is audited. " +
 	"Type a secret only into the site it belongs to, and never print, log, commit or repeat it."
 
-// ConfigureBrowser adds the browser MCP server (ADR 0047).
+// ConfigureBrowser adds the browser MCP server (ADR 0048).
 func (a Agent) ConfigureBrowser(h HomeFiles) error {
 	if a.addMCP == nil {
 		return nil

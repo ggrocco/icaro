@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// MCPPath is where the relay serves a session's MCP server (ADR 0045): a
+// MCPPath is where the relay serves a session's MCP server (ADR 0046): a
 // microVM session cannot reach a Unix socket across virtiofs, so its
 // `icaro mcp` bridge posts here, through the egress proxy, with the
 // session's capability token as a bearer token.

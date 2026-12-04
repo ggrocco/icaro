@@ -1,33 +1,31 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"time"
 
 	"icaro/internal/service"
-	"icaro/internal/store"
-	"icaro/internal/vault"
+	"icaro/internal/service/vaultsvc"
 )
 
-// RegisterVault mounts the vault's admin endpoints (ADR 0046). No response
+// RegisterVault mounts the vault's admin endpoints (ADR 0047). No response
 // carries a value: agents read values only through vault_get on their
 // session's MCP server. Listing and the audit need read scope; writes and
 // grants need admin. Every call except reading the audit is audited.
-func RegisterVault(s *Server, v *vault.Service) {
+func RegisterVault(s *Server, v *vaultsvc.Service) {
 	h := &vaultHandlers{s: s, v: v}
 	m := s.Mux()
-	m.Handle("GET /api/v1/vault", s.Auth(store.ScopeRead, h.list))
-	m.Handle("GET /api/v1/vault/audit", s.Auth(store.ScopeRead, h.audit))
-	m.Handle("PUT /api/v1/vault/{name}", s.Auth(store.ScopeAdmin, h.put))
-	m.Handle("DELETE /api/v1/vault/{name}", s.Auth(store.ScopeAdmin, h.remove))
-	m.Handle("PUT /api/v1/vault/{name}/grants", s.Auth(store.ScopeAdmin, h.grant(true)))
-	m.Handle("DELETE /api/v1/vault/{name}/grants", s.Auth(store.ScopeAdmin, h.grant(false)))
+	m.Handle("GET /api/v1/vault", s.Auth(service.ScopeRead, h.list))
+	m.Handle("GET /api/v1/vault/audit", s.Auth(service.ScopeRead, h.audit))
+	m.Handle("PUT /api/v1/vault/{name}", s.Auth(service.ScopeAdmin, h.put))
+	m.Handle("DELETE /api/v1/vault/{name}", s.Auth(service.ScopeAdmin, h.remove))
+	m.Handle("PUT /api/v1/vault/{name}/grants", s.Auth(service.ScopeAdmin, h.grant(true)))
+	m.Handle("DELETE /api/v1/vault/{name}/grants", s.Auth(service.ScopeAdmin, h.grant(false)))
 }
 
 type vaultHandlers struct {
 	s *Server
-	v *vault.Service
+	v *vaultsvc.Service
 }
 
 // VaultEntryRequest is the body of PUT /api/v1/vault/{name}.
@@ -43,17 +41,8 @@ type VaultGrantRequest struct {
 	Project string `json:"project,omitempty"`
 }
 
-// vaultActor names the API caller on audit rows.
-func vaultActor(r *http.Request) vault.Actor {
-	a := actor(r)
-	if a == "" {
-		a = "unknown"
-	}
-	return vault.Actor{Principal: a}
-}
-
 func (h *vaultHandlers) list(w http.ResponseWriter, r *http.Request) {
-	out, err := h.v.List(r.Context(), vaultActor(r))
+	out, err := h.v.List(r.Context(), actor(r))
 	if err != nil {
 		h.s.writeError(w, err)
 		return
@@ -67,17 +56,16 @@ func (h *vaultHandlers) put(w http.ResponseWriter, r *http.Request) {
 		h.s.writeError(w, err)
 		return
 	}
-	err := h.v.Set(r.Context(), vaultActor(r), vault.Entry{Name: r.PathValue("name"), Kind: in.Kind, URL: in.URL, Fields: in.Fields})
-	if err != nil {
-		h.s.writeError(w, vaultErr(err))
+	if err := h.v.Set(r.Context(), actor(r), r.PathValue("name"), in.Kind, in.URL, in.Fields); err != nil {
+		h.s.writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *vaultHandlers) remove(w http.ResponseWriter, r *http.Request) {
-	if err := h.v.Delete(r.Context(), vaultActor(r), r.PathValue("name")); err != nil {
-		h.s.writeError(w, vaultErr(err))
+	if err := h.v.Delete(r.Context(), actor(r), r.PathValue("name")); err != nil {
+		h.s.writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -90,12 +78,8 @@ func (h *vaultHandlers) grant(add bool) http.HandlerFunc {
 			h.s.writeError(w, err)
 			return
 		}
-		op := h.v.Revoke
-		if add {
-			op = h.v.Grant
-		}
-		if err := op(r.Context(), vaultActor(r), r.PathValue("name"), in.Profile, in.Project); err != nil {
-			h.s.writeError(w, vaultErr(err))
+		if err := h.v.Grant(r.Context(), actor(r), r.PathValue("name"), in.Profile, in.Project, add); err != nil {
+			h.s.writeError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -104,7 +88,7 @@ func (h *vaultHandlers) grant(add bool) http.HandlerFunc {
 
 func (h *vaultHandlers) audit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := vault.AuditFilter{Entry: q.Get("entry"), SessionID: q.Get("session"), Action: q.Get("action"), Limit: queryInt(r, "limit", 100)}
+	f := vaultsvc.AuditFilter{Entry: q.Get("entry"), SessionID: q.Get("session"), Action: q.Get("action"), Limit: queryInt(r, "limit", 100)}
 	if since := q.Get("since"); since != "" {
 		t, err := time.Parse(time.RFC3339, since)
 		if err != nil {
@@ -119,14 +103,4 @@ func (h *vaultHandlers) audit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"audit": out})
-}
-
-func vaultErr(err error) error {
-	switch {
-	case errors.Is(err, vault.ErrInvalid):
-		return &service.BadRequest{Msg: err.Error()}
-	case errors.Is(err, vault.ErrNotFound):
-		return service.ErrNotFound
-	}
-	return err
 }

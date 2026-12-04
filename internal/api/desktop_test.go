@@ -17,6 +17,7 @@ import (
 
 	"icaro/internal/crypto"
 	"icaro/internal/service"
+	"icaro/internal/service/desktopsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/vault"
@@ -50,7 +51,7 @@ type desktopFixture struct {
 	desk        *fakeDesktops
 }
 
-func newDesktopFixture(t *testing.T, audit DesktopAudit) *desktopFixture {
+func newDesktopFixture(t *testing.T, audit desktopsvc.Audit) *desktopFixture {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "t.db"))
@@ -68,7 +69,7 @@ func newDesktopFixture(t *testing.T, audit DesktopAudit) *desktopFixture {
 	if audit == nil {
 		audit = f.v
 	}
-	RegisterDesktop(s, f.desk, audit)
+	RegisterDesktop(s, desktopsvc.New(f.desk, audit))
 	f.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(f.srv.Close)
 	for _, tok := range []struct {

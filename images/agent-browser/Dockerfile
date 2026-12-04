@@ -1,4 +1,4 @@
-# Ícaro browser image (ADR 0047): the agent base image plus Google Chrome,
+# Ícaro browser image (ADR 0048): the agent base image plus Google Chrome,
 # chromedriver, Playwright and its MCP server, and a light desktop (Xvfb,
 # openbox, x11vnc, xterm). It inherits asdf, Node.js and the agent CLIs
 # (Claude Code, Codex, Gemini CLI) from the base image.

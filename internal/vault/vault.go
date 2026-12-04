@@ -1,4 +1,4 @@
-// Package vault keeps passwords and tokens for agents (ADR 0046).
+// Package vault keeps passwords and tokens for agents (ADR 0047).
 //
 // Entries are sealed with the master key and are separate from workflow
 // secrets: no workflow reads a vault entry, and no agent reads a workflow
@@ -50,7 +50,7 @@ const (
 	ActionRevoke = "revoke"
 	ActionDenied = "denied"
 	// ActionDesktop records a person opening a session's desktop
-	// (ADR 0047), which shows the browser the vault's logins are typed into.
+	// (ADR 0048), which shows the browser the vault's logins are typed into.
 	ActionDesktop = "desktop_open"
 	// ActionDesktopClose records the end of that view.
 	ActionDesktopClose = "desktop_close"
