@@ -111,15 +111,22 @@ func TestValidate(t *testing.T) {
 	cfg.Profiles["bad name"] = ProfileConfig{}
 	cfg.Profiles["noegress"] = ProfileConfig{}
 	cfg.Profiles["url"] = ProfileConfig{Egress: []string{"https://x"}}
+	cfg.Profiles["noprivatehost"] = ProfileConfig{Egress: []string{"private:"}}
+	cfg.Profiles["privateport"] = ProfileConfig{Egress: []string{"private:registry.lan:5000"}}
+	cfg.Profiles["lan"] = ProfileConfig{Egress: []string{"api.anthropic.com", "private:registry.lan", "private:*.corp.example", "private:10.0.0.5"}}
 	cfg.Profiles["inj"] = ProfileConfig{Egress: []string{}, Inject: map[string]string{"gemini": "k", "openai": "bad name", "anthropic": "ok-key"}}
 	cfg.Sessions.DefaultProfile = "nope"
 	cfg.Database.Driver = "mysql"
 	err = cfg.Validate()
 	for _, want := range []string{"version 99", "bad name", "noegress.egress is mandatory", "hostname", "default_profile", "mysql",
+		`noprivatehost.egress: "private:"`, `privateport.egress: "private:registry.lan:5000"`,
 		"inj.inject: unknown provider \"gemini\"", "inj.inject.openai: \"bad name\" is not a secret name"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), "profiles.lan.") {
+		t.Fatalf("private: entries are valid egress entries: %v", err)
 	}
 }
 
