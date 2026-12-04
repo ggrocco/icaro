@@ -27,6 +27,9 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 2 + ADR 0040 accepted ──> 19  (post-GA)
 1 + 6 + 21 + ADR 0048/0048 accepted (+ S14 for Kata) ──> 20  (post-GA)
 1 + 6 + ADR 0049 accepted ──> 21  (post-GA)
+14 (agent adapters) + 17 + ADRs 0051, 0052 accepted + S11 + S16 ──> 22  (post-GA)
+20 + 22 + ADRs 0053, 0054, 0056 accepted + S15 ──> 23  (post-GA)
+21 + 23 + ADR 0055 accepted + S17 ──> 24  (post-GA)
 ```
 
 | Phase | Track | Depends on |
@@ -51,6 +54,9 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 | [19 — Multi-runner scale-out](phases/19-multi-runner.md) | Platform (post-GA) | 2; [ADR 0040](adr/0040-multi-runner-scale-out.md) accepted |
 | [20 — Browser desktop and microVM sessions](phases/20-browser-microvm.md) | Platform (post-GA) | 1, 6, 21; [ADR 0048](adr/0048-microvm-runtime.md) and [ADR 0050](adr/0050-session-desktop.md) accepted; spike S14 before the Kata runtime |
 | [21 — Vault](phases/21-vault.md) | Platform (post-GA) | 1, 6; [ADR 0049](adr/0049-vault.md) accepted |
+| [22 — Bots](phases/22-bots.md) | Bots (post-GA) | Phase 14's agent adapters; 17 (parking and wake reused by the `bot` step); [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) accepted; spikes S11 and S16 |
+| [23 — Computers, browser tools and takeover](phases/23-computers.md) | Bots (post-GA) | 20, 22; [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) accepted; the resolved-address guard in the egress proxy; spike S15 |
+| [24 — Vault sign-in](phases/24-vault-sign-in.md) | Bots (post-GA) | 21, 23; [ADR 0055](adr/0055-vault-sign-in.md) accepted; spike S17 |
 
 ## Rules for every phase
 
@@ -89,6 +95,9 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [19 — Multi-runner scale-out](phases/19-multi-runner.md) | Not started | Waits on [ADR 0040](adr/0040-multi-runner-scale-out.md) being accepted |
 | [20 — Browser desktop and microVM sessions](phases/20-browser-microvm.md) | Built; S14 open | Parts A–C are built and tested. The browser image and the desktop viewer were checked end to end against Docker. Open: spike S14 on a KVM host (which also pins the opt-in `kata` CI job), the Kata acceptance run, and Claude Code driving the `browser` tools with a real login |
 | [21 — Vault](phases/21-vault.md) | Built | Every deliverable is built and tested, the store on SQLite and Postgres, with the web UI's Vault page and `docs/vault.md` |
+| [22 — Bots](phases/22-bots.md) | Not started | Waits on [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) being accepted, and on spikes S11 and S16 |
+| [23 — Computers](phases/23-computers.md) | Not started | Waits on Phases 20 and 22, on [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) being accepted, and on spike S15 |
+| [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
 
 Open spikes:
 
@@ -101,6 +110,9 @@ Open spikes:
 - S11: a headless chat turn on a subscription login, for the workflow assistant ([ADR 0035](adr/0035-workflow-assistant-chat.md)). Not started; it needs real logins.
 - S12: small local models (CPU tier and up) distilling assistant chats into memory within a time and quality budget ([ADR 0036](adr/0036-local-memory-distiller.md)). Not started.
 - S14: Kata Containers under Docker for microVM sessions ([ADR 0048](adr/0048-microvm-runtime.md)). Not started; it needs a host with KVM.
+- S15: Chrome on Xvfb under the container baseline on Kata, runsc and runc, driven only through a DevTools pipe over a `docker exec` bridge ([ADR 0053](adr/0053-computers.md)). Not started.
+- S16: agent CLIs resume a bot's conversation from a kept home layer across container restarts, upgrades and re-seeds ([ADR 0051](adr/0051-bots.md)). Not started; it needs real logins.
+- S17: protected vault entry on real login forms, and refusal of hostile ones ([ADR 0055](adr/0055-vault-sign-in.md)). Not started.
 
 S2 (home overlay, on Linux), S3 (MCP transport, [ADR 0019](adr/0019-memory-mcp-transport.md)) and S6 (heterogeneous compose, [ADR 0026](adr/0026-preview-port-discovery.md)) have passed.
 

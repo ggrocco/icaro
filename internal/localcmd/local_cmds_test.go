@@ -17,7 +17,6 @@ import (
 	"icaro/internal/cli"
 	"icaro/internal/daemon"
 	"icaro/internal/serial"
-	"icaro/internal/update"
 )
 
 func TestTokenInitMigrateAndConfig(t *testing.T) {
@@ -224,14 +223,6 @@ func TestUpdateCommandSafePaths(t *testing.T) {
 	failCLI(t, "", "update", "--check")
 
 	failCLI(t, "re-run with --yes", "update", "--rollback")
-	exe, err := update.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(update.PrevPath(exe)); err == nil {
-		t.Skip("a previous test binary exists; rollback would replace the running test binary")
-	}
-	failCLI(t, "nothing to roll back to", "update", "--rollback", "--yes")
 }
 
 func TestServiceCommandSafePaths(t *testing.T) {

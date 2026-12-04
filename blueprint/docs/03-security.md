@@ -8,6 +8,8 @@
 4. A Slack/email/DNS token exposed in a log or a world-readable file.
 5. A duplicate process competing for Docker, the DB, or previews.
 6. A malicious integration pack templating a stored credential into an attacker-controlled URL, or an action URL targeting the daemon/LAN (SSRF).
+7. *(Proposed, with bots: [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md).)* A web page a bot opens instructing the bot, or attacking its browser, to reach other bots, the host, the LAN or cloud metadata, or to act through a signed-in session.
+8. *(Proposed, with vault sign-in: [ADR 0055](adr/0055-vault-sign-in.md).)* A saved login reaching the model, a log, a viewer, a URL, a lookalike site or a frame of another origin.
 
 ## Mandatory policies
 
@@ -55,6 +57,26 @@
 - **Integration credentials are host-bound.** Secrets used by `uses:` actions live in the daemon's secret store with a host allowlist the user confirms at setup. The HTTP executor refuses to attach a secret to a request whose host is outside that binding — a malicious pack update gets a refusal, not the token. These secrets never enter a container.
 - **HTTP action executor:** private-range URLs (localhost, link-local, RFC 1918) blocked by default; self-hosted services need a per-integration user opt-in that a pack cannot grant itself.
 - `icaro integration add` shows the pack's complete permission summary (hosts, auth kinds) before activation — complete because manifests execute no code.
+
+**Bots, computers and vault sign-in** *(proposed: [ADR 0051](adr/0051-bots.md)–[ADR 0056](adr/0056-computer-takeover.md); these become mandatory when the ADRs are accepted)*
+
+- **Who manages bots and grants.** Bots run only under profiles listed in `bots.profiles`, empty by default. Only people create bots, change a bot's profile, computer or instructions, and grant it vault entries (`admin`). No MCP tool can, including for the bot itself.
+- **Authority follows a message's origin,** server-side. Text from another bot or a workflow is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory.
+- **A bot's browser is a computer, not part of its agent container.** A computer:
+  - runs under the full baseline, on Kata where its check passes, else runsc, and on runc only when set (doctor reports it);
+  - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry;
+  - exposes no CDP port;
+  - holds no profile home, `inject` token, worktree or secret;
+  - keeps a browser profile that belongs to one bot.
+- **The agent never holds a browser connection to a computer.** The daemon drives the browser over a `docker exec` stdio bridge. Every tool result is untrusted data with secret-like URL parameters redacted. There is no page-script (`evaluate`) tool.
+- **Logins with `sign_in` delivery are never returned to an agent:**
+  - `vault_get` refuses their password and TOTP seed;
+  - only a computer types them, into fields of the right kind whose frame and form origins match the grant;
+  - the audit row is written before any value leaves the daemon;
+  - each use is claimed once, and a use interrupted after the first character is `uncertain` and never replayed;
+  - URLs carrying a value are blocked, every encoded form of a value is redacted, and captures and viewers are refused while a value is visible;
+  - entries are sealed with associated data that binds their name, kind, delivery and origins.
+- **Control of a desktop or computer is a leased takeover.** The daemon drops viewers' keyboard and pointer events unless their connection holds the lease, and a held computer refuses every agent tool. Viewers are closed during a sign-in.
 
 **Operations**
 

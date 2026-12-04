@@ -16,8 +16,6 @@ import (
 
 	"icaro/internal/cli"
 	"icaro/internal/config"
-	"icaro/internal/container"
-	"icaro/internal/container/docker"
 	"icaro/internal/creds"
 	"icaro/internal/store"
 )
@@ -172,16 +170,15 @@ func (s *setup) configFile() error {
 
 // images pins every profile image by digest.
 func (s *setup) images(ctx context.Context, st *store.Store, update bool) error {
-	eng, err := docker.New(s.cfg.Docker.Host)
+	imgs, err := host.images(ctx, s.cfg.Docker.Host, st)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = eng.Close() }()
-	if err := eng.Ping(ctx); err != nil {
+	defer func() { _ = imgs.Close() }()
+	if err := imgs.Ping(ctx); err != nil {
 		fmt.Fprintf(s.out, "images: docker is not reachable (%v); skipped — run setup again once it is\n", err)
 		return nil
 	}
-	imgs := &container.Images{Engine: eng, Pins: st}
 	seen := map[string]bool{}
 	for _, name := range sortedProfiles(s.cfg) {
 		ref := s.cfg.Profiles[name].Image
