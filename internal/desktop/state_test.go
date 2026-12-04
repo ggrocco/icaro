@@ -2,16 +2,12 @@ package desktop
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/service"
-	"icaro/internal/store"
-	"icaro/internal/usage"
 )
 
 func cost(v float64) *float64 { return &v }
@@ -19,15 +15,15 @@ func cost(v float64) *float64 { return &v }
 func TestFetch(t *testing.T) {
 	f, srv := newFakeAPI(t)
 	f.set(func(f *fakeAPI) {
-		f.runs[store.RunRunning] = []*service.RunInfo{{ID: "r1", Workflow: "fix-ci", Status: store.RunRunning}}
-		f.runs[store.RunQueued] = []*service.RunInfo{{ID: "r2", Workflow: "triage", Status: store.RunQueued}}
-		f.runs[store.RunWaiting] = []*service.RunInfo{{ID: "r3", Workflow: "ship", Status: store.RunWaiting}}
-		f.runs[store.RunFailed] = []*service.RunInfo{{ID: "r0", Workflow: "deploy", Status: store.RunFailed, Error: "exit 1"}}
-		f.previews = []apiclient.Preview{{PreviewInstance: apiclient.PreviewInstance{ID: "p1", WorktreePath: "/w/feat-x", Status: store.PreviewRunning, URL: "http://feat-x.localhost"}}}
-		f.workflows = []*service.WorkflowInfo{
-			{Name: "fix-ci", Status: store.WorkflowActive},
-			{Name: "triage", Status: store.WorkflowActive, TriggerFields: service.TriggerFields{Required: []string{"issue"}}},
-			{Name: "old", Status: store.WorkflowDisabled},
+		f.runs[apiclient.RunRunning] = []*apiclient.Run{{ID: "r1", Workflow: "fix-ci", Status: apiclient.RunRunning}}
+		f.runs[apiclient.RunQueued] = []*apiclient.Run{{ID: "r2", Workflow: "triage", Status: apiclient.RunQueued}}
+		f.runs[apiclient.RunWaiting] = []*apiclient.Run{{ID: "r3", Workflow: "ship", Status: apiclient.RunWaiting}}
+		f.runs[apiclient.RunFailed] = []*apiclient.Run{{ID: "r0", Workflow: "deploy", Status: apiclient.RunFailed, Error: "exit 1"}}
+		f.previews = []apiclient.Preview{{PreviewInstance: apiclient.PreviewInstance{ID: "p1", WorktreePath: "/w/feat-x", Status: apiclient.PreviewRunning, URL: "http://feat-x.localhost"}}}
+		f.workflows = []*apiclient.Workflow{
+			{Name: "fix-ci", Status: apiclient.WorkflowActive},
+			{Name: "triage", Status: apiclient.WorkflowActive, TriggerFields: apiclient.TriggerFields{Required: []string{"issue"}}},
+			{Name: "old", Status: apiclient.WorkflowDisabled},
 		}
 	})
 	st := Fetch(context.Background(), remoteDaemon(srv))
@@ -65,30 +61,30 @@ func TestFetch(t *testing.T) {
 
 func TestUsageSummary(t *testing.T) {
 	now := time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC)
-	rep := &usage.Report{Timezone: "America/Sao_Paulo", LimitUSD: 5, Records: []usage.Record{
+	rep := &apiclient.UsageReport{Timezone: "America/Sao_Paulo", LimitUSD: 5, Records: []apiclient.UsageRecord{
 		// 22:30 the previous day in São Paulo is "today" there.
 		{Day: "2026-10-24", InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 100, CacheWriteTokens: 50, CostUSD: cost(1.25)},
 		{Day: "2026-10-24", InputTokens: 10, Model: "unpriced"},
 		{Day: "2026-10-23", InputTokens: 99999, CostUSD: cost(9)},
 		{Error: "source unavailable: /h/x"},
-	}, Alerts: []usage.Alert{{Day: "2026-10-23"}}}
-	u := summarize(asWire(t, rep), now)
+	}, Alerts: []apiclient.UsageAlert{{Day: "2026-10-23"}}}
+	u := summarize(rep, now)
 	if u.Day != "2026-10-24" || u.Tokens != 1660 || u.CostUSD != 1.25 || !u.Unpriced || u.Over || u.Err != "" || u.LimitUSD != 5 {
 		t.Fatalf("%+v", u)
 	}
-	rep.Alerts = append(rep.Alerts, usage.Alert{Day: "2026-10-24"})
-	if u := summarize(asWire(t, rep), now); !u.Over {
+	rep.Alerts = append(rep.Alerts, apiclient.UsageAlert{Day: "2026-10-24"})
+	if u := summarize(rep, now); !u.Over {
 		t.Fatal("today's alert")
 	}
 	// Nothing today and a broken source: the error is the news.
-	rep = &usage.Report{Timezone: "bogus/zone", Records: []usage.Record{{Error: "unreadable"}}}
-	if u := summarize(asWire(t, rep), now); u.Err != "unreadable" || u.Day != now.In(time.Local).Format(time.DateOnly) {
+	rep = &apiclient.UsageReport{Timezone: "bogus/zone", Records: []apiclient.UsageRecord{{Error: "unreadable"}}}
+	if u := summarize(rep, now); u.Err != "unreadable" || u.Day != now.In(time.Local).Format(time.DateOnly) {
 		t.Fatalf("%+v", u)
 	}
 
 	f, srv := newFakeAPI(t)
 	f.set(func(f *fakeAPI) {
-		f.usage = usage.Report{Timezone: "UTC", Records: []usage.Record{{Day: "2026-10-25", OutputTokens: 7, CostUSD: cost(0.01)}}}
+		f.usage = apiclient.UsageReport{Timezone: "UTC", Records: []apiclient.UsageRecord{{Day: "2026-10-25", OutputTokens: 7, CostUSD: cost(0.01)}}}
 	})
 	if u := FetchUsage(context.Background(), remoteDaemon(srv), now); u.Tokens != 7 || u.Err != "" {
 		t.Fatalf("%+v", u)
@@ -96,30 +92,5 @@ func TestUsageSummary(t *testing.T) {
 	f.set(func(f *fakeAPI) { f.fail["GET /api/v1/usage"] = http.StatusBadRequest })
 	if u := FetchUsage(context.Background(), remoteDaemon(srv), now); !strings.Contains(u.Err, "injected") {
 		t.Fatalf("%+v", u)
-	}
-}
-
-// asWire sends a report through JSON, as the daemon does, into the
-// fields the tray reads.
-func asWire(t *testing.T, rep *usage.Report) *usageReport {
-	t.Helper()
-	b, err := json.Marshal(rep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out usageReport
-	if err := json.Unmarshal(b, &out); err != nil {
-		t.Fatal(err)
-	}
-	return &out
-}
-
-// The tray names states without importing store, which would link the
-// database drivers into the app.
-func TestStatesMatchTheStore(t *testing.T) {
-	for got, want := range map[string]string{runRunning: store.RunRunning, runQueued: store.RunQueued, runWaiting: store.RunWaiting, runFailed: store.RunFailed, workflowActive: store.WorkflowActive} {
-		if got != want {
-			t.Errorf("%q != store's %q", got, want)
-		}
 	}
 }
