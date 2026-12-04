@@ -212,6 +212,11 @@ func validateDesktop(name string, d *DesktopConfig) []error {
 // InjectProviders are the providers profiles.<name>.inject accepts.
 var InjectProviders = []string{"anthropic", "openai"}
 
+// egressPrivatePrefix mirrors egressproxy.PrivatePrefix: an egress entry
+// "private:host" lets host resolve to a private, loopback, link-local or
+// reserved address, which the proxy refuses otherwise (ADR 0057).
+const egressPrivatePrefix = "private:"
+
 // secretNameRe mirrors secrets.ValidName (config cannot import secrets).
 var secretNameRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$`)
 
@@ -519,8 +524,8 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("profiles.%s.egress is mandatory (use [] for no network)", name))
 		}
 		for _, h := range p.Egress {
-			if strings.ContainsAny(h, "/: ") {
-				errs = append(errs, fmt.Errorf("profiles.%s.egress: %q must be a hostname or *.domain", name, h))
+			if host := strings.TrimPrefix(h, egressPrivatePrefix); host == "" || strings.ContainsAny(host, "/: ") {
+				errs = append(errs, fmt.Errorf("profiles.%s.egress: %q must be a hostname or *.domain, optionally prefixed with %s to allow its private addresses", name, h, egressPrivatePrefix))
 			}
 		}
 		errs = append(errs, validateDesktop(name, p.Desktop)...)
