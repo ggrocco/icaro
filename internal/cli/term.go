@@ -8,13 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"icaro/internal/platform"
 )
 
-// IsTerminal reports whether f is a character device (a TTY).
-func IsTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+// IsTerminal reports whether f is a terminal. A character device is not
+// enough: stdin redirected from /dev/null is one, and is not interactive.
+func IsTerminal(f *os.File) bool { return platform.IsTerminal(f) }
 
 // ReadSecret reads a value without echo when stdin is a terminal, or the
 // whole of stdin (trailing newline trimmed) when it is piped.

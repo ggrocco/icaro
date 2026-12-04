@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -108,6 +110,30 @@ func TestReadSecretWithoutTerminal(t *testing.T) {
 	restore()
 	if err != nil || v != "s3cret" {
 		t.Fatalf("%v %q", err, v)
+	}
+}
+
+// Stdin redirected from /dev/null (cron, CI, scripts) is a character
+// device but not a terminal: ReadSecret reads it instead of running stty,
+// and Confirm refuses without --yes.
+func TestDevNullIsNotInteractive(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = devNull.Close() })
+	if IsTerminal(devNull) {
+		t.Fatalf("%s reported as a terminal", os.DevNull)
+	}
+	saved := os.Stdin
+	os.Stdin = devNull
+	v, err := ReadSecret("ignored: ", &strings.Builder{})
+	os.Stdin = saved
+	if err != nil || v != "" {
+		t.Fatalf("ReadSecret from %s: %v %q", os.DevNull, err, v)
+	}
+	if ok, err := Confirm(devNull, io.Discard, "proceed?"); ok || err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("Confirm from %s: %v %v", os.DevNull, ok, err)
 	}
 }
 
