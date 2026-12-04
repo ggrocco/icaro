@@ -157,3 +157,17 @@ func TestSessionPushCommand(t *testing.T) {
 	wantCLI(t, []string{"session", "push", "s2", "--force-with-lease", "--yes"}, "force-pushed")
 	failCLI(t, "not found", "session", "push", "nope")
 }
+
+func TestSessionDesktopPrintsLink(t *testing.T) {
+	fakeAPI(t, map[string]string{
+		"GET /api/v1/sessions/s1": `{"id":"s1","status":"running"}`,
+		"POST /api/v1/ui/link":    `{"url":"http://127.0.0.1:8787/ui/?token=abc","expires_in_seconds":60}`,
+	})
+	wantCLI(t, []string{"session", "desktop", "s1", "--print"}, "/ui/?token=abc#/sessions/s1/desktop\n", "single use")
+	failCLI(t, "not found", "session", "desktop", "nope", "--print")
+	fakeAPI(t, map[string]string{
+		"GET /api/v1/sessions/s1": `{"id":"s1","status":"running"}`,
+		"POST /api/v1/ui/link":    `{"url":"http://127.0.0.1:8787/ui/","trusted":true}`,
+	})
+	wantCLI(t, []string{"session", "desktop", "s1", "--print"}, "/ui/#/sessions/s1/desktop\n", "no sign-in needed")
+}

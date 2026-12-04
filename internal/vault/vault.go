@@ -52,6 +52,8 @@ const (
 	// ActionDesktop records a person opening a session's desktop
 	// (ADR 0044), which shows the browser the vault's logins are typed into.
 	ActionDesktop = "desktop_open"
+	// ActionDesktopClose records the end of that view.
+	ActionDesktopClose = "desktop_close"
 )
 
 // Outcomes recorded on audit rows.

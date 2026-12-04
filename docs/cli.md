@@ -258,6 +258,14 @@ icaro doctor [flags]
       --json   print JSON
 ```
 
+## `icaro gemini`
+
+Run gemini in an isolated session for the current repository
+
+```text
+icaro gemini [ARGS...]
+```
+
 ## `icaro host`
 
 The daemon can be signed in to any number of remote Ícaro daemons at once. Each
@@ -947,7 +955,7 @@ Aliases: sessions
       --json   print JSON
 ```
 
-Subcommands: `attach` `create` `get` `list` `projects` `push` `rm` `start` `stop`
+Subcommands: `attach` `create` `desktop` `get` `list` `projects` `push` `rm` `start` `stop`
 
 ## `icaro session attach`
 
@@ -969,6 +977,20 @@ icaro session create [NAME] [flags]
       --base string      commit-ish the new branch starts from (default: HEAD)
       --profile string   profile (default: sessions.default_profile)
       --repo string      repository path (default: current directory)
+```
+
+## `icaro session desktop`
+
+Open the session's desktop (its screen and browser) in the web UI.
+
+The session's profile needs `desktop: {enabled: true}`. Whoever opens the desktop can type into the session's browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.
+
+```text
+icaro session desktop ID [flags]
+```
+
+```text
+      --print   print the link instead of opening a browser
 ```
 
 ## `icaro session get`
@@ -1187,6 +1209,98 @@ icaro usage [flags]
       --json           print JSON
       --no-save        do not store snapshots in the database
       --since string   window start: a duration in days (7d) or a date (2025-03-01) (default "7d")
+```
+
+## `icaro vault`
+
+The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0043).
+An entry is readable only by sessions of a profile it is granted to. Every read, refusal and change is
+recorded in the audit log (icaro vault audit). No command prints a value.
+
+Subcommands: `audit` `grant` `ls` `revoke` `rm` `set`
+
+## `icaro vault audit`
+
+Show who read or changed vault entries, newest first
+
+```text
+icaro vault audit [--entry NAME] [--session ID] [--action get|denied|...] [--since 24h] [flags]
+```
+
+```text
+      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open)
+      --entry string     only this entry
+      --json             print JSON
+      --limit int        at most this many rows (max 1000) (default 100)
+      --session string   only this session id
+      --since duration   only rows newer than this, e.g. 24h
+```
+
+## `icaro vault grant`
+
+Let the sessions of a profile read an entry, optionally in one project only
+
+```text
+icaro vault grant NAME --profile P [--project DIR] [flags]
+```
+
+```text
+      --profile string   agent profile whose sessions may read the entry
+      --project string   repository the grant is limited to (any directory inside it)
+```
+
+## `icaro vault ls`
+
+List entries, their fields and grants (values are never shown)
+
+```text
+icaro vault ls [flags]
+```
+
+Aliases: list
+
+```text
+      --json   print JSON
+```
+
+## `icaro vault revoke`
+
+Remove a grant
+
+```text
+icaro vault revoke NAME --profile P [--project DIR] [flags]
+```
+
+```text
+      --profile string   agent profile whose sessions may read the entry
+      --project string   repository the grant is limited to (any directory inside it)
+```
+
+## `icaro vault rm`
+
+Delete an entry and its grants (its audit rows stay)
+
+```text
+icaro vault rm NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro vault set`
+
+Create or replace an entry; secret fields are read from stdin or a hidden prompt, never from argv
+
+```text
+icaro vault set NAME [--kind login|token|note] [--url URL] [--field username=bot] [--secret password] [flags]
+```
+
+```text
+      --field stringArray   non-secret field NAME=VALUE, e.g. username=bot (repeatable)
+      --kind string         entry kind: login, token, note (default "login")
+      --secret strings      secret field read from stdin or a hidden prompt (repeatable; default: password, token or notes by kind)
+      --url string          site or API the entry is for
 ```
 
 ## `icaro version`

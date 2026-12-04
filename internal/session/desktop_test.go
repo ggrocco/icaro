@@ -1,11 +1,15 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 
 	"icaro/internal/config"
+	"icaro/internal/container/docker"
 )
 
 // TestDesktopSession: a desktop profile's session runs the desktop
@@ -45,5 +49,63 @@ func TestDesktopSession(t *testing.T) {
 	pj, _, _ := e.m.o.Homes.Read("claude", plain.ID, ".claude.json")
 	if strings.Contains(string(pj), "playwright-mcp") {
 		t.Fatalf("%s", pj)
+	}
+}
+
+// TestDesktopStream: the viewer's bytes go through `icaro tcp-relay` to
+// the container's VNC port, only for a running desktop session.
+func TestDesktopStream(t *testing.T) {
+	t.Parallel()
+	fx := &fakeExecer{execs: make(chan docker.ExecOptions, 4)}
+	e := newEnv(t, 4, func(o *Options) { o.Execer = fx })
+	ctx := context.Background()
+	e.cfg.Profiles["browser"] = config.ProfileConfig{Agent: "claude", Image: config.DefaultBrowserImage, Egress: []string{},
+		Desktop: &config.DesktopConfig{Enabled: true}}
+	s, err := e.m.Create(ctx, CreateRequest{RepoPath: e.repo, Name: "browse", Profile: "browser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.run = func(o docker.ExecOptions, stdout, _ io.Writer) (int, error) {
+		in, _ := io.ReadAll(o.StdinStream)
+		_, _ = stdout.Write(append([]byte("vnc:"), in...))
+		return 0, nil
+	}
+	var out bytes.Buffer
+	if err := e.m.DesktopStream(ctx, s.ID, strings.NewReader("RFB"), &out); err != nil || out.String() != "vnc:RFB" {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+	if o := <-fx.execs; strings.Join(o.Cmd, " ") != "icaro tcp-relay 127.0.0.1:5900" || o.User != "1234:1234" {
+		t.Fatalf("%+v", o)
+	}
+	tgt, err := e.m.Desktop(ctx, s.ID)
+	if err != nil || tgt.Profile != "browser" || tgt.ProjectID == "" {
+		t.Fatalf("%+v %v", tgt, err)
+	}
+
+	fx.run = func(docker.ExecOptions, io.Writer, io.Writer) (int, error) { return 0, errors.New("exec failed") }
+	if err := e.m.DesktopStream(ctx, s.ID, strings.NewReader(""), io.Discard); err == nil {
+		t.Fatal("exec error")
+	}
+	fx.run = func(_ docker.ExecOptions, _, stderr io.Writer) (int, error) {
+		_, _ = stderr.Write([]byte("connection refused"))
+		return 1, nil
+	}
+	var inv *ErrInvalid
+	if err := e.m.DesktopStream(ctx, s.ID, strings.NewReader(""), io.Discard); !errors.As(err, &inv) || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatal(err)
+	}
+
+	plain, _ := e.m.Create(ctx, CreateRequest{RepoPath: e.repo, Name: "plain"})
+	if _, err := e.m.Desktop(ctx, plain.ID); !errors.As(err, &inv) {
+		t.Fatalf("no desktop: %v", err)
+	}
+	if _, err := e.m.Desktop(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Stop(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.DesktopStream(ctx, s.ID, strings.NewReader(""), io.Discard); !errors.As(err, &inv) {
+		t.Fatalf("stopped: %v", err)
 	}
 }

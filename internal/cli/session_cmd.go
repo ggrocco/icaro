@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -275,7 +276,29 @@ func newSessionCmd(opts *rootOpts) *cobra.Command {
 			return tw.Flush()
 		},
 	}
-	cmd.AddCommand(create, list, get, stop, start, rm, push, attach, projects)
+	var desktopPrint bool
+	desktop := &cobra.Command{
+		Use:   "desktop ID",
+		Short: "Open the session's desktop (its screen and browser) in the web UI",
+		Long: "Open the session's desktop (its screen and browser) in the web UI.\n\n" +
+			"The session's profile needs `desktop: {enabled: true}`. Whoever opens the desktop can type into the " +
+			"session's browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			s, err := c.GetSession(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			return openUI(cmd, opts, "#/sessions/"+url.PathEscape(s.ID)+"/desktop", desktopPrint)
+		},
+	}
+	desktop.Flags().BoolVar(&desktopPrint, "print", false, "print the link instead of opening a browser")
+
+	cmd.AddCommand(create, list, get, stop, start, rm, push, attach, desktop, projects)
 	return cmd
 }
 

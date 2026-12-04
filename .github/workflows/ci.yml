@@ -95,6 +95,7 @@ jobs:
           - { pkg: ./internal/workflow, fuzz: FuzzParse }
           - { pkg: ./internal/integration, fuzz: FuzzParse }
           - { pkg: ./internal/preview, fuzz: FuzzParseCompose }
+          - { pkg: ./internal/wsock, fuzz: FuzzReadFrame }
           - { pkg: ./internal/assist/stream, fuzz: FuzzParse }
           - { pkg: ./internal/assist/distill, fuzz: FuzzParseSummary }
     steps:
