@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"icaro/internal/clientconfig"
 )
 
 func isolate(t *testing.T) string {
@@ -76,8 +78,26 @@ func TestLoadFileFromHome(t *testing.T) {
 	if cfg.SQLitePath() != filepath.Join(home, "config", "icaro.db") {
 		t.Fatalf("sqlite path = %s", cfg.SQLitePath())
 	}
-	if ResolvedPath("") == "" {
-		t.Fatal("resolved path")
+}
+
+// The client's keys are not the daemon's: a file or environment that sets
+// them loads, and the daemon's settings do not carry them.
+func TestClientKeysAreNotTheDaemons(t *testing.T) {
+	home := isolate(t)
+	p := filepath.Join(home, "icaro.yaml")
+	if err := os.WriteFile(p, []byte("version: 1\ndaemon:\n  url: http://127.0.0.1:1\n  listen: 127.0.0.1:2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ICARO_DAEMON__TOKEN", "t")
+	cfg, err := Load(p)
+	if err != nil || cfg.Daemon.Listen != "127.0.0.1:2" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if CurrentVersion != clientconfig.CurrentVersion {
+		t.Fatal("one schema version")
 	}
 }
 
@@ -137,9 +157,6 @@ func TestExplicitMissingFile(t *testing.T) {
 	isolate(t)
 	if _, err := Load(filepath.Join(t.TempDir(), "nope.yaml")); err == nil {
 		t.Fatal("missing explicit config must fail")
-	}
-	if envKey("ICARO_MASTER_KEY") != "" || envKey("ICARO_DAEMON__LISTEN") != "daemon.listen" {
-		t.Fatal("envKey")
 	}
 }
 
@@ -226,9 +243,6 @@ func TestPathsAndConfigFile(t *testing.T) {
 	if cfg.SQLitePath() != "/srv/icaro.db" {
 		t.Fatal("an explicit sqlite DSN wins")
 	}
-	if ResolvedPath("") != "" {
-		t.Fatal("no config file yet")
-	}
 
 	// ICARO_CONFIG names the file; a missing one is an error.
 	p := filepath.Join(t.TempDir(), "c.yaml")
@@ -261,16 +275,6 @@ func TestPathsAndConfigFile(t *testing.T) {
 	}
 }
 
-func TestExpandHome(t *testing.T) {
-	t.Setenv("HOME", "/home/u")
-	if got := expandHome("~/x"); got != "/home/u/x" {
-		t.Fatalf("expand: %s", got)
-	}
-	if got := expandHome("/abs"); got != "/abs" {
-		t.Fatalf("abs: %s", got)
-	}
-}
-
 // Every layer is typed by the field it lands in: an environment value
 // that looks like a number stays a string where the field is a string,
 // and a file overrides one key of a map without dropping the defaults.
@@ -280,7 +284,7 @@ func TestLoadTypesEveryLayer(t *testing.T) {
 	if err := os.WriteFile(p, []byte("version: 1\nlimits:\n  cpus: 1.5\npreviews:\n  debounce: 750ms\nprofiles:\n  claude:\n    runtime: runsc\n  codex:\n    egress: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ICARO_DAEMON__TOKEN", "12345")
+	t.Setenv("ICARO_DAEMON__PUBLIC_URL", "12345")
 	t.Setenv("ICARO_PREVIEWS__ENABLED", "false")
 	t.Setenv("ICARO_WEBHOOKS__MAX_SKEW", "90s")
 	t.Setenv("ICARO_USAGE__DAILY_LIMIT_USD", "2.5")
@@ -289,7 +293,7 @@ func TestLoadTypesEveryLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Daemon.Token != "12345" || cfg.Previews.Enabled || cfg.Webhooks.MaxSkew != 90*time.Second || cfg.Usage.DailyLimit != 2.5 {
+	if cfg.Daemon.PublicURL != "12345" || cfg.Previews.Enabled || cfg.Webhooks.MaxSkew != 90*time.Second || cfg.Usage.DailyLimit != 2.5 {
 		t.Fatalf("env: %+v %+v %+v %+v", cfg.Daemon, cfg.Previews, cfg.Webhooks, cfg.Usage)
 	}
 	if cfg.Memory.Preamble != "a: b # not a comment" {

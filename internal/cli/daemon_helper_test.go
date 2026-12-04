@@ -26,10 +26,7 @@ import (
 func startDaemon(t *testing.T) string {
 	t.Helper()
 	home := daemonEnv(t)
-	cfg, err := (&Options{}).LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := daemonConfig(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- app.Serve(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
@@ -46,6 +43,20 @@ func startDaemon(t *testing.T) string {
 	})
 	waitDaemon(t, cfg, done)
 	return home
+}
+
+// daemonConfig loads the daemon's settings for the in-process daemon; the
+// commands under test load only the client's.
+func daemonConfig(t *testing.T) *config.Config {
+	t.Helper()
+	cfg, err := config.Load("")
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
 // waitDaemon waits until the daemon answers on its socket.

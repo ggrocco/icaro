@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/config"
 	"icaro/internal/daemon"
 )
 
@@ -34,8 +33,9 @@ func intgJSON(w io.Writer, v any) error {
 
 // reloadIfRunning nudges a running daemon after a pack change; it never
 // starts one (the watcher would pick the change up anyway).
-func (o *Options) ReloadIfRunning(ctx context.Context, cfg *config.Config) {
-	if cfg.Daemon.URL == "" && daemon.Ping(ctx, cfg.Layout()) != nil {
+func (o *Options) ReloadIfRunning(ctx context.Context) {
+	cfg, err := o.ClientConfig()
+	if err != nil || (!cfg.Remote() && daemon.Ping(ctx, cfg.Layout()) != nil) {
 		return
 	}
 	if c, err := o.Client(ctx); err == nil {

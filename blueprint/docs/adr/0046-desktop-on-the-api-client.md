@@ -26,4 +26,4 @@ To check those copies against the daemon, its tests built the fake API's replies
 
 - The app and its tests link only the client packages and the YAML parser. A test that reaches for a domain type fails lint.
 - The tray and the CLI decode the same DTOs, so there is one copy of the JSON shape on the client side instead of two.
-- The app still links the daemon's configuration loader (`config`) and the client half of `daemon` (ping, socket client, start). Both are leaves over `paths` and `platform`. The CLI shares them, so the app and the CLI resolve the same daemon.
+- The app still links the daemon's configuration loader (`config`) and the client half of `daemon` (ping, socket client, start). Both are leaves over `paths` and `platform`. The CLI shares them, so the app and the CLI resolve the same daemon. [ADR 0047](0047-client-settings.md) then split the client's settings from the daemon's, so the app links `clientconfig` instead of `config`.

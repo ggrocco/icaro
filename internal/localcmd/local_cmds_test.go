@@ -55,7 +55,9 @@ func TestTokenInitMigrateAndConfig(t *testing.T) {
 		t.Fatalf("token leaked:\n%s", out)
 	}
 
-	// An invalid configuration fails every command that loads it.
+	// An invalid daemon setting fails every local command, which loads
+	// the daemon's settings; API-client commands load only the client's
+	// (TestClientCommandsIgnoreDaemonSettings).
 	t.Setenv("ICARO_DAEMON__UI_LISTEN", "0.0.0.0:8787")
 	failCLI(t, "must be a loopback address", "config", "show")
 	failCLI(t, "must be a loopback address", "migrate")
@@ -63,18 +65,41 @@ func TestTokenInitMigrateAndConfig(t *testing.T) {
 	failCLI(t, "must be a loopback address", "token", "revoke", "x")
 	failCLI(t, "must be a loopback address", "token", "create", "--name", "y")
 	failCLI(t, "must be a loopback address", "init")
-	failCLI(t, "must be a loopback address", "workflow", "list")
 	failCLI(t, "must be a loopback address", "usage")
 	failCLI(t, "must be a loopback address", "update", "--check")
 	failCLI(t, "must be a loopback address", "service", "status")
 	failCLI(t, "must be a loopback address", "preview", "lint", t.TempDir())
 	failCLI(t, "must be a loopback address", "doctor")
-	failCLI(t, "must be a loopback address", "mcp")
 	failCLI(t, "must be a loopback address", "integration", "add", "file:///nowhere")
 	failCLI(t, "must be a loopback address", "integration", "update", "x")
 	failCLI(t, "must be a loopback address", "integration", "push", "x")
 	failCLI(t, "must be a loopback address", "integration", "remove", "x", "--yes")
 	failCLI(t, "must be a loopback address", "serve")
+}
+
+// A client loads only the client settings (ADR 0047): a daemon setting
+// that the running daemon would refuse at its next start does not stop
+// workflow list or config show's client half.
+func TestClientCommandsIgnoreDaemonSettings(t *testing.T) {
+	startDaemon(t)
+	t.Setenv("ICARO_DAEMON__UI_LISTEN", "0.0.0.0:8787")
+	t.Setenv("ICARO_WORKFLOWS__CONCURRENCY", "many")
+	wantCLI(t, []string{"workflow", "list"}, "NAME")
+	failCLI(t, "many", "config", "show")
+}
+
+// config show prints the client's daemon.url with the daemon's block.
+func TestConfigShowIncludesTheClientKeys(t *testing.T) {
+	daemonEnv(t)
+	t.Setenv("ICARO_DAEMON__URL", "http://127.0.0.1:9")
+	t.Setenv("ICARO_DAEMON__TOKEN", "s3cret")
+	out := wantCLI(t, []string{"config", "show"}, "url: http://127.0.0.1:9", "token: '***'", "ui_listen: 127.0.0.1:0")
+	if strings.Contains(out, "s3cret") {
+		t.Fatalf("token leaked:\n%s", out)
+	}
+	// A client setting the client refuses fails config show too.
+	t.Setenv("ICARO_DAEMON__TOKEN", "")
+	failCLI(t, "daemon.url is set but no token", "config", "show")
 }
 
 func TestRemoteDaemonNeedsToken(t *testing.T) {
@@ -233,7 +258,7 @@ func TestServeRemoteListen(t *testing.T) {
 	t.Setenv("ICARO_DAEMON__ALLOW_REMOTE", "")
 	t.Setenv("ICARO_DAEMON__LISTEN", "")
 
-	cfg, err := (&cli.Options{}).LoadConfig()
+	cfg, err := loadConfig(&cli.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

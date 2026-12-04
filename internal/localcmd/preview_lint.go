@@ -23,7 +23,7 @@ func newPreviewLintCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
