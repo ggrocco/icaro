@@ -63,7 +63,7 @@ func InjectProfiles(cfg *config.Config) map[string]map[string]string {
 
 // RelayProfiles are the profiles whose egress proxy runs the relay to the
 // daemon: those that inject credentials, and those on a microVM runtime,
-// whose sessions reach their MCP server through it (ADR 0046). A
+// whose sessions reach their MCP server through it (ADR 0047). A
 // microVM profile without inject has an empty provider map.
 func RelayProfiles(cfg *config.Config) map[string]map[string]string {
 	out := InjectProfiles(cfg)

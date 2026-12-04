@@ -236,7 +236,7 @@ func (e *Engine) ServeSession(ctx context.Context, id session.Identity, socketPa
 
 // SessionHandler is the same per-session server as ServeSession, over
 // streamable HTTP, for a microVM session that reaches it through the
-// egress relay (ADR 0046). The caller has authorized the session; the
+// egress relay (ADR 0047). The caller has authorized the session; the
 // scope is id, whatever the request says.
 func (e *Engine) SessionHandler(id session.Identity) (http.Handler, error) {
 	caller, err := sessionCaller(id)

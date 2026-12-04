@@ -175,7 +175,7 @@ System calls are slower under gVisor, so builds and tests in a session take long
 
 ## MicroVMs (Kata Containers)
 
-On a Linux host with KVM, a profile can run each session in a [Kata Containers](https://katacontainers.io) microVM: the container gets its own guest kernel, so an exploit has to escape a hardware-virtualized VM as well as the container ([ADR 0046](../blueprint/docs/adr/0046-microvm-runtime.md)).
+On a Linux host with KVM, a profile can run each session in a [Kata Containers](https://katacontainers.io) microVM: the container gets its own guest kernel, so an exploit has to escape a hardware-virtualized VM as well as the container ([ADR 0047](../blueprint/docs/adr/0047-microvm-runtime.md)).
 
 1. Install Kata Containers 3.x and check the host. Docker starts Kata's containerd shim by name, so no `daemon.json` entry is needed:
 

@@ -1,5 +1,5 @@
 // Package desktopsvc is the service layer of the session desktop viewer
-// (ADR 0048, ADR 0045): it finds the session's desktop, audits every open
+// (ADR 0049, ADR 0045): it finds the session's desktop, audits every open
 // and close in the vault's trail, and relays the screen.
 package desktopsvc
 

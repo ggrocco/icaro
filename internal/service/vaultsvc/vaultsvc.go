@@ -1,4 +1,4 @@
-// Package vaultsvc is the service layer of the vault (ADR 0047, ADR 0045).
+// Package vaultsvc is the service layer of the vault (ADR 0048, ADR 0045).
 // No method returns a value: agents read values only through vault_get on
 // their session's MCP server.
 package vaultsvc

@@ -23,7 +23,7 @@ type desktopStream interface {
 // container to end before cancelling it.
 var desktopRelayWait = 5 * time.Second
 
-// RegisterDesktop adds the session desktop viewer (ADR 0048): a WebSocket
+// RegisterDesktop adds the session desktop viewer (ADR 0049): a WebSocket
 // carrying the session's VNC stream. It needs write scope, because the
 // viewer can type into the session's browser.
 func RegisterDesktop(s *Server, d *desktopsvc.Service) {

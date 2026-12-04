@@ -49,7 +49,7 @@ func (m *Manager) desktopRow(ctx context.Context, id string) (*store.SessionRow,
 
 // DesktopStream connects in and out to the VNC server of session id
 // through `icaro tcp-relay`, run in the container: no port is published
-// and no route reaches the session (ADR 0048). It returns when the relay
+// and no route reaches the session (ADR 0049). It returns when the relay
 // ends or ctx is done.
 func (m *Manager) DesktopStream(ctx context.Context, id string, in io.Reader, out io.Writer) error {
 	row, err := m.desktopRow(ctx, id)

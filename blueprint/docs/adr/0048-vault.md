@@ -1,10 +1,10 @@
-# ADR 0047 — A vault for agent passwords and tokens, with an audit trail
+# ADR 0048 — A vault for agent passwords and tokens, with an audit trail
 
 **Status:** Accepted. Built in [Phase 21](../phases/21-vault.md).
 
 ## Context
 
-Agents that work in a browser ([ADR 0048](0048-session-desktop.md)) have to log in to websites and call APIs with their own tokens. Today the operator has three choices, and none of them is good:
+Agents that work in a browser ([ADR 0049](0049-session-desktop.md)) have to log in to websites and call APIs with their own tokens. Today the operator has three choices, and none of them is good:
 
 - **Paste the credential into the prompt.** It ends up in transcripts, logs and memory.
 - **Put it in the profile home.** It is then readable by every session of the profile, forever, and nothing records its use.
@@ -24,7 +24,7 @@ The operator needs a place to keep these credentials in Ícaro, a way to give ea
   - `vault_list` returns the names, kinds, URLs and field names granted to this session, with no values.
   - `vault_get {name, field}` returns one field's value.
 
-  The caller is the session fixed by the socket (or by the relay token on a microVM profile, [ADR 0046](0046-microvm-runtime.md)), never an argument. This is a deliberate exception to "no MCP tool returns a secret value": it applies to vault entries only, on session servers only. The host `/mcp` endpoint and assistant sessions do not get the tools, and neither the API nor the CLI returns a value.
+  The caller is the session fixed by the socket (or by the relay token on a microVM profile, [ADR 0047](0047-microvm-runtime.md)), never an argument. This is a deliberate exception to "no MCP tool returns a secret value": it applies to vault entries only, on session servers only. The host `/mcp` endpoint and assistant sessions do not get the tools, and neither the API nor the CLI returns a value.
 - **Every access is audited, and the audit comes first.** `vault_audit` gets one append-only row per access:
   - reads: `list`, `get`, and `denied` with the reason;
   - admin writes: `set`, `delete`, `grant` and `revoke`.

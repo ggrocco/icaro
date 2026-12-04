@@ -99,7 +99,7 @@ func TestInjectCheck(t *testing.T) {
 }
 
 // TestMicroVMRelayWiring: a Kata profile gets the relay without
-// injecting anything, and the relay serves session MCP (ADR 0046).
+// injecting anything, and the relay serves session MCP (ADR 0047).
 func TestMicroVMRelayWiring(t *testing.T) {
 	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), func(c *config.Config) {
 		p := c.Profiles["claude"]
