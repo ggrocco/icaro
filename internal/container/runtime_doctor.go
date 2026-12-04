@@ -19,7 +19,9 @@ type RuntimeEngine interface {
 // runtime, e.g. runsc for gVisor) the engine has not registered: the
 // profile's sessions, and the steps of runs on it, would fail to start.
 // runtimes maps a profile to its runtime; profiles on Docker's default
-// runtime are left out.
+// runtime are left out. A microVM runtime (Kata, ADR 0042) given by its
+// containerd shim name needs no registration, but the host must have
+// /dev/kvm and pass `kata-runtime check`.
 func RuntimeCheck(e RuntimeEngine, runtimes map[string]string) doctor.Check {
 	return doctor.Func("container runtimes", func(ctx context.Context) doctor.Result {
 		if len(runtimes) == 0 {
@@ -37,19 +39,31 @@ func RuntimeCheck(e RuntimeEngine, runtimes map[string]string) doctor.Check {
 			profiles = append(profiles, p)
 		}
 		slices.Sort(profiles)
-		var ok, missing []string
+		var ok, missing, vm []string
 		for _, p := range profiles {
 			rt := runtimes[p]
-			if slices.Contains(registered, rt) {
+			switch {
+			case slices.Contains(registered, rt) || (isShim(rt) && IsMicroVM(rt)):
 				ok = append(ok, p+": "+rt)
-			} else {
+			default:
 				missing = append(missing, fmt.Sprintf("%s uses %q", p, rt))
+			}
+			if IsMicroVM(rt) {
+				vm = append(vm, p)
 			}
 		}
 		if len(missing) > 0 {
 			return doctor.Result{Severity: doctor.Error, Detail: fmt.Sprintf(
 				"not registered with Docker, so these profiles cannot start containers: %s (registered: %s); install the runtime and register it in /etc/docker/daemon.json (gVisor: `sudo runsc install -- --host-uds=open` and restart Docker), or clear the profile's runtime",
 				strings.Join(missing, ", "), strings.Join(registered, ", "))}
+		}
+		if len(vm) > 0 {
+			// A microVM runtime also needs the host's virtualization.
+			for _, err := range []error{checkKVM(), kataCheck(ctx)} {
+				if err != nil {
+					return doctor.Result{Severity: doctor.Error, Detail: fmt.Sprintf("microVM profiles %s cannot start: %v", strings.Join(vm, ", "), err)}
+				}
+			}
 		}
 		return doctor.Result{Severity: doctor.OK, Detail: strings.Join(ok, ", ")}
 	})

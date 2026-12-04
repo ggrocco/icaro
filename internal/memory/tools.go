@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"icaro/internal/mcp"
@@ -222,18 +223,37 @@ func (e *Engine) SessionServer() *mcp.Server { return e.sessionServer }
 // can change it. stop closes the listener and removes the socket; so does
 // cancelling ctx.
 func (e *Engine) ServeSession(ctx context.Context, id session.Identity, socketPath string) (func(), error) {
-	if id.ProjectID == "" {
-		return nil, fmt.Errorf("%w: session %s has no project", ErrInvalid, id.SessionID)
-	}
-	caller := mcp.Caller{
-		ProjectID: id.ProjectID, Branch: id.Branch, Agent: id.Agent, SessionID: id.SessionID,
-		Principal: "session:" + id.SessionID, Scope: "write",
+	caller, err := sessionCaller(id)
+	if err != nil {
+		return nil, err
 	}
 	stop, err := mcp.ServeUnix(ctx, e.sessionServer, caller, socketPath)
 	if errors.Is(err, mcp.ErrSocketPath) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return stop, err
+}
+
+// SessionHandler is the same per-session server as ServeSession, over
+// streamable HTTP, for a microVM session that reaches it through the
+// egress relay (ADR 0042). The caller has authorized the session; the
+// scope is id, whatever the request says.
+func (e *Engine) SessionHandler(id session.Identity) (http.Handler, error) {
+	caller, err := sessionCaller(id)
+	if err != nil {
+		return nil, err
+	}
+	return e.sessionServer.HTTPHandler(func(*http.Request) (mcp.Caller, error) { return caller, nil }), nil
+}
+
+func sessionCaller(id session.Identity) (mcp.Caller, error) {
+	if id.ProjectID == "" {
+		return mcp.Caller{}, fmt.Errorf("%w: session %s has no project", ErrInvalid, id.SessionID)
+	}
+	return mcp.Caller{
+		ProjectID: id.ProjectID, Branch: id.Branch, Agent: id.Agent, SessionID: id.SessionID,
+		Principal: "session:" + id.SessionID, Scope: "write",
+	}, nil
 }
 
 // MaxSocketPath is the portable limit for a Unix socket path (macOS

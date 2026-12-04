@@ -127,6 +127,9 @@ func (a AgentSpec) Build() (docker.Spec, docker.NetSpec) {
 		cmd = KeepAlive
 	}
 	env := append([]string{"HOME=" + HomePath, "TERM=xterm-256color", "LANG=C.UTF-8"}, a.Egress.Env...)
+	if IsMicroVM(a.Runtime) {
+		env = append(env, "ICARO_MICROVM=1")
+	}
 	if d := a.Desktop; d != nil {
 		if len(a.Command) == 0 {
 			cmd = DesktopCommand

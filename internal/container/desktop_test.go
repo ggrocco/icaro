@@ -31,3 +31,22 @@ func TestAgentSpecDesktop(t *testing.T) {
 		t.Fatalf("%+v", plain)
 	}
 }
+
+func TestIsMicroVM(t *testing.T) {
+	for rt, want := range map[string]bool{
+		"io.containerd.kata.v2": true, "io.containerd.kata-fc.v2": true, "kata": true, "kata-qemu": true, "Kata-CLH": true,
+		"": false, "runsc": false, "runc": false, "io.containerd.runc.v2": false, "katana": false, "io.containerd.kata": false,
+	} {
+		if IsMicroVM(rt) != want {
+			t.Errorf("%q: %v", rt, !want)
+		}
+	}
+	vm, _ := AgentSpec{Name: "s", Image: "i", Runtime: "io.containerd.kata.v2", Egress: Attachment{Hosts: []string{"icaro-egress:10.0.0.2"}}}.Build()
+	if !slices.Contains(vm.Env, "ICARO_MICROVM=1") || vm.HostConfig.Runtime != "io.containerd.kata.v2" || len(vm.HostConfig.ExtraHosts) != 1 {
+		t.Fatalf("%+v", vm)
+	}
+	gv, _ := AgentSpec{Name: "s", Image: "i", Runtime: "runsc"}.Build()
+	if slices.Contains(gv.Env, "ICARO_MICROVM=1") {
+		t.Fatal("gVisor is not a microVM")
+	}
+}

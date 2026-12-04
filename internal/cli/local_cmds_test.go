@@ -480,3 +480,25 @@ func (b *syncBuffer) String() (s string) {
 	b.ops.Do(func() { s = b.buf.String() })
 	return s
 }
+
+func TestMCPBridgeOverRelay(t *testing.T) {
+	daemonEnv(t)
+	var auth, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, path = r.Header.Get("Authorization"), r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	tok := writeFile(t, dir, "mcp.token", "icaro-injected.S.x\n")
+	restore := withStdio(t, `{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
+	_, err := runCLI(t, "", "mcp", "--url", srv.URL+"/mcp/", "--token-file", tok)
+	out := restore()
+	if err != nil || !strings.Contains(out, `"result"`) || auth != "Bearer icaro-injected.S.x" || path != "/mcp/" {
+		t.Fatalf("relay bridge: %v auth=%q path=%q\n%s", err, auth, path, out)
+	}
+	failCLI(t, "mcp token", "mcp", "--url", srv.URL, "--token-file", filepath.Join(dir, "missing"))
+	failCLI(t, "is empty", "mcp", "--url", srv.URL, "--token-file", writeFile(t, dir, "empty", " \n"))
+	failCLI(t, "token-file", "mcp", "--url", srv.URL)
+}

@@ -460,16 +460,20 @@ Bridges an MCP client speaking stdio to Ícaro's MCP server.
 
 On the host (no --socket) it connects to the daemon's /mcp endpoint, scoped to the project of --project
 (default: the current directory's git repository). Inside a session container the agent config runs
-`icaro mcp --socket /icaro/mcp.sock`, whose scope is fixed by the session.
+`icaro mcp --socket /icaro/mcp.sock`, whose scope is fixed by the session. In a microVM session
+(ADR 0042), where a socket cannot cross into the VM, it runs `icaro mcp --url <relay>/mcp/ --token-file
+/icaro/mcp.token` instead: the same server, reached through the egress proxy with the session's token.
 
 ```text
 icaro mcp [flags]
 ```
 
 ```text
-      --agent string     agent name recorded on memories
-      --project string   project directory that scopes memory (default: current git repository)
-      --socket string    session MCP socket (inside agent containers: /icaro/mcp.sock)
+      --agent string        agent name recorded on memories
+      --project string      project directory that scopes memory (default: current git repository)
+      --socket string       session MCP socket (inside agent containers: /icaro/mcp.sock)
+      --token-file string   file holding the session token for --url
+      --url string          session MCP endpoint on the egress relay (microVM sessions)
 ```
 
 ## `icaro memory`

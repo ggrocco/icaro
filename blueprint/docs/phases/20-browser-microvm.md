@@ -45,15 +45,15 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
 
 ### Part C — Kata runtime (after S14)
 
-- [ ] `container.IsMicroVM`, `ICARO_MICROVM=1` and the `/etc/hosts` proxy entry.
-- [ ] **Memory MCP over the relay.**
+- [x] `container.IsMicroVM`, `ICARO_MICROVM=1` and the `/etc/hosts` proxy entry.
+- [x] **Memory MCP over the relay.**
   - The `/mcp/` relay prefix.
-  - The per-profile daemon MCP socket.
-  - The token-to-caller resolver.
-  - `icaro mcp --url`.
+  - The profile's injection socket also serves `/mcp/` (relay-only for a microVM profile that injects nothing).
+  - The token-to-caller resolver (`Manager.MCPIdentity`, `memory.Engine.SessionHandler`).
+  - `icaro mcp --url --token-file`, and the token in `/icaro/mcp.token`.
   - The proxy is started for a microVM profile even when its allowlist is empty.
-- [ ] **Doctor.** Checks for `/dev/kvm`, `kata-runtime check` and the Docker Desktop message.
-- [ ] **CI.** A `kata` job with `ICARO_TEST_RUNTIME=io.containerd.kata.v2`.
+- [x] **Doctor.** Checks for `/dev/kvm`, `kata-runtime check` and the Docker Desktop message; a shim name needs no `daemon.json` entry.
+- [x] **CI.** A `kata` job with `ICARO_TEST_RUNTIME=io.containerd.kata.v2`, opt-in (`ICARO_KATA_CI`) until S14 pins `KATA_VERSION` and `KATA_SHA256`. The integration tests check the guest kernel, and the e2e spine reaches memory over the relay from inside the guest.
 - [ ] **Docs.** `docs/browser.md` and `docs/sessions.md` (isolation levels).
 
 ## Acceptance criteria

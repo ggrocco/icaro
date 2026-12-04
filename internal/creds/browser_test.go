@@ -71,3 +71,17 @@ func TestConfigureBrowser(t *testing.T) {
 		t.Fatal("the preamble names the vault tools")
 	}
 }
+
+func TestConfigureRelay(t *testing.T) {
+	h := &fakeFiles{}
+	cmd := RelayMCPCommand("http://icaro-egress:3129")
+	if strings.Join(cmd, " ") != "icaro mcp --url http://icaro-egress:3129/mcp/ --token-file /icaro/mcp.token" {
+		t.Fatal(cmd)
+	}
+	if err := Agents["claude"].ConfigureCommand(h, cmd, "p"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.files[".claude.json"], "--token-file") || strings.Contains(h.files[".claude.json"], "--socket") {
+		t.Fatal(h.files[".claude.json"])
+	}
+}

@@ -18,8 +18,9 @@ import (
 const MaxSocketPath = 104
 
 // Server serves one injection socket per profile that injects
-// credentials. The socket's directory is bind-mounted into that profile's
-// egress proxy container only; agent containers never see it.
+// credentials or runs in a microVM (whose MCP goes over the relay). The
+// socket's directory is bind-mounted into that profile's egress proxy
+// container only; agent containers never see it.
 type Server struct {
 	// Profiles maps each injecting profile to its provider -> secret map.
 	Profiles map[string]map[string]string
@@ -32,6 +33,8 @@ type Server struct {
 	// Transport and Upstreams are passed to every Handler (tests).
 	Transport http.RoundTripper
 	Upstreams map[string]string
+	// MCP serves microVM sessions' MCP servers (ADR 0042); optional.
+	MCP MCPSessions
 	// UID/GID own the sockets when the daemon runs as root, so the egress
 	// proxy (which runs as that user) can connect to the 0600 socket.
 	UID, GID int
@@ -96,7 +99,7 @@ func handOver(asRoot bool, uid, gid int, paths ...string) error {
 func (s *Server) Handler(profile string) *Handler {
 	return &Handler{
 		Profile: profile, Secrets: s.Profiles[profile], Auth: s.Auth, Keys: s.Keys, Audit: s.Audit, Log: s.Log,
-		Transport: s.Transport, Upstreams: s.Upstreams,
+		Transport: s.Transport, Upstreams: s.Upstreams, MCP: s.MCP,
 	}
 }
 

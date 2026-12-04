@@ -14,6 +14,17 @@ const MCPSocket = "/icaro/mcp.sock"
 // MCPCommand is the stdio bridge the agent's MCP config runs (spike S3).
 var MCPCommand = []string{"icaro", "mcp", "--socket", MCPSocket}
 
+// MCPTokenFile is where a microVM session's capability token appears in
+// its container (ADR 0042). A file crosses virtiofs; a socket does not.
+const MCPTokenFile = "/icaro/mcp.token" //nolint:gosec // a path, not a credential
+
+// RelayMCPCommand is the MCP bridge of a microVM session: streamable HTTP
+// to the session's MCP server through the egress proxy's relay at relay
+// (container.Attachment.Inject), authenticated by the token file.
+func RelayMCPCommand(relay string) []string {
+	return []string{"icaro", "mcp", "--url", relay + "/mcp/", "--token-file", MCPTokenFile}
+}
+
 // Agent describes how one agent CLI runs, logs in, and is configured
 // inside its profile home. Ícaro composes the CLI; it does not wrap it.
 type Agent struct {
@@ -142,13 +153,24 @@ func LookupAgent(name string) (Agent, error) {
 	return a, nil
 }
 
-// Configure applies the agent's MCP entry and handoff preamble.
+// Configure applies the agent's MCP entry (the session socket bridge)
+// and handoff preamble.
 func (a Agent) Configure(h HomeFiles, mcp bool, preamble string) error {
+	var command []string
+	if mcp {
+		command = MCPCommand
+	}
+	return a.ConfigureCommand(h, command, preamble)
+}
+
+// ConfigureCommand applies the preamble and, unless command is nil, an
+// `icaro` MCP entry that runs command.
+func (a Agent) ConfigureCommand(h HomeFiles, command []string, preamble string) error {
 	if a.addMCP == nil {
 		return nil
 	}
-	if mcp {
-		if err := a.addMCP(h, "icaro", MCPCommand); err != nil {
+	if command != nil {
+		if err := a.addMCP(h, "icaro", command); err != nil {
 			return err
 		}
 	}

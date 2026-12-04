@@ -440,7 +440,8 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 	if err != nil {
 		return err
 	}
-	providerEnv, err := m.injectEnv(ctx, row, prof.Inject, att)
+	relay := m.relayMCP(row)
+	providerEnv, token, err := m.sessionToken(ctx, row, prof.Inject, att, relay)
 	if err != nil {
 		return err
 	}
@@ -461,6 +462,12 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		return err
 	}
 	m.chownForContainer(icaroDir)
+	if relay {
+		if err := os.WriteFile(m.mcpTokenFile(row.ID), []byte(token), 0o600); err != nil {
+			return fmt.Errorf("mcp token: %w", err)
+		}
+		m.chownForContainer(m.mcpTokenFile(row.ID))
+	}
 
 	build := func() (string, error) {
 		home, err := m.o.Homes.Prepare(ctx, row.Profile, row.ID)
@@ -481,7 +488,14 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 				return "", fmt.Errorf("configure %s: %w", agent.Name, err)
 			}
 		}
-		if err := agent.Configure(files, withMCP, preamble); err != nil {
+		var mcpCommand []string
+		switch {
+		case relay:
+			mcpCommand = creds.RelayMCPCommand(att.Inject)
+		case withMCP:
+			mcpCommand = creds.MCPCommand
+		}
+		if err := agent.ConfigureCommand(files, mcpCommand, preamble); err != nil {
 			return "", fmt.Errorf("configure %s: %w", agent.Name, err)
 		}
 		m.chownForContainer(filepath.Join(m.layout.Home(row.Profile), "sessions", row.ID))
@@ -567,6 +581,9 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 // the assistant's tools for an assist session. It returns a nil stop when
 // the kind's facet is not wired.
 func (m *Manager) serveMCP(ctx context.Context, row *store.SessionRow, proj *store.Project, agent string) (func(), error) {
+	if m.relayMCP(row) {
+		return nil, nil // served over the egress relay (MCPIdentity)
+	}
 	sock := MemorySocketPath(m.layout, row.ID)
 	var stop func()
 	var err error
