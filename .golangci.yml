@@ -216,10 +216,20 @@ linters:
             - "**/internal/assist/stream/**"
             - "**/internal/container/docker/**"
             - "**/internal/container/sandbox/**"
-            - "**/internal/container/egressproxy/**"
+            - "**/internal/netguard/**"
           deny:
             - pkg: icaro/
               desc: "foundation package: it imports no other icaro package; depend on it, not from it (ADR 0043)"
+        egress-proxy:
+          # A foundation package with one exception: it imports the address
+          # guard it shares with the integration executor, internal/netguard,
+          # itself a foundation package (ADR 0057). The standard library is
+          # the only other dependency the proxy container's binary needs.
+          files: ["**/internal/container/egressproxy/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/netguard
 
         # The spec, validator and planner are pure; running a workflow is the engine's job.
         workflow-spec:

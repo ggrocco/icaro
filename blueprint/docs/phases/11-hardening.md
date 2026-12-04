@@ -16,7 +16,7 @@
 
 - [x] SLOs met on the reference hardware. *(See [ADR 0024](../adr/0024-hardening-budget.md).)*
 - [x] No deadlock/race under `-race` where applicable. *(`go test -race -tags integration ./...` is clean; repeated `-count=3` runs found one real ordering bug, fixed.)*
-- [x] Doctor resolves every scenario in the [doctor checks](../03-security.md#icaro-doctor). *(`internal/cli/doctor_coverage_test.go` maps every row to a registered check. Rows whose remediation is a user action — DNS, a missing webhook secret, a dangerous compose file — report the exact command or field instead of changing anything.)*
+- [x] Doctor resolves every scenario in the [doctor checks](../03-security.md#icaro-doctor). *(`internal/localcmd/doctor_coverage_test.go` maps every row to a registered check. Rows whose remediation is a user action — DNS, a missing webhook secret, a dangerous compose file — report the exact command or field instead of changing anything.)*
 - [ ] The release candidate passes smoke tests on macOS/Linux. *(Linux: the E2E and chaos suites. macOS: not runnable here.)*
 
 ## Compatibility matrix
