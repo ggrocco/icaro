@@ -1,6 +1,6 @@
 # Phase 20 — Browser desktop and microVM sessions
 
-**Objective:** an agent session can run in a small Linux microVM with a light desktop, Google Chrome and its drivers, the popular agent CLIs and asdf. Agents drive the browser over MCP, and a person can watch or take over through the web UI. As decided in [ADR 0047](../adr/0047-microvm-runtime.md) and [ADR 0049](../adr/0049-session-desktop.md).
+**Objective:** an agent session can run in a small Linux microVM with a light desktop, Google Chrome and its drivers, the popular agent CLIs and asdf. Agents drive the browser over MCP, and a person can watch or take over through the web UI. As decided in [ADR 0048](../adr/0048-microvm-runtime.md) and [ADR 0050](../adr/0050-session-desktop.md).
 
 **Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Phase 1 (profiles and images), ADR 0029's runtime seam, and [Phase 21](21-vault.md) for logins.
 
@@ -18,7 +18,7 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
 - [ ] A container on the profile's internal network reaches `icaro-egress` and nothing else.
 - [ ] Confirm that a bind-mounted host Unix socket cannot be connected from the guest, so the memory MCP needs the relay.
 - [ ] `uname -r` inside differs from the host's.
-- [ ] Record what works, with versions, in ADR 0047.
+- [ ] Record what works, with versions, in ADR 0048.
 
 ## Deliverables
 
@@ -36,7 +36,7 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
 
 ### Part B — desktop facet and viewer
 
-- [x] **Config.** `profiles.<name>.desktop` (`enabled`, `resolution`, `shm_mb`), validated at load. A desktop profile without an image defaults to the browser image; there is no built-in desktop profile (ADR 0049).
+- [x] **Config.** `profiles.<name>.desktop` (`enabled`, `resolution`, `shm_mb`), validated at load. A desktop profile without an image defaults to the browser image; there is no built-in desktop profile (ADR 0050).
 - [x] **Container spec.** With a desktop, the spec gets the `icaro-desktop` command, `ShmSize` and `ICARO_DESKTOP` in the env. The baseline is otherwise unchanged.
 - [x] **Agent configuration.** A desktop profile also gets a `browser` MCP server (`@playwright/mcp --cdp-endpoint http://127.0.0.1:9222`) and a preamble line about the browser and the vault.
 - [x] **Relay.** `icaro tcp-relay HOST:PORT`, a hidden command that copies stdin and stdout to a loopback TCP port and refuses any non-loopback host.

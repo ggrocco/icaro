@@ -361,7 +361,7 @@ jobs:
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
 
   browser-image:
-    # The browser image (ADR 0049): the agent base image just published,
+    # The browser image (ADR 0050): the agent base image just published,
     # taken by digest, plus Chrome, Playwright and the light desktop.
     needs: [agent-image]
     runs-on: ubuntu-latest

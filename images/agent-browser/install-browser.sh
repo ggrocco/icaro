@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the browser desktop of the Ícaro browser image (ADR 0049): Google
+# Installs the browser desktop of the Ícaro browser image (ADR 0050): Google
 # Chrome (Chromium on arm64, where Google ships no Linux Chrome), the
 # matching chromedriver, Playwright and its MCP server, and a light desktop
 # (Xvfb, openbox, x11vnc, xterm, fonts). Run as root by the Dockerfile.

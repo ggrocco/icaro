@@ -64,7 +64,7 @@ type App struct {
 	Memory   *memory.Engine
 	MCP      *mcp.Server     // host MCP server at /mcp; Phase 4 adds authoring tools
 	Assist   *assist.Service // the workflow assistant (ADR 0035)
-	Vault    *vault.Service  // passwords and tokens for agents (ADR 0048)
+	Vault    *vault.Service  // passwords and tokens for agents (ADR 0049)
 	// Workflows holds the workflow engine and the collaborators earlier
 	// wirers provide to it (see internal/app/workflows.go).
 	Workflows WorkflowWiring

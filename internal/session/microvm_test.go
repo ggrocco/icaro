@@ -10,7 +10,7 @@ import (
 // TestMicroVMSessionMCPOverRelay: an agent session on a Kata runtime
 // gets no MCP socket (it cannot cross virtiofs); its agent config runs
 // the relay bridge with a token file, the token authorizes on the relay,
-// and MCPIdentity scopes it like the socket would (ADR 0047).
+// and MCPIdentity scopes it like the socket would (ADR 0048).
 func TestMicroVMSessionMCPOverRelay(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

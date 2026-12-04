@@ -1,4 +1,4 @@
-# ADR 0047 — Kata Containers as an opt-in microVM runtime
+# ADR 0048 — Kata Containers as an opt-in microVM runtime
 
 **Status:** Accepted. The transport and mount details below are checked by spike [S14](../02-decisions-risks.md#feasibility-gate) before [Phase 20](../phases/20-browser-microvm.md) Part C ships. Amends the "Not chosen" list of [ADR 0029](0029-gvisor-runtime.md).
 
@@ -6,7 +6,7 @@
 
 [ADR 0029](0029-gvisor-runtime.md) chose gVisor as the stronger boundary for untrusted profiles. It rejected Kata and Firecracker because they need KVM, which GitHub's hosted runners and most laptops' Docker VMs lacked at the time.
 
-Browser automation changes the trade-off. A profile that drives a real browser holds logged-in web sessions, reads passwords from the [vault](0048-vault.md) and loads arbitrary pages. Chrome is a large attack surface, and its own sandbox needs user namespaces, which the container baseline forbids (`unshare` and `setns` are removed from the seccomp profile). Chrome must therefore run with `--no-sandbox` on every runtime. Under runc or gVisor, that leaves one boundary between a renderer exploit and the host: the container baseline, plus gVisor where it is used. Chrome under gVisor is also slow and has known incompatibilities in its GPU and shared-memory paths.
+Browser automation changes the trade-off. A profile that drives a real browser holds logged-in web sessions, reads passwords from the [vault](0049-vault.md) and loads arbitrary pages. Chrome is a large attack surface, and its own sandbox needs user namespaces, which the container baseline forbids (`unshare` and `setns` are removed from the seccomp profile). Chrome must therefore run with `--no-sandbox` on every runtime. Under runc or gVisor, that leaves one boundary between a renderer exploit and the host: the container baseline, plus gVisor where it is used. Chrome under gVisor is also slow and has known incompatibilities in its GPU and shared-memory paths.
 
 A microVM gives the guest its own kernel. A renderer exploit that escapes Chrome and the container still has to escape a hardware-virtualized guest. Standard GitHub-hosted Linux runners now expose `/dev/kvm`, and Linux workstations and cloud VMs with nested virtualization have it too.
 

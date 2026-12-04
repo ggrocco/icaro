@@ -1,4 +1,4 @@
-# ADR 0049 — A browser desktop as a session facet
+# ADR 0050 — A browser desktop as a session facet
 
 **Status:** Accepted. Built in [Phase 20](../phases/20-browser-microvm.md).
 
@@ -19,8 +19,8 @@ The agent image ships no browser today, and a session has no display a person ca
   - `icaro-desktop`, a launcher that starts the display, the window manager, a VNC server bound to the guest's loopback (`127.0.0.1:5900`) and Chrome with CDP bound to loopback (`127.0.0.1:9222`). It then keeps the container alive like the default command. Chrome's profile lives in the session's home layer, so logins do not leak into the profile's seed.
 - **Profile.** `profiles.<name>.desktop: {enabled, resolution, shm_mb}`. With it enabled, the container runs `icaro-desktop` instead of the keep-alive command and gets a larger `/dev/shm` (Chrome needs it). The baseline is otherwise unchanged. A desktop profile without an `image` uses the browser image. There is no built-in desktop profile: `icaro setup` pulls every profile's image, and the browser image is too large to pull for people who never use it. Agent steps keep running without a desktop.
 - **The browser goes through the egress allowlist.** Chrome is started with the session's `HTTPS_PROXY` as its proxy server, so a page can load only what the profile's allowlist allows, like any other process in the session.
-- **The agent drives it over MCP.** On a desktop profile, agent configuration adds a `browser` MCP server (`@playwright/mcp` attached to the running Chrome over CDP) next to `icaro`, plus a preamble that names the browser and the [vault](0048-vault.md) tools.
-- **People see it only through the daemon.** `GET /api/v1/sessions/{id}/desktop` upgrades to a WebSocket. The daemon runs `docker exec <container> icaro tcp-relay 127.0.0.1:5900` and copies bytes both ways. The web UI's session desktop page renders it with noVNC. The endpoint needs `write` (the UI cookie with CSRF, or a token). Every open and close is audited. No port is published and no network route reaches the session, so this works the same under runc, gVisor and Kata ([ADR 0047](0047-microvm-runtime.md)).
+- **The agent drives it over MCP.** On a desktop profile, agent configuration adds a `browser` MCP server (`@playwright/mcp` attached to the running Chrome over CDP) next to `icaro`, plus a preamble that names the browser and the [vault](0049-vault.md) tools.
+- **People see it only through the daemon.** `GET /api/v1/sessions/{id}/desktop` upgrades to a WebSocket. The daemon runs `docker exec <container> icaro tcp-relay 127.0.0.1:5900` and copies bytes both ways. The web UI's session desktop page renders it with noVNC. The endpoint needs `write` (the UI cookie with CSRF, or a token). Every open and close is audited. No port is published and no network route reaches the session, so this works the same under runc, gVisor and Kata ([ADR 0048](0048-microvm-runtime.md)).
 
 **Not chosen:**
 

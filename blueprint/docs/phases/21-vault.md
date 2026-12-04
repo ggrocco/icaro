@@ -1,6 +1,6 @@
 # Phase 21 — Vault
 
-**Objective:** the operator keeps website passwords and API tokens for agents in Ícaro and grants each one to the profiles that need it. Agent sessions read them through the `vault_get` MCP tool, and every access is recorded. As decided in [ADR 0048](../adr/0048-vault.md).
+**Objective:** the operator keeps website passwords and API tokens for agents in Ícaro and grants each one to the profiles that need it. Agent sessions read them through the `vault_get` MCP tool, and every access is recorded. As decided in [ADR 0049](../adr/0049-vault.md).
 
 **Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Phase 6 (the per-session MCP server) and the secret store's master key (Phase 1).
 

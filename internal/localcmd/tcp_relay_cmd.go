@@ -15,7 +15,7 @@ import (
 func init() { register("", newTCPRelayCmd) }
 
 // newTCPRelayCmd is the internal command the daemon runs inside a session
-// container to reach a loopback port (the desktop's VNC server, ADR 0049)
+// container to reach a loopback port (the desktop's VNC server, ADR 0050)
 // over `docker exec`; users never call it directly.
 func newTCPRelayCmd(*cli.Options) *cobra.Command {
 	return &cobra.Command{

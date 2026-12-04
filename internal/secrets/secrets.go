@@ -43,7 +43,7 @@ type Store struct {
 	db  *store.Store
 	key *crypto.Key
 	// redact are more sources of values to redact, such as the vault's
-	// (ADR 0048). They are added while the daemon is wired, before
+	// (ADR 0049). They are added while the daemon is wired, before
 	// anything reads Values.
 	redact []func(context.Context) ([]string, error)
 }

@@ -280,7 +280,7 @@ func (rx *runExec) prepare(ctx context.Context) error {
 		}
 	}
 	// A resolver that also knows other values to hide (the vault's,
-	// ADR 0048) adds them; duplicates are harmless.
+	// ADR 0049) adds them; duplicates are harmless.
 	if vl, ok := e.d.Secrets.(valueLister); ok {
 		more, err := vl.Values(ctx)
 		if err != nil {

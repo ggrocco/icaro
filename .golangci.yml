@@ -155,7 +155,7 @@ linters:
           # which hold the request rules and map domain errors; the API maps
           # the service's errors to statuses. It also mounts the MCP
           # transport, serves the desktop viewer's WebSocket (internal/wsock,
-          # ADR 0049) and serves the embedded web UI.
+          # ADR 0050) and serves the embedded web UI.
           files: ["**/internal/api/**", "!$test"]
           list-mode: strict
           allow:

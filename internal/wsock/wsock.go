@@ -1,6 +1,6 @@
 // Package wsock is a minimal RFC 6455 WebSocket server. It carries one
 // byte stream each way, which is all the session desktop viewer needs
-// (ADR 0049), without a dependency. Frames from the client are untrusted
+// (ADR 0050), without a dependency. Frames from the client are untrusted
 // input: readFrame is fuzzed.
 package wsock
 

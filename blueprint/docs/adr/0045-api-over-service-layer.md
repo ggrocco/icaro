@@ -38,7 +38,7 @@ Each area also had its own error mapping, which turned domain errors into HTTP s
   - the standard library;
   - `internal/service` and its area packages;
   - `internal/mcp`, the MCP transport the API mounts at `/mcp`;
-  - `internal/wsock`, the WebSocket transport of the session desktop viewer ([ADR 0049](0049-session-desktop.md)), which imports only the standard library;
+  - `internal/wsock`, the WebSocket transport of the session desktop viewer ([ADR 0050](0050-session-desktop.md)), which imports only the standard library;
   - `icaro/web`, the embedded UI files.
 
 ## Consequences

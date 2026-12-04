@@ -13,7 +13,7 @@ import (
 // Containers, by its containerd shim name (io.containerd.kata.v2, or a
 // hypervisor-specific io.containerd.kata-<hv>.v2) or a name registered
 // in daemon.json (kata, kata-runtime, kata-qemu, kata-clh, kata-fc).
-// Every branch on the runtime asks this (ADR 0047).
+// Every branch on the runtime asks this (ADR 0048).
 func IsMicroVM(runtime string) bool {
 	r := strings.ToLower(runtime)
 	if strings.HasPrefix(r, "io.containerd.kata") && strings.HasSuffix(r, ".v2") {

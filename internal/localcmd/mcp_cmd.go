@@ -34,7 +34,7 @@ func newMCPCmd(opts *cli.Options) *cobra.Command {
 			"On the host (no --socket) it connects to the daemon's /mcp endpoint, scoped to the project of --project\n" +
 			"(default: the current directory's git repository). Inside a session container the agent config runs\n" +
 			"`icaro mcp --socket " + ContainerMCPSocket + "`, whose scope is fixed by the session. In a microVM session\n" +
-			"(ADR 0047), where a socket cannot cross into the VM, it runs `icaro mcp --url <relay>/mcp/ --token-file\n" +
+			"(ADR 0048), where a socket cannot cross into the VM, it runs `icaro mcp --url <relay>/mcp/ --token-file\n" +
 			"/icaro/mcp.token` instead: the same server, reached through the egress proxy with the session's token.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

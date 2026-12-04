@@ -7,7 +7,7 @@ import { href } from "../router";
 
 type State = "connecting" | "connected" | "disconnected";
 
-// SessionDesktop shows a session's screen (ADR 0049): its browser and
+// SessionDesktop shows a session's screen (ADR 0050): its browser and
 // terminal, over the daemon's authenticated WebSocket. It opens view-only;
 // taking control types into the agent's browser. Every open and close is
 // recorded in the vault audit.
