@@ -23,6 +23,22 @@ func Terminal(status string) bool {
 	return false
 }
 
+// Workflow statuses (Workflow.Status).
+const (
+	WorkflowActive   = "active"
+	WorkflowDisabled = "disabled"
+	WorkflowDraft    = "draft"
+)
+
+// Preview statuses (PreviewInstance.Status).
+const (
+	PreviewPending = "pending"
+	PreviewRunning = "running"
+	PreviewBlocked = "blocked"
+	PreviewError   = "error"
+	PreviewStopped = "stopped"
+)
+
 // Session statuses (Session.Status).
 const (
 	SessionCreating = "creating"

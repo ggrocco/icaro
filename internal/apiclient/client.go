@@ -310,6 +310,14 @@ func (c *Client) Me(ctx context.Context) (*UIPrincipal, error) {
 	return &out, err
 }
 
+// UILink mints a one-time sign-in link to the web UI. The daemon serves
+// it to the local user only, over its socket.
+func (c *Client) UILink(ctx context.Context) (*UILink, error) {
+	var out UILink
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/ui/link", nil, &out)
+	return &out, err
+}
+
 // ListHosts lists the local host and every signed-in remote host.
 func (c *Client) ListHosts(ctx context.Context) ([]Host, error) {
 	var out struct {

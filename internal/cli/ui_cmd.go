@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"net/http"
 	"os/exec"
 	"runtime"
 
@@ -21,12 +20,8 @@ func newUICmd(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var out struct {
-				URL     string `json:"url"`
-				Expires int    `json:"expires_in_seconds"`
-				Trusted bool   `json:"trusted"`
-			}
-			if err := c.Do(cmd.Context(), http.MethodPost, "/api/v1/ui/link", nil, &out); err != nil {
+			out, err := c.UILink(cmd.Context())
+			if err != nil {
 				return fmt.Errorf("%w (icaro ui talks to the local daemon socket)", err)
 			}
 			if out.Trusted {
