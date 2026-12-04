@@ -25,11 +25,10 @@ type consoleEdges struct {
 	open func(url string) error
 }
 
-// IsTerminal reports whether f is a character device (a TTY).
-func IsTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+// IsTerminal reports whether f is a terminal: one that answers the
+// terminal-attributes request (isatty), not merely a character device,
+// because /dev/null is one too.
+func IsTerminal(f *os.File) bool { return isTerminal(f) }
 
 // ReadSecret reads a value without echo when stdin is a terminal, or the
 // whole of stdin (trailing newline trimmed) when it is piped.
