@@ -54,7 +54,7 @@ The proxy could not use it: depguard keeps the egress proxy a foundation package
 - `internal/netguard` joins the foundation packages.
 - The egress proxy leaves the foundation rule and gets its own strict rule (`egress-proxy` in `.golangci.yml`): the standard library and `internal/netguard`, nothing else. That is narrower than before, since a foundation package could also import any third-party module.
 
-**Not in this change: a port policy.** CONNECT still takes any port on an allowed, checked address. Limiting ports to 443 and 80 unless an entry names a port would break profiles that reach registries or services on other ports today, so it needs its own migration path. It is left to a follow-up. The per-bot computers proposed alongside this change already specify it for their own proxies.
+**Not in this change: a port policy.** CONNECT still takes any port on an allowed, checked address. Limiting ports to 443 and 80 unless an entry names a port would break profiles that reach registries or services on other ports today, so it needs its own migration path. It is left to a follow-up. The per-bot computers of [ADR 0053](0053-computers.md) already specify it for their own proxies, and they depend on this guard.
 
 ## Consequences
 
