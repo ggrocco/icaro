@@ -32,6 +32,16 @@ type Run struct {
 	Steps      []Step          `json:"steps,omitempty"`
 }
 
+// UILink is a sign-in link to the web UI (POST /api/v1/ui/link).
+type UILink struct {
+	URL     string `json:"url"`
+	BaseURL string `json:"base_url"`
+	// Expires is how long the link is valid, in seconds; zero when
+	// Trusted, because the loopback UI needs no sign-in (ADR 0034).
+	Expires int  `json:"expires_in_seconds,omitempty"`
+	Trusted bool `json:"trusted,omitempty"`
+}
+
 // UIPrincipal is who a browser session belongs to.
 // It mirrors the JSON of service.UIPrincipal.
 type UIPrincipal struct {

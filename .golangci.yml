@@ -108,12 +108,12 @@ linters:
             - pkg: icaro/internal/app$
               desc: "internal/app is the composition root, built only by the process entrypoints in internal/localcmd (`icaro serve`, `icaro doctor`); components never construct each other"
         no-upward-imports:
-          files: ["**/internal/**", "!**/internal/app/**", "!**/internal/cli/**", "!**/internal/localcmd/**", "!$test"]
+          files: ["**/internal/**", "!**/internal/app/**", "!**/internal/cli/**", "!**/internal/localcmd/**", "!**/internal/desktop/**", "!$test"]
           deny:
             - pkg: icaro/internal/api$
               desc: "internal/api is a transport over internal/service; only internal/app mounts it"
             - pkg: icaro/internal/apiclient$
-              desc: "apiclient is the CLI's client of the daemon; daemon code calls the service layer, and remote daemons go through apiclient/rest"
+              desc: "apiclient is the clients' view of the daemon (the CLI, the desktop app); daemon code calls the service layer, and remote daemons go through apiclient/rest"
             - pkg: icaro/internal/cli
               desc: "internal/cli and internal/localcmd are clients; move shared logic into the daemon"
             - pkg: icaro/internal/localcmd
@@ -172,16 +172,20 @@ linters:
             - $gostd
             - icaro/internal/workflow/issue
         desktop-app:
-          # ADR 0027: the desktop app reaches the daemon over HTTP only. CI also
-          # checks the modules it links; this rule checks the packages.
-          files: ["**/internal/desktop/**", "!$test"]
+          # ADR 0027, ADR 0046: the desktop app reaches the daemon over HTTP
+          # only, through apiclient and its DTOs, like the CLI. config and
+          # daemon find (or start) the daemon. The rule covers the tests too:
+          # they fake the API with the client's types, not the daemon's. CI
+          # also checks the modules it links; this rule checks the packages.
+          files: ["**/internal/desktop/**"]
           list-mode: strict
           allow:
             - $gostd
-            - icaro/internal/apiclient/rest
+            - icaro/internal/apiclient
             - icaro/internal/config
             - icaro/internal/daemon
             - icaro/internal/paths
+            - icaro/internal/serial
 
         # Foundation packages import no other icaro package: they stay leaves of
         # the graph, reusable, and (for parsers of untrusted input) fuzzable alone.

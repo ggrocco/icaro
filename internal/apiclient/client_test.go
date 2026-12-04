@@ -97,6 +97,7 @@ func TestEndpoints(t *testing.T) {
 		{"Schedules", func(ctx context.Context, c *Client) error { _, err := c.Schedules(ctx); return err }, "GET", "/api/v1/schedules", ""},
 
 		{"Me", func(ctx context.Context, c *Client) error { _, err := c.Me(ctx); return err }, "GET", "/api/v1/ui/me", ""},
+		{"UILink", func(ctx context.Context, c *Client) error { _, err := c.UILink(ctx); return err }, "POST", "/api/v1/ui/link", ""},
 		{"ListHosts", func(ctx context.Context, c *Client) error { _, err := c.ListHosts(ctx); return err }, "GET", "/api/v1/hosts", ""},
 		{"LoginHost", func(ctx context.Context, c *Client) error {
 			_, err := c.LoginHost(ctx, HostLogin{Alias: "prod", Label: "P", URL: "https://x", Token: "t"})
