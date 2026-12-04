@@ -48,3 +48,5 @@ Already decided (see the [decision index](02-decisions-risks.md#decision-index))
 ### Forbidden without an ADR
 
 A heavy HTTP framework, an ORM, an event bus, a DI container, a mutex in the domain, a dependency on a specific agent, or a library that requires CGO without an explicit need.
+
+The libraries on this list that can be named, and the import boundaries between packages, are enforced by depguard in `.golangci.yml` ([ADR 0043](adr/0043-import-boundaries-depguard.md)).
