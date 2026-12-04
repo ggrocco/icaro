@@ -17,19 +17,19 @@
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
     "@lezer/highlight": "^1.2.5",
-    "@xyflow/react": "^12.12.0",
+    "@xyflow/react": "^12.12.1",
     "codemirror": "^6.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
-    "@types/react": "^19.3.0",
+    "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }
