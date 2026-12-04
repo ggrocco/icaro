@@ -76,6 +76,7 @@ Domain packages:
 - **No mutexes in domain code**: goroutines own their state and communicate over channels. The store is the only exception, protected by SQL.
 - **No new dependency** without meeting the dependency policy in `05-engineering.md`; a heavy HTTP framework, ORM, event bus, DI container, CGO library, or dependency on a specific agent needs an ADR. Prefer the standard library.
 - **Security boundaries** (container baseline, egress allowlist, mount policy, secret handling/redaction, credential injection, `internal/api` auth, release signing in `internal/update` and `hack/sign`) are listed in `.github/CODEOWNERS` and `blueprint/docs/03-security.md`; don't weaken them.
+- **Import boundaries are linted** by depguard in `.golangci.yml` (ADR 0043): adapters own their external system (Docker SDK, `database/sql`, `x/crypto`, Cobra), only `internal/cli` imports `internal/app`, daemon code never imports `api`/`apiclient`/`cli`, foundation packages import no other icaro package. Don't loosen a rule to land a change; move the code, or change the ADR and the rule together.
 - Destructive CLI commands require `--yes`.
 - Logs are secret-redacted as they are written; keep bulky output in append-only log files, not SQL cells.
 - **Keep the README current.** A change to the web UI, the desktop app, or user-visible behaviour also checks `README.md` and refreshes the screenshots in `docs/images/` when what they show changed (procedure in `docs/images/README.md`).
