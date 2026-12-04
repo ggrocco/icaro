@@ -32,9 +32,9 @@
 | Go | 1.26.0 (`go.mod`); stable patch for govulncheck | |
 | Node.js | 22 | Web UI build and Playwright E2E |
 | Chromium (Playwright) | bundled with the runner image | E2E only |
-| SQLite | `modernc.org/sqlite` 1.60 (pure Go) | Default store |
+| SQLite | `modernc.org/sqlite` 1.64 (pure Go) | Default store |
 | PostgreSQL | 16 | Store tests run against both dialects |
-| Wails (tray app) | v3.0.0-beta.34 | [ADR 0027](../adr/0027-desktop-app.md); CI builds and tests the app on macOS and Linux; not yet run on a Mac |
+| Wails (tray app) | v3.1.0 | [ADR 0027](../adr/0027-desktop-app.md); CI builds and tests the app on macOS and Linux; not yet run on a Mac |
 
 ## Measured budget
 
