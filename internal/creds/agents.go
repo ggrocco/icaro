@@ -22,8 +22,12 @@ type Agent struct {
 	Run []string
 	// Login seeds the profile home (run with the seed mounted read-write).
 	Login []string
-	// configure writes the MCP entry and preamble into the session layer.
-	configure func(h HomeFiles, mcp bool, preamble string) error
+	// addMCP writes one stdio MCP server entry into the session layer,
+	// leaving other entries alone; nil for an agent without MCP.
+	addMCP func(h HomeFiles, name string, command []string) error
+	// notes is the markdown file (relative to the home) that carries the
+	// Ícaro preamble.
+	notes string
 	// chat builds one headless assistant turn (ADR 0035); nil when the
 	// agent has no headless chat mode.
 	chat func(t ChatTurn) []string
@@ -119,26 +123,61 @@ type HomeFiles interface {
 
 // Agents is the catalog, keyed by profiles' `agent` field.
 var Agents = map[string]Agent{
-	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, configure: configureClaude, chat: chatClaude, step: stepClaude},
-	"codex":  {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, configure: configureCodex, chat: chatCodex, step: stepCodex},
-	"":       {Name: "shell", Run: nil, Login: nil, configure: nil},
+	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, addMCP: addMCPClaude, notes: ".claude/CLAUDE.md", chat: chatClaude, step: stepClaude},
+	"codex":  {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, addMCP: addMCPCodex, notes: ".codex/AGENTS.md", chat: chatCodex, step: stepCodex},
+	// Gemini CLI (ADR 0042): interactive sessions only; it has no
+	// headless chat or step mode in Ícaro yet. NO_BROWSER makes its login
+	// print a URL and read the code back, since the container has no
+	// browser to open.
+	"gemini": {Name: "gemini", Run: []string{"gemini"}, Login: []string{"env", "NO_BROWSER=true", "gemini"}, addMCP: addMCPGemini, notes: ".gemini/GEMINI.md"},
+	"":       {Name: "shell", Run: nil, Login: nil},
 }
 
 // LookupAgent returns the agent for a profile's agent field.
 func LookupAgent(name string) (Agent, error) {
 	a, ok := Agents[name]
 	if !ok {
-		return Agent{}, fmt.Errorf("unknown agent %q (known: claude, codex, or empty for a plain shell)", name)
+		return Agent{}, fmt.Errorf("unknown agent %q (known: claude, codex, gemini, or empty for a plain shell)", name)
 	}
 	return a, nil
 }
 
 // Configure applies the agent's MCP entry and handoff preamble.
 func (a Agent) Configure(h HomeFiles, mcp bool, preamble string) error {
-	if a.configure == nil {
+	if a.addMCP == nil {
 		return nil
 	}
-	return a.configure(h, mcp, preamble)
+	if mcp {
+		if err := a.addMCP(h, "icaro", MCPCommand); err != nil {
+			return err
+		}
+	}
+	md, _, err := h.Read(a.notes)
+	if err != nil {
+		return err
+	}
+	return h.Write(a.notes, withPreamble(md, preamble))
+}
+
+// BrowserCDP is where a desktop session's Chrome serves the DevTools
+// protocol, on the container's loopback (ADR 0044).
+const BrowserCDP = "http://127.0.0.1:9222"
+
+// BrowserMCPCommand is the browser MCP server of a desktop session:
+// Playwright MCP attached to the session's running Chrome.
+var BrowserMCPCommand = []string{"playwright-mcp", "--cdp-endpoint", BrowserCDP}
+
+// BrowserPreamble is added to a desktop session's preamble.
+const BrowserPreamble = "This session has a desktop with Google Chrome. Drive it with the `browser` MCP tools; a person may be watching the screen and can take over. " +
+	"When a site needs a login or token, list what you may use with `vault_list` and read it with `vault_get`; every read is audited. " +
+	"Type a secret only into the site it belongs to, and never print, log, commit or repeat it."
+
+// ConfigureBrowser adds the browser MCP server (ADR 0044).
+func (a Agent) ConfigureBrowser(h HomeFiles) error {
+	if a.addMCP == nil {
+		return nil
+	}
+	return a.addMCP(h, "browser", BrowserMCPCommand)
 }
 
 const preambleStart, preambleEnd = "<!-- icaro:preamble -->", "<!-- /icaro:preamble -->"
@@ -161,65 +200,65 @@ func withPreamble(existing []byte, preamble string) []byte {
 	return []byte(s + preambleStart + "\n## Ícaro session\n\n" + preamble + "\n" + preambleEnd + "\n")
 }
 
-func configureClaude(h HomeFiles, mcp bool, preamble string) error {
-	if mcp {
-		raw, ok, err := h.Read(".claude.json")
-		if err != nil {
-			return err
-		}
-		cfg := map[string]any{}
-		if ok && len(raw) > 0 {
-			if err := json.Unmarshal(raw, &cfg); err != nil {
-				return fmt.Errorf(".claude.json: %w", err)
-			}
-		}
-		servers, _ := cfg["mcpServers"].(map[string]any)
-		if servers == nil {
-			servers = map[string]any{}
-		}
-		servers["icaro"] = map[string]any{"type": "stdio", "command": MCPCommand[0], "args": MCPCommand[1:]}
-		cfg["mcpServers"] = servers
-		b, err := json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := h.Write(".claude.json", append(b, '\n')); err != nil {
-			return err
-		}
-	}
-	md, _, err := h.Read(".claude/CLAUDE.md")
+// addMCPJSON adds a stdio server to the mcpServers object of a JSON
+// settings file (Claude Code's .claude.json, Gemini CLI's settings.json).
+func addMCPJSON(h HomeFiles, file string, entry func(command []string) map[string]any, name string, command []string) error {
+	raw, ok, err := h.Read(file)
 	if err != nil {
 		return err
 	}
-	return h.Write(".claude/CLAUDE.md", withPreamble(md, preamble))
+	cfg := map[string]any{}
+	if ok && len(raw) > 0 {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	servers, _ := cfg["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	servers[name] = entry(command)
+	cfg["mcpServers"] = servers
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return h.Write(file, append(b, '\n'))
 }
 
-func configureCodex(h HomeFiles, mcp bool, preamble string) error {
-	if mcp {
-		raw, _, err := h.Read(".codex/config.toml")
-		if err != nil {
-			return err
-		}
-		s := string(raw)
-		if !strings.Contains(s, "[mcp_servers.icaro]") {
-			if s != "" && !strings.HasSuffix(s, "\n") {
-				s += "\n"
-			}
-			args := make([]string, len(MCPCommand)-1)
-			for i, a := range MCPCommand[1:] {
-				args[i] = fmt.Sprintf("%q", a)
-			}
-			s += fmt.Sprintf("\n[mcp_servers.icaro]\ncommand = %q\nargs = [%s]\n", MCPCommand[0], strings.Join(args, ", "))
-			if err := h.Write(".codex/config.toml", []byte(s)); err != nil {
-				return err
-			}
-		}
-	}
-	md, _, err := h.Read(".codex/AGENTS.md")
+func addMCPClaude(h HomeFiles, name string, command []string) error {
+	return addMCPJSON(h, ".claude.json", func(c []string) map[string]any {
+		return map[string]any{"type": "stdio", "command": c[0], "args": c[1:]}
+	}, name, command)
+}
+
+func addMCPGemini(h HomeFiles, name string, command []string) error {
+	return addMCPJSON(h, ".gemini/settings.json", func(c []string) map[string]any {
+		return map[string]any{"command": c[0], "args": c[1:]}
+	}, name, command)
+}
+
+// addMCPCodex appends [mcp_servers.<name>] to Codex's config.toml unless
+// the table is already there (the file is TOML the user may have edited).
+func addMCPCodex(h HomeFiles, name string, command []string) error {
+	raw, _, err := h.Read(".codex/config.toml")
 	if err != nil {
 		return err
 	}
-	return h.Write(".codex/AGENTS.md", withPreamble(md, preamble))
+	s := string(raw)
+	table := "[mcp_servers." + name + "]"
+	if strings.Contains(s, table) {
+		return nil
+	}
+	if s != "" && !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	args := make([]string, len(command)-1)
+	for i, a := range command[1:] {
+		args[i] = fmt.Sprintf("%q", a)
+	}
+	s += fmt.Sprintf("\n%s\ncommand = %q\nargs = [%s]\n", table, command[0], strings.Join(args, ", "))
+	return h.Write(".codex/config.toml", []byte(s))
 }
 
 // SessionFiles adapts Homes to HomeFiles for one session.

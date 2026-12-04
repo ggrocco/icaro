@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,10 @@ const CurrentVersion = 1
 
 // DefaultAgentImage is the agent base image (architecture §5).
 const DefaultAgentImage = "ghcr.io/ggrocco/icaro-agent-base:latest"
+
+// DefaultBrowserImage is the agent image with Chrome and a light desktop
+// (ADR 0044), the default image of a profile with a desktop.
+const DefaultBrowserImage = "ghcr.io/ggrocco/icaro-agent-browser:latest"
 
 // Config is the full configuration.
 type Config struct {
@@ -136,6 +141,70 @@ type ProfileConfig struct {
 	// gets a base URL on the profile's egress proxy and a per-session
 	// placeholder, and the daemon adds the key host-side (ADR 0028).
 	Inject map[string]string `yaml:"inject,omitempty"`
+	// Desktop gives the profile's sessions a virtual display, a window
+	// manager, a VNC server and Google Chrome (ADR 0044).
+	Desktop *DesktopConfig `yaml:"desktop,omitempty"`
+}
+
+// DesktopConfig is a profile's desktop (ADR 0044).
+type DesktopConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Resolution is the screen size, WIDTHxHEIGHT (default 1920x1080).
+	Resolution string `yaml:"resolution,omitempty"`
+	// ShmMB sizes /dev/shm, which Chrome needs to be large (default 2048).
+	ShmMB int `yaml:"shm_mb,omitempty"`
+}
+
+// Desktop defaults and bounds.
+const (
+	DefaultDesktopResolution = "1920x1080"
+	DefaultDesktopShmMB      = 2048
+	minDesktopShmMB          = 64
+	maxDesktopShmMB          = 16384
+)
+
+var resolutionRe = regexp.MustCompile(`^([0-9]{3,5})x([0-9]{3,5})$`)
+
+// HasDesktop reports whether the profile's sessions get a desktop.
+func (p ProfileConfig) HasDesktop() bool { return p.Desktop != nil && p.Desktop.Enabled }
+
+// DesktopResolution is the profile's screen size, or the default.
+func (p ProfileConfig) DesktopResolution() string {
+	if p.Desktop == nil || p.Desktop.Resolution == "" {
+		return DefaultDesktopResolution
+	}
+	return p.Desktop.Resolution
+}
+
+// DesktopShmBytes is the size of the profile's /dev/shm, or the default.
+func (p ProfileConfig) DesktopShmBytes() int64 {
+	mb := DefaultDesktopShmMB
+	if p.Desktop != nil && p.Desktop.ShmMB != 0 {
+		mb = p.Desktop.ShmMB
+	}
+	return int64(mb) << 20
+}
+
+func validateDesktop(name string, d *DesktopConfig) []error {
+	if d == nil {
+		return nil
+	}
+	var errs []error
+	if d.Resolution != "" {
+		m := resolutionRe.FindStringSubmatch(d.Resolution)
+		w, h := 0, 0
+		if m != nil {
+			w, _ = strconv.Atoi(m[1])
+			h, _ = strconv.Atoi(m[2])
+		}
+		if m == nil || w < 640 || h < 480 || w > 7680 || h > 4320 {
+			errs = append(errs, fmt.Errorf("profiles.%s.desktop.resolution: %q must be WIDTHxHEIGHT, from 640x480 to 7680x4320", name, d.Resolution))
+		}
+	}
+	if d.ShmMB != 0 && (d.ShmMB < minDesktopShmMB || d.ShmMB > maxDesktopShmMB) {
+		errs = append(errs, fmt.Errorf("profiles.%s.desktop.shm_mb must be between %d and %d", name, minDesktopShmMB, maxDesktopShmMB))
+	}
+	return errs
 }
 
 // InjectProviders are the providers profiles.<name>.inject accepts.
@@ -301,6 +370,10 @@ func DefaultProfiles() map[string]ProfileConfig {
 		"codex": {Agent: "codex", Image: DefaultAgentImage, Egress: []string{
 			"api.openai.com", "auth.openai.com", "chatgpt.com",
 		}},
+		"gemini": {Agent: "gemini", Image: DefaultAgentImage, Egress: []string{
+			"generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com",
+			"accounts.google.com", "www.googleapis.com",
+		}},
 		"shell":    {Agent: "", Image: DefaultAgentImage, Egress: []string{}},
 		"workflow": {Agent: "", Image: DefaultAgentImage, Egress: []string{}},
 	}
@@ -411,6 +484,9 @@ func Load(path string) (*Config, error) {
 		}
 		if p.Image == "" {
 			p.Image = DefaultAgentImage
+			if p.HasDesktop() {
+				p.Image = DefaultBrowserImage
+			}
 		}
 		profiles[name] = p
 	}
@@ -527,6 +603,7 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("profiles.%s.egress: %q must be a hostname or *.domain", name, h))
 			}
 		}
+		errs = append(errs, validateDesktop(name, p.Desktop)...)
 		for prov, secret := range p.Inject {
 			if !slices.Contains(InjectProviders, prov) {
 				errs = append(errs, fmt.Errorf("profiles.%s.inject: unknown provider %q (known: %s)", name, prov, strings.Join(InjectProviders, ", ")))

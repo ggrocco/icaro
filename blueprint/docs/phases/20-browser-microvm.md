@@ -32,13 +32,13 @@ Run on a Linux host with KVM, Docker and a pinned Kata 3.x release.
   - Xvfb, openbox, xterm, x11vnc and fonts;
   - the `icaro-desktop` launcher.
 - [x] `make image-browser` and a release job beside the base image's.
-- [ ] A `gemini` entry in the agent catalog: run, login, and MCP configuration in `~/.gemini/settings.json`.
+- [x] A `gemini` entry in the agent catalog: run, login, and MCP configuration in `~/.gemini/settings.json`.
 
 ### Part B — desktop facet and viewer
 
-- [ ] **Config.** `profiles.<name>.desktop` (`enabled`, `resolution`, `shm`), validated at load, plus a built-in `browser` profile.
-- [ ] **Container spec.** With a desktop, the spec gets the `icaro-desktop` command, `ShmSize` and `ICARO_DESKTOP` in the env. The baseline is otherwise unchanged.
-- [ ] **Agent configuration.** A desktop profile also gets a `browser` MCP server (`@playwright/mcp --cdp-endpoint http://127.0.0.1:9222`) and a preamble line about the browser and the vault.
+- [x] **Config.** `profiles.<name>.desktop` (`enabled`, `resolution`, `shm_mb`), validated at load. A desktop profile without an image defaults to the browser image; there is no built-in desktop profile (ADR 0044).
+- [x] **Container spec.** With a desktop, the spec gets the `icaro-desktop` command, `ShmSize` and `ICARO_DESKTOP` in the env. The baseline is otherwise unchanged.
+- [x] **Agent configuration.** A desktop profile also gets a `browser` MCP server (`@playwright/mcp --cdp-endpoint http://127.0.0.1:9222`) and a preamble line about the browser and the vault.
 - [ ] **Relay.** `icaro tcp-relay HOST:PORT`, a hidden command that copies stdin and stdout to a loopback TCP port and refuses any non-loopback host.
 - [ ] **API.** `GET /api/v1/sessions/{id}/desktop` (`write`), a WebSocket bridged to `docker exec … icaro tcp-relay 127.0.0.1:5900`. Opens and closes are audited.
 - [ ] **UI.** A session desktop page using noVNC, and `icaro session desktop NAME`, which opens it.

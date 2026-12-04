@@ -28,6 +28,7 @@ func init() {
 	register(newShCmd)
 	register(func(o *rootOpts) *cobra.Command { return newAgentCmd(o, "claude") })
 	register(func(o *rootOpts) *cobra.Command { return newAgentCmd(o, "codex") })
+	register(func(o *rootOpts) *cobra.Command { return newAgentCmd(o, "gemini") })
 	register(newLoginCmd)
 	extraDoctorChecks = append(extraDoctorChecks, func(_ context.Context, cfg *config.Config, st *store.Store, eng *docker.Engine) []doctor.Check {
 		return app.SessionChecks(cfg, st, eng)

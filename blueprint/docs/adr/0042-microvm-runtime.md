@@ -27,7 +27,7 @@ A microVM gives the guest its own kernel. A renderer exploit that escapes Chrome
 - **Doctor.** `icaro doctor` checks, for each microVM profile, that `/dev/kvm` exists and is usable and that `kata-runtime check` passes. On Docker Desktop it says that nested virtualization is unavailable and the profile will not start.
 - **CI.** A `kata` job, like the `gvisor` job, installs a pinned Kata release (checksum verified) and runs the container integration tests with `ICARO_TEST_RUNTIME=io.containerd.kata.v2`. The tests check from inside the container that the guest kernel differs from the host's, so a silent fallback to runc fails them.
 
-**Gemini CLI.** The browser profile is meant to host the popular agent CLIs, so this ADR also adds `gemini` (Google's Gemini CLI) to the agent catalog with `Run`, `Login` and MCP configuration. Headless `chat` and `step` modes stay limited to `claude` and `codex` until a spike like S11 covers it.
+**Gemini CLI.** The browser profile is meant to host the popular agent CLIs, so this ADR also adds `gemini` (Google's Gemini CLI) to the agent catalog with `Run`, `Login` and MCP configuration, a built-in `gemini` profile on the base image (its egress allowlist is Google's Gemini API and sign-in hosts) and `icaro gemini`. Headless `chat` and `step` modes stay limited to `claude` and `codex` until a spike like S11 covers it.
 
 **Not chosen:**
 
