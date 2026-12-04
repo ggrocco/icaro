@@ -42,18 +42,13 @@ func TestIsTerminalNotATerminal(t *testing.T) {
 	}
 }
 
-// The pseudo-terminal multiplexer is a terminal, so the check is not
+// The slave side of a pseudo-terminal is a terminal, so the check is not
 // simply always false.
 func TestIsTerminalPTY(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("pty check runs on Linux and macOS")
 	}
-	f, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pty available: %v", err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	if !IsTerminal(f) {
-		t.Fatal("/dev/ptmx not reported as a terminal")
+	if pty := openPTY(t); !IsTerminal(pty) {
+		t.Fatalf("pty %s not reported as a terminal", pty.Name())
 	}
 }
