@@ -13,6 +13,7 @@ import (
 
 	"icaro/internal/crypto"
 	"icaro/internal/service"
+	"icaro/internal/service/usagesvc"
 	"icaro/internal/store"
 	"icaro/internal/usage"
 )
@@ -31,13 +32,13 @@ func TestUsageREST(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srvAPI := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
 	var gotSince string
-	RegisterUsage(srvAPI, func(ctx context.Context, since string) (*usage.Report, error) {
+	RegisterUsage(srvAPI, usagesvc.New(func(ctx context.Context, since string) (*usage.Report, error) {
 		gotSince = since
 		return usage.BuildReport(ctx, usage.ReportOptions{
 			Roots: usage.ProfileRoots("../usage/testdata/home"), Timezone: "UTC", Since: since, LimitUSD: 0.000001,
 			Now: time.Date(2025, 3, 10, 12, 0, 0, 0, time.UTC),
 		})
-	})
+	}))
 	srv := httptest.NewServer(srvAPI.Handler())
 	t.Cleanup(srv.Close)
 	plain, hash, _ := crypto.NewToken()

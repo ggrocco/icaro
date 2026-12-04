@@ -18,6 +18,7 @@ import (
 	"icaro/internal/doctor"
 	"icaro/internal/mcp"
 	"icaro/internal/memory"
+	"icaro/internal/service/chatsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/skills"
@@ -72,7 +73,7 @@ func init() {
 		})
 		skill, _ := fs.ReadFile(skills.FS, "icaro-workflows/SKILL.md")
 		a.Sessions.SetAssist(a.Assist.Attacher(srv), assist.Preamble(string(skill)))
-		api.RegisterChats(a.API, a.Assist, a.Workflows.Events)
+		api.RegisterChats(a.API, chatsvc.New(a.Assist, a.Workflows.Events))
 		a.Add(a.Assist)
 		return nil
 	})

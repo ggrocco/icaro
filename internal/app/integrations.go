@@ -7,6 +7,7 @@ import (
 	"icaro/internal/config"
 	"icaro/internal/integration"
 	"icaro/internal/scheduler"
+	"icaro/internal/service/integrationsvc"
 	"icaro/internal/workflow"
 )
 
@@ -30,7 +31,7 @@ func init() {
 		integrationAreas.Store(a, &integrationsArea{hub: hub, sched: sched})
 		a.Add(hub)
 		a.Add(sched)
-		a.API.IntegrationRoutes(hub, a.Secrets, sched, a.Cfg.Daemon.PublicURL)
+		a.API.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: a.Secrets, Schedules: sched, PublicURL: a.Cfg.Daemon.PublicURL}))
 		for _, c := range integration.DoctorChecks(a.Layout.Integrations(), a.Store, a.Cfg.Daemon.PublicURL) {
 			a.AddCheck(c)
 		}
