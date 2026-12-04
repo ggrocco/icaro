@@ -21,7 +21,7 @@ Moving the commands in group 2 behind new endpoints would change what users can 
 - **`internal/project` is a new foundation leaf.** It holds the project ID, the project root, the branch and the top level of a git directory, and the hardened `git` runner. `memory` and `session` delegate to it, and the CLI uses it to name a project without linking `memory`. `paths.Resolve` normalizes paths for `preview` and the CLI.
 - **`app.Serve`** runs the daemon process, the former `runDaemon` in cli. `icaro serve` in `localcmd` calls it, and so do the CLI's tests, which run a daemon in-process.
 - **depguard enforces the split** ([ADR 0043](0043-import-boundaries-depguard.md)):
-  - `thin-cli` allows `internal/cli`'s non-test files only the standard library, Cobra, YAML, `apiclient`, `config`, `daemon`, `paths`, `platform`, `project` and `workflow/issue`.
+  - `thin-cli` allows `internal/cli`'s non-test files only the standard library, Cobra, YAML, `apiclient`, `config`, `daemon`, `paths`, `platform`, `project` and `workflow/issue`. [ADR 0047](0047-client-settings.md) later replaced `config` with `clientconfig` and dropped YAML.
   - `api-client` allows `apiclient` only `apiclient/rest` and `workflow/issue`.
   - `project` is in the foundation list.
   - Only `internal/localcmd` (and cli's tests) may import `internal/app`.

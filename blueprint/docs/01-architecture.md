@@ -50,6 +50,8 @@ internal/app/                 # composition, lifecycle, dependency graph; Serve 
 internal/cli/                 # API-client commands over internal/apiclient and its DTOs (ADR 0044)
 internal/localcmd/            # commands that run offline or act on this machine: serve, setup, doctor, exec into sessions (ADR 0044)
 internal/apiclient/           # the daemon's HTTP client and its own wire types
+internal/clientconfig/        # client settings (home, daemon.url/token) and the config file/env layering (ADR 0047)
+internal/config/              # the daemon's settings, read from the same file (ADR 0047)
 internal/api/                 # HTTP transport over the service layer only (ADR 0045)
 internal/service/             # service layer: workflows and runs; area packages *svc/ for sessions, previews, memory, chats, integrations, hosts, secrets, usage
 internal/project/             # project identity from a git root (leaf)

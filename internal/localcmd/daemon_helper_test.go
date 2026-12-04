@@ -27,7 +27,7 @@ import (
 func startDaemon(t *testing.T) string {
 	t.Helper()
 	home := daemonEnv(t)
-	cfg, err := (&cli.Options{}).LoadConfig()
+	cfg, err := loadConfig(&cli.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

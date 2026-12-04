@@ -28,7 +28,7 @@ verifies both, smoke-tests the new binary, swaps it in atomically and keeps
 the previous binary for --rollback. Config and the database under ~/.icaro are
 never touched; a running daemon is restarted and re-attaches its sessions.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}

@@ -102,27 +102,25 @@ func TestOptionsHelpersForLocalCommands(t *testing.T) {
 		t.Fatalf("ConfigPath = %q", o.ConfigPath())
 	}
 
+	if (&Options{home: "/h"}).Home() != "/h" {
+		t.Fatal("Home")
+	}
+
 	// With no daemon running, ReloadIfRunning starts none.
 	daemonEnv(t)
-	cfg, err := (&Options{}).LoadConfig()
+	cfg, err := (&Options{}).ClientConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	(&Options{}).ReloadIfRunning(context.Background(), cfg)
+	(&Options{}).ReloadIfRunning(context.Background())
 	if daemon.Ping(context.Background(), cfg.Layout()) == nil {
 		t.Fatal("ReloadIfRunning started a daemon")
 	}
+	// Nor with settings it cannot load.
+	t.Setenv("ICARO_DAEMON__URL", "http://127.0.0.1:1")
+	(&Options{}).ReloadIfRunning(context.Background())
+	t.Setenv("ICARO_DAEMON__URL", "")
 	// With one running, it reloads the packs.
 	startDaemon(t)
-	cfg, _ = (&Options{}).LoadConfig()
-	(&Options{}).ReloadIfRunning(context.Background(), cfg)
-}
-
-func TestConfigShowRedactsTheToken(t *testing.T) {
-	daemonEnv(t)
-	t.Setenv("ICARO_DAEMON__TOKEN", "s3cret-token")
-	out, err := runCLI(t, "", "config", "show")
-	if err != nil || strings.Contains(out, "s3cret-token") || !strings.Contains(out, "home:") {
-		t.Fatalf("config show: %v\n%s", err, out)
-	}
+	(&Options{}).ReloadIfRunning(context.Background())
 }

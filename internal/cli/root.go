@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/config"
+	"icaro/internal/clientconfig"
 	"icaro/internal/daemon"
 	"icaro/internal/platform"
 )
@@ -162,21 +162,15 @@ func requireHost(cmd *cobra.Command) error {
 	return nil
 }
 
-// loadConfig resolves configuration for commands that need it.
-func (o *Options) LoadConfig() (*config.Config, error) {
-	if o.home != "" {
-		// The home flag also decides where the default config file lives.
-		_ = os.Setenv("ICARO_HOME", o.home)
-	}
-	cfg, err := config.Load(o.configPath)
-	if err != nil {
-		return nil, err
-	}
-	if o.home != "" {
-		cfg.Home = o.home
-	}
-	return cfg, cfg.Validate()
+// ClientConfig loads the client's settings (ADR 0047): home and how to
+// reach the daemon. The daemon's own settings are internal/config's,
+// loaded by the local commands that need them.
+func (o *Options) ClientConfig() (*clientconfig.Settings, error) {
+	return clientconfig.Open(o.configPath, o.home)
 }
+
+// Home is the --home flag ("" for the default).
+func (o *Options) Home() string { return o.home }
 
 // ConfigPath is the --config flag ("" for the default location).
 func (o *Options) ConfigPath() string { return o.configPath }
@@ -197,14 +191,11 @@ func (o *Options) DaemonArgs() []string {
 // (token required), otherwise the local Unix socket, starting the daemon
 // in the background when it is not running.
 func (o *Options) Client(ctx context.Context) (*apiclient.Client, error) {
-	cfg, err := o.LoadConfig()
+	cfg, err := o.ClientConfig()
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Daemon.URL != "" {
-		if cfg.Daemon.Token == "" {
-			return nil, errors.New("daemon.url is set but no token: set daemon.token or ICARO_DAEMON__TOKEN")
-		}
+	if cfg.Remote() {
 		return apiclient.New(cfg.Daemon.URL, cfg.Daemon.Token), nil
 	}
 	if !daemonSupported() {

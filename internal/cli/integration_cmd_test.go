@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"icaro/internal/config"
+	"icaro/internal/clientconfig"
 	"icaro/internal/daemon"
 	"icaro/internal/integration"
 )
@@ -58,9 +58,9 @@ func gitIn(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func layout(t *testing.T) *config.Config {
+func layout(t *testing.T) *clientconfig.Settings {
 	t.Helper()
-	cfg, err := (&Options{}).LoadConfig()
+	cfg, err := (&Options{}).ClientConfig()
 	if err != nil {
 		t.Fatal(err)
 	}

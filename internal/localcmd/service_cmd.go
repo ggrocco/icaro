@@ -33,7 +33,7 @@ func newServiceCmd(opts *cli.Options) *cobra.Command {
 		Short: "Start the daemon at login (launchd on macOS, systemd --user on Linux)",
 	}
 	manager := func() (*autostart.Manager, error) {
-		cfg, err := opts.LoadConfig()
+		cfg, err := loadConfig(opts)
 		if err != nil {
 			return nil, err
 		}

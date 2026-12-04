@@ -22,7 +22,7 @@ func newServeCmd(opts *cli.Options) *cobra.Command {
 		Use:   "serve",
 		Short: "Run the daemon (one per user; Unix socket, optional TCP with --listen)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}

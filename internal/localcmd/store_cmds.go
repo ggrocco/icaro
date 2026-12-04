@@ -45,7 +45,7 @@ func newInitCmd(opts *cli.Options) *cobra.Command {
 		Use:   "init",
 		Short: "Create ~/.icaro, the master key and the database schema",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -77,7 +77,7 @@ func newMigrateCmd(opts *cli.Options) *cobra.Command {
 		Use:   "migrate",
 		Short: "Apply pending database migrations",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -106,7 +106,7 @@ func newTokenCmd(opts *cli.Options) *cobra.Command {
 			default:
 				return fmt.Errorf("scope must be read, write or admin")
 			}
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -137,7 +137,7 @@ func newTokenCmd(opts *cli.Options) *cobra.Command {
 		Use:   "list",
 		Short: "List tokens",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -172,7 +172,7 @@ func newTokenCmd(opts *cli.Options) *cobra.Command {
 		Short: "Revoke a token and end the browser sessions signed in with it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}

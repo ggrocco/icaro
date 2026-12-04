@@ -37,7 +37,7 @@ func newPackAddCmd(opts *cli.Options) *cobra.Command {
 		Short: "Install a third-party pack after showing its complete permission summary",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -62,7 +62,7 @@ func newPackAddCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "installed pack %s\n", staged.Name)
-			opts.ReloadIfRunning(cmd.Context(), cfg)
+			opts.ReloadIfRunning(cmd.Context())
 			return nil
 		},
 	}
@@ -77,7 +77,7 @@ func newPackUpdateCmd(opts *cli.Options) *cobra.Command {
 		Short: "Pull a pack's latest commits and show its new permission summary",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -86,7 +86,7 @@ func newPackUpdateCmd(opts *cli.Options) *cobra.Command {
 				return err
 			}
 			fmt.Fprint(cmd.OutOrStdout(), sum.Format())
-			opts.ReloadIfRunning(cmd.Context(), cfg)
+			opts.ReloadIfRunning(cmd.Context())
 			return nil
 		},
 	}
@@ -99,7 +99,7 @@ func newPackPushCmd(opts *cli.Options) *cobra.Command {
 		Short: "Push a pack's commits (e.g. UI edits to the local pack) to its remote",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
@@ -119,14 +119,14 @@ func newPackRemoveCmd(opts *cli.Options) *cobra.Command {
 			if !removeYes {
 				return errors.New("removing a pack deletes its directory; pass --yes to confirm")
 			}
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
 			if err := integration.NewPacks(cfg.Layout().Integrations(), nil).Remove(args[0]); err != nil {
 				return err
 			}
-			opts.ReloadIfRunning(cmd.Context(), cfg)
+			opts.ReloadIfRunning(cmd.Context())
 			return nil
 		},
 	}

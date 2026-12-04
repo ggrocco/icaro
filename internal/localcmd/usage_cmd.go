@@ -28,7 +28,7 @@ gone come from saved snapshots (confidence "snapshot"). Costs come from a list-p
 table and are always estimates; unpriced models show no cost. Alerts fire when
 a day's estimated spend reaches usage.daily_limit_usd, in usage.timezone.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}
