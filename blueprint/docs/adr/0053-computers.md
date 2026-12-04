@@ -1,0 +1,173 @@
+# ADR 0053 — Computers: an isolated desktop and browser for each bot
+
+**Status:** Proposed.
+- Companion to [ADR 0051](0051-bots.md).
+- Adds a session facet, the **computer**, and a container class with its own image.
+- **Amends [ADR 0050](0050-session-desktop.md).** For a bot, the browser desktop moves out of the agent's container into its own. The desktop's image layers, its viewer and its relay are reused.
+- Prefers the microVM runtime of [ADR 0048](0048-microvm-runtime.md).
+- Builds on the egress topology of [ADR 0012](0012-egress-proxy-and-home-layers.md) and the mount policy of [ADR 0011](0011-mount-policy.md).
+- Gated by spike S15.
+
+## Context
+
+[ADR 0050](0050-session-desktop.md) gives a session a browser desktop in the **agent's own container**:
+- Xvfb, openbox and x11vnc;
+- Chrome, with its DevTools endpoint (CDP) on the container's loopback (`127.0.0.1:9222`);
+- Playwright MCP attached to it;
+- Chrome's profile in the session's home layer.
+
+People watch it through an authenticated WebSocket that the daemon relays to x11vnc over `docker exec … icaro tcp-relay`, rendered with noVNC. That is the right shape for an interactive coding session, where the agent and the browser work as one.
+
+It cannot give a bot a browser **it cannot read into**:
+- **CDP is open to every process in the container.** Any process there can attach to CDP on loopback and run `Runtime.evaluate` in any page. That includes the agent and anything a page tricks it into running. It can read cookies, local storage, and the value of any field after it was filled: a password typed by the vault, or by a person taking over.
+- **The agent can read Chrome's profile files.** They sit in the agent's home layer.
+- **The vault returns the password.** So `vault_get` ([ADR 0049](0049-vault.md)) must hand the password to the agent, and ADR 0049 records that the agent "holds it in its context and can leak it".
+
+The browser also shares the agent profile's egress allowlist. A bot needs the provider's API for its agent and a different set of websites for its browser.
+
+What the studied projects do:
+- **Nod.** One hardened Chromium container per owner, separate from the workspace. It is driven over a `docker exec` stdio bridge to a `0600` socket inside the container, so no port is exposed. Its egress goes through a proxy that resolves each name, refuses the host if any answer is non-public, and dials the pinned address.
+- **OpenBot.** Its browser lives in its app, as the user, with no private-address filter.
+
+## Decision
+
+### What a computer is
+
+A **computer** is an optional facet of a bot session ([ADR 0051](0051-bots.md)): **one container per bot, separate from the bot's agent container.** It runs:
+
+- **The supervisor,** `icaro computer-host`, the static `icaro` binary under `tini`. It starts and watches the processes below, holds Chromium's DevTools connection as a **pipe** (`--remote-debugging-pipe`), not a port, and serves the daemon (below).
+- **The desktop of ADR 0050:** Xvfb (`-nolisten tcp`), openbox, and x11vnc bound to the container's loopback for people's live view ([ADR 0056](0056-computer-takeover.md)).
+- **Chrome:** Google Chrome stable on amd64, Debian's Chromium on arm64, as in ADR 0050's image. It runs with the flags below and an enterprise policy file.
+
+**The image.** The image, `images/computer`, is built from the same desktop and browser layers as `images/agent-browser`, but contains **no agent CLIs, no Node.js, no Playwright and no xterm**. It is built and published with signatures, SBOM and provenance like the other images. A computer starts from the digest pinned when it is created.
+
+### Computer profiles
+
+A bot names a computer profile. These are operator configuration, like agent profiles:
+
+```yaml
+computers:
+  max_active: 2          # computers running at once
+  idle_timeout: 15m      # stop a computer this long after its last use
+  profiles:
+    web:
+      egress: ["*"]                     # any public host; see "Network"
+      runtime: io.containerd.kata.v2    # see "Runtime"
+      resolution: 1920x1080
+      shm_mb: 2048
+    vendor-portal:
+      egress: ["portal.vendor.com", "*.vendor-cdn.com", "private:billing.lan:443"]
+```
+
+### Isolation invariants
+
+1. **One computer per bot, never shared.** Chrome's profile is the bot's own directory, `~/.icaro/bots/<id>/browser`. It is mounted only into the computer, never into the agent container. Cookies, storage and signed-in sessions never leave the bot. `icaro bot computer reset <bot> --yes` wipes the profile.
+2. **The container baseline is unchanged:**
+   - non-root;
+   - `--cap-drop ALL`, `no-new-privileges`;
+   - Ícaro's seccomp profile;
+   - a read-only root;
+   - tmpfs for `/tmp` and the home directory;
+   - `/dev/shm` from the profile;
+   - `limits`;
+   - no Docker socket, no host network.
+
+   Chrome runs with `--no-sandbox`, for the reason ADR 0048 gives.
+3. **Runtime: the strongest one the host has.**
+   - **Default.** A computer profile's `runtime` defaults to Kata (`io.containerd.kata.v2`, [ADR 0048](0048-microvm-runtime.md)) when its doctor check passes (a usable `/dev/kvm`, `kata-runtime check`), otherwise to `runsc` when Docker has it registered.
+   - **Explicit runc.** `runc` must be set explicitly, and doctor warns about it. On Docker Desktop, which has neither, computers run on `runc` inside Docker Desktop's VM, and doctor says so.
+   - **Why Kata first.** ADR 0048 notes that Chrome is slow under gVisor, with known incompatibilities. Spike S15 measures both, and if gVisor fails it, a `runsc` default is dropped in favour of `runc` with a warning.
+4. **Each computer has its own network and proxy:**
+   - an internal network `icaro-computer-<bot>`;
+   - its own egress proxy with the computer profile's allowlist.
+
+   The proxy differs from an agent profile's in three ways:
+   - **Resolved-address guard.** It **resolves each name itself, refuses the host if any answer is in a blocked range, and dials the address it checked**. The blocked ranges are loopback, private, link-local and metadata, CGNAT, multicast, NAT64 and 6to4 to blocked IPv4, and ULA. This is the guard behind the integration executor's SSRF checks, moved into a shared package, so there is no rebinding window. Computers do not ship until the agent egress proxy has the same guard.
+   - **Ports.** Only 443, and 80 for plain HTTP, unless an entry names a port.
+   - **The `*` entry** means any public host. It is accepted only in computer profiles.
+
+   Private targets need an explicit `private:host[:port]` entry. The computer joins no other network, so it cannot reach the bot's agent container, other computers, previews or the daemon.
+
+   Chrome is launched with:
+   - `--proxy-server`, and `--proxy-bypass-list=<-loopback>`, so even loopback goes through the guard;
+   - `--disable-quic`;
+   - `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`;
+   - `--disable-background-networking`.
+5. **The computer exposes nothing to a network:**
+   - no DevTools port, since Chrome runs with `--remote-debugging-pipe`;
+   - x11vnc on the container's loopback only;
+   - no X over TCP.
+
+   The daemon reaches the supervisor only through `docker exec -i <computer> icaro computer-bridge`, which relays length-prefixed frames over stdio to the supervisor's `0600` Unix socket inside the container. It reaches x11vnc with ADR 0050's `icaro tcp-relay`. Both work the same under runc, gVisor and Kata.
+
+   **The bot's agent container never reaches its computer.** They share no network, volume or namespace. The agent drives the browser only through the daemon's tools ([ADR 0054](0054-browser-tools.md)).
+6. **No credentials in the computer:**
+   - no agent home;
+   - no profile secrets or `inject` token;
+   - no worktree;
+   - no environment secrets.
+
+   A vault value reaches it only for one sign-in, over the bridge, held in the supervisor's memory ([ADR 0055](0055-vault-sign-in.md)).
+
+### Chrome configuration
+
+A managed policy file in the image:
+- turns off Chrome's own password manager, autofill, sync, sign-in, extensions, the DevTools UI and printing;
+- blocks `file:`, `chrome:`, `chrome-extension:`, `devtools:` and `view-source:` URLs;
+- sets the download directory.
+
+Passkey and WebAuthn requests are made to fail, so a site falls back to a password the vault can hold. Ícaro does no fingerprint spoofing.
+
+### Files
+
+- **Downloads.** Downloads land in the computer's download directory, which is the bot's `downloads/`. The daemon copies a finished download into the bot's workspace at `/workspace/downloads/`. The copy takes regular files only, no symlinks, and refuses anything over the download cap (default 512 MiB per file). It is written to a temporary file, then renamed.
+- **Uploads.** An upload is staged by the daemon from the bot's workspace into the computer, with the same checks.
+- **Host-side reads.** Every host-side read of these directories opens through an `os.Root`, non-blocking, and checks the file type and size first.
+
+### Lifecycle
+
+- **Start.** A computer starts on its bot's first browser tool call, or when a person opens its live view. Starting it creates its network and proxy, then the container. It is stopped after `computers.idle_timeout` with no use, and when its bot pauses, archives or is removed. The profile directory stays.
+- **Cap.** At most `computers.max_active` computers run at once. A browser call over the cap waits up to 60 s for a slot, then fails with "no computer is free".
+- **Reconciliation.** At daemon start ([ADR 0006](0006-session-persistence-recovery.md)), a running computer whose bot session is still valid is re-attached; any other is stopped.
+- **Tab state.** The supervisor saves each tab's last URL, with query, fragment and userinfo removed, plus a **fenced** flag: an action was in flight when contact was lost. After a Chrome crash or a computer restart, unfenced tabs reopen at their saved URL. A fenced tab is not reopened until the bot or a person asks.
+
+### Session desktops stay as they are
+
+ADR 0050's desktop facet stays for interactive coding sessions: the agent and the browser together, driven by Playwright MCP. Two things change:
+- A vault login whose delivery is `sign_in` ([ADR 0055](0055-vault-sign-in.md)) cannot be read there. Its password can be entered only by a computer.
+- Whether a coding session can also get a computer is an open question.
+
+## Alternatives considered
+
+- **Keep the browser in the agent's container (ADR 0050) and hide CDP from the agent.**
+  - Gains: one container.
+  - Against: the agent process, and anything it runs, shares the user, the network namespace and the files with Chrome. No in-container rule stops it from attaching to the browser or reading its profile.
+- **One shared browser with a tab per bot (Nod).**
+  - Gains: one container.
+  - Against: shared cookies and sessions across bots that work in parallel.
+- **A seccomp variant that allows user namespaces, so Chrome keeps its sandbox.**
+  - Gains: defence in depth inside the container.
+  - Against: it widens the kernel surface of exactly the container that renders untrusted pages. Under Kata the guest kernel already gives the stronger boundary.
+- **Playwright MCP in the computer, exposed to the agent through a relay.**
+  - Gains: agents already know it.
+  - Against: it exposes `browser_evaluate` and the whole page to the agent, which defeats ADR 0055's sign-in.
+
+## Consequences
+
+- **Isolation.** Each bot gets a browser isolated from other bots, from its own agent process, from the host and from the LAN, in a microVM where KVM exists. Signed-in sessions persist per bot.
+- **Cost.** A running computer costs roughly 1–2 GiB of memory plus a proxy container, bounded by `computers.max_active` and the idle timeout. Spike S15 measures it under Kata and gVisor.
+- **New state:**
+  - the `computer` image in the release;
+  - `computers.*` configuration;
+  - per-bot networks and proxies;
+  - the `icaro computer-host` and `icaro computer-bridge` subcommands;
+  - `~/.icaro/bots/<id>/{browser,downloads}`.
+- **Weaker on macOS.** Computers on macOS (Docker Desktop) have neither Kata nor gVisor. Doctor and the docs say so.
+- **The shared address guard is a prerequisite.** It closes the same gap for agent profiles.
+- **Implementation is [Phase 23](../phases/23-computers.md)**, after spike S15.
+
+## Open questions
+
+1. Should computer profiles allow `egress: ["*"]` by default, or require a list, with `*` as an explicit opt-in that doctor reports?
+2. Should a coding session (not only a bot) be able to have a computer, so an agent can check its preview in a real browser without holding CDP? It would need a `private:` route to that session's preview only.
+3. Should session desktops (ADR 0050) eventually move to computers too, with Playwright MCP replaced by ADR 0054's tools?
