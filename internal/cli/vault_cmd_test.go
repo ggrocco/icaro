@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,11 @@ func TestVaultCommands(t *testing.T) {
 	}
 
 	failCLI(t, "--profile is required", "vault", "grant", "gh")
-	repo := t.TempDir()
+	// project.Root resolves symlinks (macOS temp dirs live under /var -> /private/var).
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantCLI(t, []string{"vault", "grant", "gh", "--profile", "browser"}, "gh granted to profile browser (any project)")
 	wantCLI(t, []string{"vault", "grant", "gh", "--profile", "codex", "--project", repo}, "gh granted to profile codex ("+repo+")")
 	failCLI(t, "not found", "vault", "grant", "missing", "--profile", "browser")
