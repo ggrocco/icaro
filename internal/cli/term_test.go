@@ -37,13 +37,8 @@ func TestIsTerminalOnlyForTerminals(t *testing.T) {
 	if IsTerminal(f) {
 		t.Error("a regular file is reported as a terminal")
 	}
-	// The master side of a pseudo-terminal is a terminal.
-	ptm, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminals here: %v", err)
-	}
-	defer func() { _ = ptm.Close() }()
-	if !IsTerminal(ptm) {
+	// The terminal side of a pseudo-terminal is one.
+	if pts := openPTY(t); !IsTerminal(pts) {
 		t.Error("a pseudo-terminal is not reported as a terminal")
 	}
 }
