@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +20,8 @@ import (
 	"icaro/internal/preview"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
-	"icaro/internal/session"
+	"icaro/internal/service/integrationsvc"
+	"icaro/internal/service/previewsvc"
 	"icaro/internal/store"
 	"icaro/internal/workflow"
 )
@@ -91,7 +90,7 @@ func TestDependencyErrorStatuses(t *testing.T) {
 		err    error
 		status int
 	}{
-		{sessionErr(&session.ErrUnavailable{Msg: "docker is not reachable, so the session cannot start: dial unix"}), http.StatusServiceUnavailable},
+		{&service.Unavailable{Msg: "docker is not reachable, so the session cannot start: dial unix"}, http.StatusServiceUnavailable},
 		{&service.Upstream{Msg: "docker compose -p x: exit status 1: Cannot connect to the Docker daemon"}, http.StatusBadGateway},
 	} {
 		rec := httptest.NewRecorder()
@@ -114,14 +113,14 @@ func TestPreviewLogsUnavailable(t *testing.T) {
 		failingLogs{&stubCompose{running: map[string]int{}}}, stubEngine{}, quietLog())
 	go func() { _ = pm.Run(f.ctx) }()
 	s := New(f.svc, quietLog())
-	RegisterPreviews(s, pm)
+	RegisterPreviews(s, previewsvc.New(pm))
 	c := serveUnix(t, s.Handler())
 
 	dir := filepath.Join(t.TempDir(), "site")
 	_ = os.MkdirAll(dir, 0o750)
 	_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web:\n    image: x\n    ports: [\"80\"]\n"), 0o600)
 	code, body := doReq(t, c, "POST", "http://icaro/api/v1/previews/up", map[string]any{"path": dir}, nil)
-	var p PreviewInfo
+	var p previewsvc.Preview
 	if code != 200 || !strings.Contains(body, `"id"`) {
 		t.Fatalf("up: %d %s", code, body)
 	}
@@ -203,7 +202,7 @@ func TestManifestEditStorageFailure(t *testing.T) {
 	// The local pack cannot be created under a regular file.
 	hub := integration.NewHub(integration.HubOptions{Dir: blockedLayout(t).Root, Store: f.st, Secrets: sec, Log: quietLog()})
 	s := New(f.svc, quietLog())
-	s.IntegrationRoutes(hub, sec, nil, "")
+	s.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: sec, PublicURL: ""}))
 	c := serveUnix(t, s.Handler())
 	code, body := doReq(t, c, "PUT", "http://icaro/api/v1/integrations/acme/manifest", "version: 1\nname: acme\n", nil)
 	if code != 500 || errBody(t, body).Error != "internal error" {
@@ -235,7 +234,7 @@ func TestWebhookTokensAndSchedules(t *testing.T) {
 		{Workflow: "hourly", Idx: 1, Expr: "0 * * * *", NextAt: fired.Add(time.Hour)},
 	}
 	s := New(f.svc, quietLog())
-	s.IntegrationRoutes(hub, sec, stubSchedules{states: states}, "https://icaro.example.com/")
+	s.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: sec, Schedules: stubSchedules{states: states}, PublicURL: "https://icaro.example.com/"}))
 	c := serveUnix(t, s.Handler())
 
 	code, body := doReq(t, c, "GET", "http://icaro/api/v1/webhook-tokens", nil, nil)
@@ -253,37 +252,10 @@ func TestWebhookTokensAndSchedules(t *testing.T) {
 	}
 
 	s2 := New(f.svc, quietLog())
-	s2.IntegrationRoutes(hub, sec, stubSchedules{err: errBoom}, "")
+	s2.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: sec, Schedules: stubSchedules{err: errBoom}, PublicURL: ""}))
 	c2 := serveUnix(t, s2.Handler())
 	if code, body := doReq(t, c2, "GET", "http://icaro/api/v1/schedules", nil, nil); code != 500 || errBody(t, body).Error != "internal error" {
 		t.Fatalf("schedules error: %d %s", code, body)
-	}
-}
-
-func TestMapIntegrationErr(t *testing.T) {
-	for _, err := range []error{integration.ErrNotFound, store.ErrNotFound, fmt.Errorf("x: %w", secrets.ErrNotFound)} {
-		if !errors.Is(mapIntegrationErr(err), service.ErrNotFound) {
-			t.Fatalf("%v", err)
-		}
-	}
-	// Only the caller's mistakes become 400s, with their message.
-	for _, err := range []error{
-		fmt.Errorf("plan: %w", integration.ErrInvalid),
-		fmt.Errorf("%w: host %q must be a hostname or *.domain", secrets.ErrInvalid, "a/b"),
-	} {
-		var br *service.BadRequest
-		if !errors.As(mapIntegrationErr(err), &br) || br.Msg != err.Error() {
-			t.Fatalf("%v is a bad request", err)
-		}
-	}
-	// Everything else stays as is, so writeError makes it an opaque 500.
-	for _, err := range []error{errBoom, context.Canceled} {
-		if got := mapIntegrationErr(err); got != err {
-			t.Fatalf("%v mapped to %v", err, got)
-		}
-	}
-	if got := orEmptySlice[int](nil); got == nil || len(got) != 0 {
-		t.Fatal("orEmptySlice(nil)")
 	}
 }
 

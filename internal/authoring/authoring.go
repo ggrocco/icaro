@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	"icaro/internal/creds"
 	"icaro/internal/integration"
 	"icaro/internal/mcp"
 	"icaro/internal/secrets"
@@ -197,7 +196,7 @@ func register(srv *mcp.Server, d Deps, keep func(string) bool) {
 		Name: ToolListAgents, Title: "List agent profiles", InputSchema: schema(noArgs), Annotations: readOnly,
 		Description: "List the profiles agent steps may run under (the operator's workflows.agent_profiles, first is the default) with each one's agent CLI and declared params. Call it before writing an agent step; if the list is empty, agent steps are off and the human must add a profile to workflows.agent_profiles.",
 		Handler: func(ctx context.Context, _ json.RawMessage) (*mcp.ToolResult, error) {
-			return mcp.JSONResult(map[string]any{"profiles": AgentProfileInfos(d.Workflows.AgentProfiles())}), nil
+			return mcp.JSONResult(map[string]any{"profiles": service.AgentProfileInfos(d.Workflows.AgentProfiles())}), nil
 		},
 	})
 
@@ -458,28 +457,4 @@ func orEmpty(is workflow.Issues) workflow.Issues {
 func mustJSON(v any) string {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	return string(b)
-}
-
-// AgentProfileInfo is a profile agent steps may use, with its harness's
-// declared params (ADR 0037).
-type AgentProfileInfo struct {
-	Name    string        `json:"name"`
-	Agent   string        `json:"agent"`
-	Default bool          `json:"default,omitempty"`
-	Params  []creds.Param `json:"params"`
-}
-
-// AgentProfileInfos describes profiles for clients and agents.
-func AgentProfileInfos(ps []workflow.AgentProfile) []AgentProfileInfo {
-	out := make([]AgentProfileInfo, 0, len(ps))
-	for i, p := range ps {
-		info := AgentProfileInfo{Name: p.Name, Agent: p.Agent, Default: i == 0, Params: []creds.Param{}}
-		if a, err := creds.LookupAgent(p.Agent); err == nil {
-			if st, err := a.Step(); err == nil {
-				info.Params = st.Params
-			}
-		}
-		out = append(out, info)
-	}
-	return out
 }

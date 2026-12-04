@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -15,7 +14,8 @@ import (
 	"icaro/internal/crypto"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
-	"icaro/internal/session"
+	"icaro/internal/service/secretsvc"
+	"icaro/internal/service/sessionsvc"
 	"icaro/internal/store"
 )
 
@@ -36,7 +36,7 @@ func TestSecretAndProfileRoutes(t *testing.T) {
 	cfg, _ := config.Load("")
 	srv := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
 	sec := secrets.New(st, key)
-	srv.RegisterSessions(SessionDeps{Secrets: sec, Config: cfg})
+	srv.RegisterSessions(sessionsvc.New(sessionsvc.Deps{Config: cfg}), secretsvc.New(sec))
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)
 	mk := func(name, scope string) *apiclient.Client {
@@ -74,19 +74,5 @@ func TestSecretAndProfileRoutes(t *testing.T) {
 	ps, err := reader.ListProfiles(ctx)
 	if err != nil || len(ps) < 4 || ps[0].Name != "claude" || len(ps[0].Egress) == 0 {
 		t.Fatalf("%+v %v", ps, err)
-	}
-}
-
-func TestSessionErrMapping(t *testing.T) {
-	if !errors.Is(sessionErr(session.ErrNotFound), service.ErrNotFound) {
-		t.Fatal("not found")
-	}
-	var br *service.BadRequest
-	if !errors.As(sessionErr(&session.ErrInvalid{Msg: "x"}), &br) || br.Msg != "x" {
-		t.Fatal("invalid")
-	}
-	other := errors.New("boom")
-	if sessionErr(other) != other {
-		t.Fatal("passthrough")
 	}
 }

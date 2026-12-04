@@ -14,10 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"icaro/internal/authoring"
 	"icaro/internal/service"
-	"icaro/internal/store"
-	"icaro/internal/workflow"
 )
 
 const maxBody = 1 << 20
@@ -65,30 +62,30 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /healthz", s.handleHealth)
 	m.HandleFunc("GET /api/v1/schema/workflow", s.handleSchema)
 
-	m.Handle("GET /api/v1/workflows", s.auth(store.ScopeRead, s.handleListWorkflows))
-	m.Handle("GET /api/v1/agent-profiles", s.auth(store.ScopeRead, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"profiles": authoring.AgentProfileInfos(s.svc.AgentProfiles())})
+	m.Handle("GET /api/v1/workflows", s.auth(service.ScopeRead, s.handleListWorkflows))
+	m.Handle("GET /api/v1/agent-profiles", s.auth(service.ScopeRead, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"profiles": s.svc.AgentProfileInfos()})
 	}))
-	m.Handle("POST /api/v1/workflows", s.auth(store.ScopeWrite, s.handleApplyWorkflow))
-	m.Handle("POST /api/v1/workflows/validate", s.auth(store.ScopeRead, s.handleValidateWorkflow))
-	m.Handle("GET /api/v1/workflows/{name}", s.auth(store.ScopeRead, s.handleGetWorkflow))
-	m.Handle("DELETE /api/v1/workflows/{name}", s.auth(store.ScopeWrite, s.handleDeleteWorkflow))
-	m.Handle("POST /api/v1/workflows/{name}/enable", s.auth(store.ScopeWrite, s.handleSetStatus(store.WorkflowActive)))
-	m.Handle("POST /api/v1/workflows/{name}/disable", s.auth(store.ScopeWrite, s.handleSetStatus(store.WorkflowDisabled)))
-	m.Handle("GET /api/v1/workflows/{name}/versions", s.auth(store.ScopeRead, s.handleListVersions))
-	m.Handle("GET /api/v1/workflows/{name}/versions/{version}", s.auth(store.ScopeRead, s.handleGetVersion))
-	m.Handle("POST /api/v1/workflows/{name}/runs", s.auth(store.ScopeWrite, s.handleStartRun))
-	m.Handle("GET /api/v1/workflows/{name}/runs", s.auth(store.ScopeRead, s.handleListRuns))
+	m.Handle("POST /api/v1/workflows", s.auth(service.ScopeWrite, s.handleApplyWorkflow))
+	m.Handle("POST /api/v1/workflows/validate", s.auth(service.ScopeRead, s.handleValidateWorkflow))
+	m.Handle("GET /api/v1/workflows/{name}", s.auth(service.ScopeRead, s.handleGetWorkflow))
+	m.Handle("DELETE /api/v1/workflows/{name}", s.auth(service.ScopeWrite, s.handleDeleteWorkflow))
+	m.Handle("POST /api/v1/workflows/{name}/enable", s.auth(service.ScopeWrite, s.handleSetStatus(service.WorkflowActive)))
+	m.Handle("POST /api/v1/workflows/{name}/disable", s.auth(service.ScopeWrite, s.handleSetStatus(service.WorkflowDisabled)))
+	m.Handle("GET /api/v1/workflows/{name}/versions", s.auth(service.ScopeRead, s.handleListVersions))
+	m.Handle("GET /api/v1/workflows/{name}/versions/{version}", s.auth(service.ScopeRead, s.handleGetVersion))
+	m.Handle("POST /api/v1/workflows/{name}/runs", s.auth(service.ScopeWrite, s.handleStartRun))
+	m.Handle("GET /api/v1/workflows/{name}/runs", s.auth(service.ScopeRead, s.handleListRuns))
 
-	m.Handle("GET /api/v1/runs", s.auth(store.ScopeRead, s.handleListRuns))
-	m.Handle("GET /api/v1/runs/{id}", s.auth(store.ScopeRead, s.handleGetRun))
-	m.Handle("POST /api/v1/runs/{id}/cancel", s.auth(store.ScopeWrite, s.handleCancelRun))
-	m.Handle("POST /api/v1/runs/{id}/rerun", s.auth(store.ScopeWrite, s.handleRerun))
-	m.Handle("POST /api/v1/runs/{id}/steps/{step}/approve", s.auth(store.ScopeWrite, s.handleDecide(true)))
-	m.Handle("POST /api/v1/runs/{id}/steps/{step}/reject", s.auth(store.ScopeWrite, s.handleDecide(false)))
-	m.Handle("POST /api/v1/runs/{id}/steps/{step}/deliver", s.auth(store.ScopeWrite, http.HandlerFunc(s.handleDeliver)))
-	m.Handle("GET /api/v1/runs/{id}/events", s.auth(store.ScopeRead, s.handleRunEvents))
-	m.Handle("GET /api/v1/runs/{id}/steps/{step}/logs", s.auth(store.ScopeRead, s.handleStepLogs))
+	m.Handle("GET /api/v1/runs", s.auth(service.ScopeRead, s.handleListRuns))
+	m.Handle("GET /api/v1/runs/{id}", s.auth(service.ScopeRead, s.handleGetRun))
+	m.Handle("POST /api/v1/runs/{id}/cancel", s.auth(service.ScopeWrite, s.handleCancelRun))
+	m.Handle("POST /api/v1/runs/{id}/rerun", s.auth(service.ScopeWrite, s.handleRerun))
+	m.Handle("POST /api/v1/runs/{id}/steps/{step}/approve", s.auth(service.ScopeWrite, s.handleDecide(true)))
+	m.Handle("POST /api/v1/runs/{id}/steps/{step}/reject", s.auth(service.ScopeWrite, s.handleDecide(false)))
+	m.Handle("POST /api/v1/runs/{id}/steps/{step}/deliver", s.auth(service.ScopeWrite, http.HandlerFunc(s.handleDeliver)))
+	m.Handle("GET /api/v1/runs/{id}/events", s.auth(service.ScopeRead, s.handleRunEvents))
+	m.Handle("GET /api/v1/runs/{id}/steps/{step}/logs", s.auth(service.ScopeRead, s.handleStepLogs))
 }
 
 type ctxKey int
@@ -102,7 +99,7 @@ const (
 // LocalPrincipal is the identity of requests arriving on the daemon's Unix
 // socket. The socket is 0600 inside a 0700 directory, so only the owning
 // user can connect (architecture §3).
-var LocalPrincipal = &store.APIToken{ID: "local", Name: "local", Scope: store.ScopeAdmin}
+var LocalPrincipal = &service.Token{ID: "local", Name: "local", Scope: service.ScopeAdmin}
 
 // ConnContext marks connections accepted on a Unix socket as local; use it
 // as http.Server.ConnContext.
@@ -120,8 +117,8 @@ func IsLocal(ctx context.Context) bool {
 }
 
 // TokenFrom returns the authenticated token for a request.
-func TokenFrom(ctx context.Context) *store.APIToken {
-	t, _ := ctx.Value(tokenKey).(*store.APIToken)
+func TokenFrom(ctx context.Context) *service.Token {
+	t, _ := ctx.Value(tokenKey).(*service.Token)
 	return t
 }
 
@@ -160,7 +157,7 @@ func (s *Server) auth(scope string, next http.HandlerFunc) http.Handler {
 					s.writeError(w, service.ErrForbidden)
 					return
 				}
-				tok := &store.APIToken{ID: "ui:" + p.Name, Name: p.Name, Scope: p.Scope}
+				tok := &service.Token{ID: "ui:" + p.Name, Name: p.Name, Scope: p.Scope}
 				next(w, r.WithContext(context.WithValue(r.Context(), tokenKey, tok)))
 				return
 			}
@@ -224,8 +221,8 @@ func (w *statusWriter) WriteHeader(code int) {
 
 // errorBody is the JSON error envelope.
 type errorBody struct {
-	Error  string          `json:"error"`
-	Issues workflow.Issues `json:"issues,omitempty"`
+	Error  string         `json:"error"`
+	Issues service.Issues `json:"issues,omitempty"`
 	// Fields lists missing trigger fields for a manual run.
 	Fields []string `json:"fields,omitempty"`
 }
