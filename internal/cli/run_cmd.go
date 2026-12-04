@@ -68,7 +68,7 @@ workflow requires that is still missing is prompted for on a terminal.`,
 				}
 			}
 			if len(missing) > 0 {
-				if noPrompt || !IsTerminal(os.Stdin) {
+				if noPrompt || !console.isTerminal(os.Stdin) {
 					return fmt.Errorf("workflow %s needs trigger field(s) %s (pass --set %s=<value>)", info.Name, strings.Join(missing, ", "), missing[0])
 				}
 				if err := prompt(cmd.InOrStdin(), cmd.ErrOrStderr(), missing, trigger); err != nil {

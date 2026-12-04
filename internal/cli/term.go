@@ -10,6 +10,21 @@ import (
 	"strings"
 )
 
+// console is the terminal and desktop as the commands reach them: the
+// edges a unit test cannot cross (AGENTS.md: mock only the edges). Tests
+// swap it with withConsole.
+var console = consoleEdges{isTerminal: IsTerminal, stty: stty, open: openBrowser}
+
+// consoleEdges is the type of console.
+type consoleEdges struct {
+	// isTerminal reports whether f is a terminal.
+	isTerminal func(f *os.File) bool
+	// stty runs stty on the terminal (echo on and off).
+	stty func(arg string) error
+	// open opens a URL in the user's browser.
+	open func(url string) error
+}
+
 // IsTerminal reports whether f is a character device (a TTY).
 func IsTerminal(f *os.File) bool {
 	fi, err := f.Stat()
@@ -19,7 +34,7 @@ func IsTerminal(f *os.File) bool {
 // ReadSecret reads a value without echo when stdin is a terminal, or the
 // whole of stdin (trailing newline trimmed) when it is piped.
 func ReadSecret(prompt string, stderr io.Writer) (string, error) {
-	if !IsTerminal(os.Stdin) {
+	if !console.isTerminal(os.Stdin) {
 		b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 		if err != nil {
 			return "", err
@@ -27,11 +42,11 @@ func ReadSecret(prompt string, stderr io.Writer) (string, error) {
 		return strings.TrimRight(string(b), "\r\n"), nil
 	}
 	fmt.Fprint(stderr, prompt)
-	if err := stty("-echo"); err != nil {
+	if err := console.stty("-echo"); err != nil {
 		return "", fmt.Errorf("disable echo: %w", err)
 	}
 	defer func() {
-		_ = stty("echo")
+		_ = console.stty("echo")
 		fmt.Fprintln(stderr)
 	}()
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -49,7 +64,7 @@ func stty(arg string) error {
 
 // Confirm asks a yes/no question; non-interactive callers must pass --yes.
 func Confirm(in io.Reader, out io.Writer, question string) (bool, error) {
-	if f, ok := in.(*os.File); ok && !IsTerminal(f) {
+	if f, ok := in.(*os.File); ok && !console.isTerminal(f) {
 		return false, errors.New("refusing to change anything without consent in non-interactive mode; pass --yes")
 	}
 	fmt.Fprintf(out, "%s [y/N] ", question)

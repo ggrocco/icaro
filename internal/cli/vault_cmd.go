@@ -64,7 +64,7 @@ func vaultSetCmd(opts *Options) *cobra.Command {
 					secretNames = []string{d}
 				}
 			}
-			if len(secretNames) > 1 && !IsTerminal(os.Stdin) {
+			if len(secretNames) > 1 && !console.isTerminal(os.Stdin) {
 				return errors.New("several --secret fields need a terminal; stdin can carry only one value")
 			}
 			for _, name := range secretNames {
