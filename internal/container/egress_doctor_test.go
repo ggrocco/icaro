@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 
@@ -83,5 +84,50 @@ func TestNetworkMismatch(t *testing.T) {
 	}
 	if err := docker.NetworkMismatch(docker.NetworkInfo{Name: "n", Internal: true, Labels: map[string]string{LabelEgress: "other"}}, true, labels); err == nil || !strings.Contains(err.Error(), "not created by Ícaro") {
 		t.Fatalf("foreign labels: %v", err)
+	}
+}
+
+type lookupFake map[string][]string
+
+func (f lookupFake) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	ips, ok := f[host]
+	if !ok {
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	out := make([]net.IPAddr, 0, len(ips))
+	for _, ip := range ips {
+		out = append(out, net.IPAddr{IP: net.ParseIP(ip)})
+	}
+	return out, nil
+}
+
+func TestEgressPrivateHostsCheck(t *testing.T) {
+	res := lookupFake{
+		"api.anthropic.com":    {"160.79.104.10"},
+		"registry.lan":         {"192.168.1.20"},
+		"host.docker.internal": {"172.17.0.1"},
+		"mixed.example":        {"10.0.0.1", "93.184.216.34"},
+		"already-opted-in.lan": {"192.168.1.30"},
+		"empty.example":        {},
+	}
+	ctx := context.Background()
+	ok := EgressPrivateHostsCheck(map[string][]string{
+		"claude": {"api.anthropic.com", "*.npmjs.org", "mixed.example", "private:already-opted-in.lan", "unknown.example", "empty.example"},
+		"none":   {},
+	}, res).Run(ctx)
+	if ok.Severity != doctor.OK {
+		t.Fatalf("public, wildcard, mixed, opted-in and unresolvable hosts pass: %+v", ok)
+	}
+	got := EgressPrivateHostsCheck(map[string][]string{
+		"web":    {"registry.lan", "api.anthropic.com"},
+		"claude": {"host.docker.internal", "10.0.0.5", "93.184.216.34"},
+	}, res).Run(ctx)
+	if got.Severity != doctor.Warning || got.Fix != nil {
+		t.Fatalf("%+v", got)
+	}
+	for _, want := range []string{"claude: host.docker.internal, claude: 10.0.0.5, web: registry.lan", "private:<host>"} {
+		if !strings.Contains(got.Detail, want) {
+			t.Fatalf("missing %q in %q", want, got.Detail)
+		}
 	}
 }

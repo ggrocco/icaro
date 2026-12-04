@@ -32,6 +32,7 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"Memory distiller model unverified or unreachable": "memory distiller",
 	"A microVM profile on a host without a usable `/dev/kvm`, or `kata-runtime check` failing": "container runtimes",
 	"Vault entry with no grant": "vault grants",
+	"An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses": "egress private hosts",
 }
 
 func TestDoctorCoversSecurityTable(t *testing.T) {

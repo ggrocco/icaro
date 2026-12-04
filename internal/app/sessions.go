@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
@@ -119,6 +120,7 @@ func SessionChecks(cfg *config.Config, st *store.Store, eng *docker.Engine) []do
 		}
 		return res
 	}))
+	checks = append(checks, container.EgressPrivateHostsCheck(profileEgress(cfg), net.DefaultResolver))
 	if eng != nil {
 		checks = append(checks, container.EgressNetworkCheck(eng), container.RuntimeCheck(eng, profileRuntimes(cfg)))
 		imgs := &container.Images{Engine: eng, Pins: st}
@@ -156,6 +158,15 @@ func fileExists(p string) bool {
 }
 
 // profileRuntimes maps each profile that sets an OCI runtime to it.
+// profileEgress maps each profile to its egress allowlist.
+func profileEgress(cfg *config.Config) map[string][]string {
+	out := make(map[string][]string, len(cfg.Profiles))
+	for name, p := range cfg.Profiles {
+		out[name] = p.Egress
+	}
+	return out
+}
+
 func profileRuntimes(cfg *config.Config) map[string]string {
 	out := map[string]string{}
 	for name, p := range cfg.Profiles {
