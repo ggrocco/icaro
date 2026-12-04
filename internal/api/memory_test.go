@@ -16,6 +16,7 @@ import (
 	"icaro/internal/mcp"
 	"icaro/internal/memory"
 	"icaro/internal/service"
+	"icaro/internal/service/memorysvc"
 	"icaro/internal/store"
 )
 
@@ -35,7 +36,7 @@ func TestMemoryREST(t *testing.T) {
 	eng := memory.New(st, quiet, "test")
 	host := mcp.NewServer("icaro", "test", "")
 	memory.RegisterTools(host, eng)
-	RegisterMemory(srvAPI, eng, host)
+	RegisterMemory(srvAPI, memorysvc.New(eng), host)
 	srv := httptest.NewServer(srvAPI.Handler())
 	t.Cleanup(srv.Close)
 	mk := func(name, scope string) (*apiclient.Client, string) {

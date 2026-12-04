@@ -13,6 +13,7 @@ import (
 	"icaro/internal/crypto"
 	"icaro/internal/hosts"
 	"icaro/internal/service"
+	"icaro/internal/service/hostsvc"
 	"icaro/internal/store"
 )
 
@@ -45,7 +46,7 @@ func newHostsEnv(t *testing.T) (*env, *apiclient.Client) {
 	e := newEnv(t)
 	key, _ := crypto.NewKey()
 	s := New(e.svc, quietLog())
-	RegisterHosts(s, hosts.New(hosts.Options{Store: e.st, Key: key, Local: e.svc.ListWorkflows, LocalLabel: "laptop", Log: quietLog()}))
+	RegisterHosts(s, hostsvc.New(hosts.New(hosts.Options{Store: e.st, Key: key, Local: e.svc.ListWorkflows, LocalLabel: "laptop", Log: quietLog()})))
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	mk := func(name, scope string) *apiclient.Client {
@@ -148,7 +149,7 @@ func TestHostRouteStoreFailure(t *testing.T) {
 	e := newEnv(t)
 	key, _ := crypto.NewKey()
 	reg := hosts.New(hosts.Options{Store: e.st, Key: key, Local: e.svc.ListWorkflows, Log: quietLog()})
-	h := &hostHandlers{s: New(e.svc, quietLog()), reg: reg}
+	h := &hostHandlers{s: New(e.svc, quietLog()), hs: hostsvc.New(reg)}
 	_ = e.st.Close()
 	for name, fn := range map[string]http.HandlerFunc{"list": h.list, "workflows": h.workflows} {
 		rec := httptest.NewRecorder()

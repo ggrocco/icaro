@@ -5,6 +5,7 @@ import (
 
 	"icaro/internal/api"
 	"icaro/internal/hosts"
+	"icaro/internal/service/hostsvc"
 )
 
 func init() {
@@ -12,7 +13,7 @@ func init() {
 	// lists their workflows next to its own.
 	RegisterWirer(72, "hosts", func(_ context.Context, a *App) error {
 		reg := hosts.New(hosts.Options{Store: a.Store, Key: a.Key, Local: a.Service.ListWorkflows, Log: a.Log})
-		api.RegisterHosts(a.API, reg)
+		api.RegisterHosts(a.API, hostsvc.New(reg))
 		return nil
 	})
 }

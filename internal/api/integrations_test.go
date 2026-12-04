@@ -20,6 +20,7 @@ import (
 	"icaro/internal/integration"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
+	"icaro/internal/service/integrationsvc"
 	"icaro/internal/store"
 	"icaro/internal/workflow"
 )
@@ -55,7 +56,7 @@ func TestIntegrationRoutes(t *testing.T) {
 	hub.SetEnqueuer(eng)
 	hub.SetSpecSource(oneSpec{})
 	srv := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
-	srv.IntegrationRoutes(hub, sec, nil, "https://icaro.example.com")
+	srv.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: sec, PublicURL: "https://icaro.example.com"}))
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)
 	plain, hash, _ := crypto.NewToken()

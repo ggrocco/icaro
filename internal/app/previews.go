@@ -10,6 +10,7 @@ import (
 	"icaro/internal/doctor"
 	"icaro/internal/platform"
 	"icaro/internal/preview"
+	"icaro/internal/service/previewsvc"
 	"icaro/internal/store"
 )
 
@@ -27,7 +28,7 @@ func init() {
 			// create and remove (architecture §7).
 			a.Sessions.SetPreviewHook(a.Previews)
 		}
-		api.RegisterPreviews(a.API, a.Previews)
+		api.RegisterPreviews(a.API, previewsvc.New(a.Previews))
 		for _, c := range PreviewChecks(context.Background(), a.Cfg, a.Store, a.Docker) {
 			a.AddCheck(c)
 		}
