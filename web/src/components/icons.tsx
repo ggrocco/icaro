@@ -38,6 +38,7 @@ const paths: Record<string, React.ReactNode> = {
   ),
   external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  chevron: <path d="m9 6 6 6-6 6" />,
   play: <path d="M7 4.5v15l12-7.5z" />,
   refresh: (
     <>
@@ -72,6 +73,18 @@ const paths: Record<string, React.ReactNode> = {
     <>
       <circle cx="12" cy="12" r="3.5" />
       <path d="M3 12h5.5M15.5 12H21" />
+    </>
+  ),
+  vault: (
+    <>
+      <rect x="4" y="10" width="16" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+    </>
+  ),
+  desktop: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
     </>
   ),
 };

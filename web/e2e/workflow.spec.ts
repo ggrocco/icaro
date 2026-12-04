@@ -59,6 +59,63 @@ test("an invalid edit shows inline issues and cannot be saved", async ({ page })
   await expect(page.getByLabel("Validation issues")).toContainText("/name");
 });
 
+test("step cards collapse to one line, flag their issues, and open from the graph", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "New workflow" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(2);
+
+  const hello = page.getByRole("button", { name: /^Step hello/ });
+  await hello.click();
+  await expect(hello).toHaveAttribute("aria-expanded", "false");
+  await expect(hello).toContainText("alpine");
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(1);
+
+  // An issue inside a collapsed step shows on its header.
+  await page.getByLabel("Id", { exact: true }).fill("Bad Id");
+  const second = page.getByRole("button", { name: /^Step Bad Id/ });
+  await second.click();
+  await expect(page.locator(".step-card.collapsed .badge.failed")).toHaveText("1 issue");
+
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Collapse all" }).click();
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(0);
+
+  // A click on a graph node opens that step.
+  await page.getByRole("figure", { name: "Workflow graph" }).getByLabel("hello", { exact: false }).first().click();
+  await expect(hello).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a stored workflow's collapsed steps stay collapsed on the next visit", async ({ page }) => {
+  await login(page);
+  const yaml = [
+    "version: 1",
+    "name: e2e-fold",
+    "steps:",
+    "  - id: one",
+    "    image: mirror.gcr.io/library/alpine:3.24",
+    "    command: echo one",
+    "  - id: two",
+    "    image: mirror.gcr.io/library/alpine:3.24",
+    "    command: echo two",
+    "",
+  ].join("\n");
+  const created = await apiCall(page, "POST", "/api/v1/workflows", yaml);
+  expect([200, 201]).toContain(created.status);
+  await page.goto("/ui/#/workflows/e2e-fold/edit");
+  await page.getByRole("button", { name: /^Step two/ }).click();
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(1);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Step two/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: /^Step one/ })).toHaveAttribute("aria-expanded", "true");
+  // Switching to YAML and back keeps it too.
+  await page.getByRole("tab", { name: "YAML" }).click();
+  await page.getByRole("tab", { name: "Form" }).click();
+  await expect(page.getByRole("button", { name: /^Step two/ })).toHaveAttribute("aria-expanded", "false");
+});
+
 test("cancel a running workflow", async ({ page }) => {
   await login(page);
   const yaml = [

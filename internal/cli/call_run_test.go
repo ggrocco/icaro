@@ -2,19 +2,18 @@ package cli
 
 import (
 	"encoding/json"
+	"icaro/internal/apiclient"
 	"strings"
 	"testing"
-
-	"icaro/internal/service"
 )
 
 func TestPrintCallStepAndLineage(t *testing.T) {
-	run := &service.RunInfo{ID: "c1", Workflow: "run-tests", Version: 2, Status: "succeeded", TriggerKind: "call",
+	run := &apiclient.Run{ID: "c1", Workflow: "run-tests", Version: 2, Status: "succeeded", TriggerKind: "call",
 		RootRunID: "r1", ParentRunID: "p1", Depth: 2, Outputs: json.RawMessage(`{ "passed": "yes" }`),
-		Steps: []service.StepInfo{
+		Steps: []apiclient.Step{
 			{ID: "inner", Kind: "call", Status: "succeeded", Attempt: 1, Outputs: json.RawMessage(`{}`),
-				Call: &service.CallStepInfo{Workflow: "lint", RunID: "k1", Status: "succeeded", Version: 3}},
-			{ID: "later", Kind: "call", Status: "pending", Outputs: json.RawMessage(`{}`), Call: &service.CallStepInfo{Workflow: "lint"}},
+				Call: &apiclient.CallStep{Workflow: "lint", RunID: "k1", Status: "succeeded", Version: 3}},
+			{ID: "later", Kind: "call", Status: "pending", Outputs: json.RawMessage(`{}`), Call: &apiclient.CallStep{Workflow: "lint"}},
 		}}
 	var b strings.Builder
 	printRun(&b, run)
@@ -26,7 +25,7 @@ func TestPrintCallStepAndLineage(t *testing.T) {
 		}
 	}
 	b.Reset()
-	printRun(&b, &service.RunInfo{ID: "r", Outputs: json.RawMessage(`{}`)})
+	printRun(&b, &apiclient.Run{ID: "r", Outputs: json.RawMessage(`{}`)})
 	if strings.Contains(b.String(), "outputs:") || strings.Contains(b.String(), "called by") {
 		t.Fatal(b.String())
 	}
@@ -36,7 +35,7 @@ func TestPrintCallStepAndLineage(t *testing.T) {
 }
 
 func TestTreeOrder(t *testing.T) {
-	runs := []*service.RunInfo{ // newest first, as the API lists them
+	runs := []*apiclient.Run{ // newest first, as the API lists them
 		{ID: "c2", ParentRunID: "r", CreatedAt: "4"},
 		{ID: "g1", ParentRunID: "c1", CreatedAt: "3"},
 		{ID: "c1", ParentRunID: "r", CreatedAt: "2"},

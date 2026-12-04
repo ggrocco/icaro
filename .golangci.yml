@@ -11,7 +11,242 @@ linters:
     - ineffassign
     - misspell
     - gosec
+    - depguard
   settings:
+    # depguard enforces the import boundaries of the architecture (ADR 0043).
+    # Every rule below holds today; a change that breaks one is either a
+    # design change (update ADR 0043 and the rule in the same change) or a
+    # dependency pointing the wrong way.
+    #
+    # How depguard matches, which the rules rely on:
+    # - files are globs over absolute paths with "/" as separator: "*" stays
+    #   in one directory, "**" crosses them; "!" excludes; "$test" is every
+    #   _test.go file.
+    # - a deny key is a package-path prefix; a trailing "$" makes it exact.
+    #   A lookup checks only the nearest sorted key, so no key in one list
+    #   may be a prefix of another key in the same list.
+    depguard:
+      rules:
+        # Dependency policy (05-engineering): these need an ADR first.
+        dependency-policy:
+          files: ["$all"]
+          deny:
+            - pkg: github.com/mattn/go-sqlite3
+              desc: "CGO driver; the store uses modernc.org/sqlite (05-engineering: dependency policy)"
+            - pkg: gorm.io
+              desc: "no ORM: database/sql repositories in internal/store (05-engineering: dependency policy)"
+            - pkg: entgo.io
+              desc: "no ORM: database/sql repositories in internal/store (05-engineering: dependency policy)"
+            - pkg: github.com/uptrace/bun
+              desc: "no ORM: database/sql repositories in internal/store (05-engineering: dependency policy)"
+            - pkg: xorm.io
+              desc: "no ORM: database/sql repositories in internal/store (05-engineering: dependency policy)"
+            - pkg: github.com/gin-gonic/gin
+              desc: "no heavy HTTP framework: net/http (05-engineering: dependency policy)"
+            - pkg: github.com/labstack/echo
+              desc: "no heavy HTTP framework: net/http (05-engineering: dependency policy)"
+            - pkg: github.com/gofiber/fiber
+              desc: "no heavy HTTP framework: net/http (05-engineering: dependency policy)"
+            - pkg: github.com/beego/beego
+              desc: "no heavy HTTP framework: net/http (05-engineering: dependency policy)"
+            - pkg: github.com/kataras/iris
+              desc: "no heavy HTTP framework: net/http (05-engineering: dependency policy)"
+            - pkg: go.uber.org/fx
+              desc: "no DI container: components are wired by hand in internal/app"
+            - pkg: go.uber.org/dig
+              desc: "no DI container: components are wired by hand in internal/app"
+            - pkg: github.com/google/wire
+              desc: "no DI container: components are wired by hand in internal/app"
+            - pkg: github.com/samber/do
+              desc: "no DI container: components are wired by hand in internal/app"
+            - pkg: github.com/asaskevich/EventBus
+              desc: "no event bus: goroutines own their state and talk over channels"
+            - pkg: github.com/anthropics/anthropic-sdk-go
+              desc: "no dependency on a specific agent: agents run as CLIs from the profile catalog (internal/creds)"
+            - pkg: github.com/openai/openai-go
+              desc: "no dependency on a specific agent: agents run as CLIs from the profile catalog (internal/creds)"
+            - pkg: github.com/sashabaranov/go-openai
+              desc: "no dependency on a specific agent: agents run as CLIs from the profile catalog (internal/creds)"
+            - pkg: github.com/pkg/errors
+              desc: "use the standard library: errors and fmt.Errorf with %w"
+            - pkg: io/ioutil
+              desc: "deprecated: use io and os"
+
+        # Adapters: each external system is reached through one package.
+        docker-sdk:
+          files: ["$all", "!**/internal/container/docker/**"]
+          deny:
+            - pkg: github.com/moby/moby/client
+              desc: "the Docker SDK is used only by the adapter internal/container/docker; depend on the internal/container interfaces"
+            - pkg: github.com/containerd/errdefs
+              desc: "Docker errors are translated in internal/container/docker"
+        database:
+          files: ["$all", "!**/internal/store/**", "!**/internal/chaos/*_test.go"]
+          deny:
+            - pkg: database/sql
+              desc: "persistence goes through the repositories in internal/store (01-architecture §4)"
+            - pkg: modernc.org/sqlite
+              desc: "database drivers are opened only by internal/store"
+            - pkg: github.com/jackc/pgx
+              desc: "database drivers are opened only by internal/store"
+        secret-crypto:
+          files: ["$all", "!**/internal/crypto/**", "!**/internal/secrets/**"]
+          deny:
+            - pkg: golang.org/x/crypto
+              desc: "sealing and key derivation live in internal/crypto and internal/secrets (security boundary, 03-security)"
+        cli-framework:
+          files: ["$all", "!**/internal/cli/**", "!**/internal/localcmd/**", "!**/hack/gendocs/**"]
+          deny:
+            - pkg: github.com/spf13/cobra
+              desc: "Cobra stays in internal/cli and internal/localcmd; business rules belong in the daemon's service layer"
+
+        # Layers: clients and transports sit on top; the daemon never imports them.
+        composition-root:
+          # The CLI's tests start a daemon in-process.
+          files: ["$all", "!**/internal/localcmd/**", "!**/internal/cli/*_test.go"]
+          deny:
+            - pkg: icaro/internal/app$
+              desc: "internal/app is the composition root, built only by the process entrypoints in internal/localcmd (`icaro serve`, `icaro doctor`); components never construct each other"
+        no-upward-imports:
+          files: ["**/internal/**", "!**/internal/app/**", "!**/internal/cli/**", "!**/internal/localcmd/**", "!**/internal/desktop/**", "!$test"]
+          deny:
+            - pkg: icaro/internal/api$
+              desc: "internal/api is a transport over internal/service; only internal/app mounts it"
+            - pkg: icaro/internal/apiclient$
+              desc: "apiclient is the clients' view of the daemon (the CLI, the desktop app); daemon code calls the service layer, and remote daemons go through apiclient/rest"
+            - pkg: icaro/internal/cli$
+              desc: "internal/cli and internal/localcmd are clients; move shared logic into the daemon"
+            - pkg: icaro/internal/localcmd
+              desc: "internal/cli and internal/localcmd are clients; move shared logic into the daemon"
+            - pkg: icaro/cmd
+              desc: "internal packages never import binaries"
+            - pkg: icaro/hack
+              desc: "internal packages never import repository tooling"
+        thin-cli:
+          # ADR 0044: internal/cli is an API client. Its commands reach the
+          # daemon through apiclient and its DTOs; a command that must link a
+          # domain package (it runs offline or acts on this machine) lives in
+          # internal/localcmd. It loads the client's settings
+          # (clientconfig), never the daemon's (config, ADR 0047).
+          files: ["**/internal/cli/**", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/spf13/cobra
+            - icaro/internal/apiclient
+            - icaro/internal/clientconfig
+            - icaro/internal/daemon
+            - icaro/internal/paths
+            - icaro/internal/platform
+            - icaro/internal/project
+            - icaro/internal/workflow/issue
+        api-client:
+          # ADR 0044: the client's types are its own DTOs (types_*.go), kept in
+          # step with the daemon's JSON by a drift test in internal/api.
+          files: ["**/internal/apiclient/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/apiclient/rest
+            - icaro/internal/workflow/issue
+        api-transport:
+          # ADR 0045: internal/api is HTTP over the service layer. Handlers
+          # call internal/service and its area packages (internal/service/*svc),
+          # which hold the request rules and map domain errors; the API maps
+          # the service's errors to statuses. It also mounts the MCP
+          # transport, serves the desktop viewer's WebSocket (internal/wsock,
+          # ADR 0050) and serves the embedded web UI.
+          files: ["**/internal/api/**", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/service
+            - icaro/internal/mcp
+            - icaro/internal/wsock
+            - icaro/web
+        wire-transport:
+          # rest carries requests and errors with no knowledge of the daemon's types.
+          files: ["**/internal/apiclient/rest/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/workflow/issue
+        desktop-app:
+          # ADR 0027, ADR 0046: the desktop app reaches the daemon over HTTP
+          # only, through apiclient and its DTOs, like the CLI. clientconfig
+          # and daemon find (or start) the daemon (ADR 0047). The rule covers the tests too:
+          # they fake the API with the client's types, not the daemon's. CI
+          # also checks the modules it links; this rule checks the packages.
+          files: ["**/internal/desktop/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/apiclient
+            - icaro/internal/clientconfig
+            - icaro/internal/daemon
+            - icaro/internal/paths
+            - icaro/internal/serial
+        client-config:
+          # ADR 0047: the client's settings and the layering the daemon's
+          # settings reuse. Clients link it, so it stays small: no daemon
+          # package, and internal/config builds on it, not the reverse.
+          files: ["**/internal/clientconfig/**", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - go.yaml.in/yaml/v3
+            - icaro/internal/paths
+
+        # Foundation packages import no other icaro package: they stay leaves of
+        # the graph, reusable, and (for parsers of untrusted input) fuzzable alone.
+        foundation:
+          files:
+            - "**/internal/store/**"
+            - "**/internal/expr/**"
+            - "**/internal/logs/**"
+            - "**/internal/paths/**"
+            - "**/internal/project/**"
+            - "**/internal/platform/**"
+            - "**/internal/crypto/**"
+            - "**/internal/serial/**"
+            - "**/internal/mcp/**"
+            - "**/internal/autostart/**"
+            - "**/internal/workflow/issue/**"
+            - "**/internal/workflow/events/**"
+            - "**/internal/assist/stream/**"
+            - "**/internal/container/docker/**"
+            - "**/internal/container/sandbox/**"
+            - "**/internal/container/egressproxy/**"
+          deny:
+            - pkg: icaro/
+              desc: "foundation package: it imports no other icaro package; depend on it, not from it (ADR 0043)"
+
+        # The spec, validator and planner are pure; running a workflow is the engine's job.
+        workflow-spec:
+          files: ["**/internal/workflow/*.go"]
+          deny:
+            - pkg: icaro/internal/workflow/engine
+              desc: "the workflow spec/validator/planner is pure; execution lives in internal/workflow/engine"
+            - pkg: icaro/internal/session
+              desc: "the workflow spec/validator/planner is pure; execution lives in internal/workflow/engine"
+            - pkg: icaro/internal/container
+              desc: "the workflow spec/validator/planner is pure; execution lives in internal/workflow/engine"
+            - pkg: icaro/internal/store
+              desc: "the workflow spec/validator/planner is pure; persistence lives in internal/service and internal/store"
+            - pkg: icaro/internal/service
+              desc: "the service layer depends on the workflow package, not the other way round"
+        # Manifests execute no code and integration credentials never enter a container.
+        integration-isolation:
+          files: ["**/internal/integration/**", "!$test"]
+          deny:
+            - pkg: icaro/internal/container
+              desc: "integrations run in the daemon; integration credentials never enter a container (ADR 0007)"
+            - pkg: icaro/internal/session
+              desc: "integrations run in the daemon; integration credentials never enter a container (ADR 0007)"
+            - pkg: icaro/internal/creds
+              desc: "integration credentials are kept apart from agent homes (ADR 0007)"
+            - pkg: icaro/internal/workflow/engine
+              desc: "the engine calls integrations through its Deps, not the other way round"
     errcheck:
       exclude-functions:
         - fmt.Fprint

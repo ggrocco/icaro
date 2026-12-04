@@ -283,7 +283,7 @@ func TestAgentProfilesAndWarnings(t *testing.T) {
 		t.Fatal(err, res)
 	}
 	var out struct {
-		Profiles []AgentProfileInfo `json:"profiles"`
+		Profiles []service.AgentProfileInfo `json:"profiles"`
 	}
 	if err := json.Unmarshal([]byte(res.Content[0].Text), &out); err != nil {
 		t.Fatal(err)

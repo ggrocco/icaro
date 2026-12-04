@@ -7,8 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"icaro/internal/assist"
 )
 
 func TestChatEndpoints(t *testing.T) {
@@ -19,7 +17,7 @@ func TestChatEndpoints(t *testing.T) {
 	}{
 		{"list", "GET", "/api/v1/chats", "", func(c *Client) error { _, err := c.ListChats(ctx); return err }},
 		{"create", "POST", "/api/v1/chats", `{"workflow":"hello"}`, func(c *Client) error {
-			_, err := c.CreateChat(ctx, assist.CreateRequest{Workflow: "hello"})
+			_, err := c.CreateChat(ctx, CreateChatRequest{Workflow: "hello"})
 			return err
 		}},
 		{"get", "GET", "/api/v1/chats/a%20b", "", func(c *Client) error { _, err := c.GetChat(ctx, "a b"); return err }},

@@ -440,7 +440,8 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 	if err != nil {
 		return err
 	}
-	providerEnv, err := m.injectEnv(ctx, row, prof.Inject, att)
+	relay := m.relayMCP(row)
+	providerEnv, token, err := m.sessionToken(ctx, row, prof.Inject, att, relay)
 	if err != nil {
 		return err
 	}
@@ -461,6 +462,12 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		return err
 	}
 	m.chownForContainer(icaroDir)
+	if relay {
+		if err := os.WriteFile(m.mcpTokenFile(row.ID), []byte(token), 0o600); err != nil {
+			return fmt.Errorf("mcp token: %w", err)
+		}
+		m.chownForContainer(m.mcpTokenFile(row.ID))
+	}
 
 	build := func() (string, error) {
 		home, err := m.o.Homes.Prepare(ctx, row.Profile, row.ID)
@@ -471,7 +478,24 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		if row.Kind == KindAssist {
 			withMCP, preamble = m.o.Assist != nil, m.o.AssistPreamble
 		}
-		if err := agent.Configure(m.o.Homes.SessionFiles(row.Profile, row.ID), withMCP, preamble); err != nil {
+		files := m.o.Homes.SessionFiles(row.Profile, row.ID)
+		if prof.HasDesktop() && row.Kind != KindAssist {
+			if preamble != "" {
+				preamble += "\n\n"
+			}
+			preamble += creds.BrowserPreamble
+			if err := agent.ConfigureBrowser(files); err != nil {
+				return "", fmt.Errorf("configure %s: %w", agent.Name, err)
+			}
+		}
+		var mcpCommand []string
+		switch {
+		case relay:
+			mcpCommand = creds.RelayMCPCommand(att.Inject)
+		case withMCP:
+			mcpCommand = creds.MCPCommand
+		}
+		if err := agent.ConfigureCommand(files, mcpCommand, preamble); err != nil {
 			return "", fmt.Errorf("configure %s: %w", agent.Name, err)
 		}
 		m.chownForContainer(filepath.Join(m.layout.Home(row.Profile), "sessions", row.ID))
@@ -492,7 +516,7 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 			Workspace: row.WorktreePath, GitDir: gitDir, Home: home, IcaroDir: icaroDir,
 			Extra:   extra,
 			Limits:  sandbox.Limits{MemoryBytes: cfg.Limits.MemoryMB << 20, NanoCPUs: int64(cfg.Limits.CPUs * 1e9), Pids: cfg.Limits.Pids, NoFile: cfg.Limits.NoFile},
-			Runtime: prof.Runtime, Egress: att,
+			Runtime: prof.Runtime, Egress: att, Desktop: desktopOf(prof),
 		}.Build()
 		id, err := m.o.Engine.CreateContainerOn(ctx, spec, ns)
 		if err != nil {
@@ -557,6 +581,9 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 // the assistant's tools for an assist session. It returns a nil stop when
 // the kind's facet is not wired.
 func (m *Manager) serveMCP(ctx context.Context, row *store.SessionRow, proj *store.Project, agent string) (func(), error) {
+	if m.relayMCP(row) {
+		return nil, nil // served over the egress relay (MCPIdentity)
+	}
 	sock := MemorySocketPath(m.layout, row.ID)
 	var stop func()
 	var err error
@@ -1133,4 +1160,12 @@ func (r *registry) takeIf(id string, s *memServer) bool {
 		}
 	})
 	return ok
+}
+
+// desktopOf is the container desktop of a profile, nil without one.
+func desktopOf(p config.ProfileConfig) *container.Desktop {
+	if !p.HasDesktop() {
+		return nil
+	}
+	return &container.Desktop{Resolution: p.DesktopResolution(), ShmBytes: p.DesktopShmBytes()}
 }

@@ -1,13 +1,12 @@
 package cli
 
 import (
+	"icaro/internal/apiclient"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"icaro/internal/assist"
 )
 
 const chatDetail = `{"id":"c1","title":"bug to slack","profile":"claude","agent":"claude","workflow":"hello","session_status":"running",
@@ -74,15 +73,15 @@ func TestReplyError(t *testing.T) {
 	for _, tc := range []struct {
 		status, want string
 	}{{"error", "the reply error: boom"}, {"rate_limited", "usage limit"}, {"cancelled", "cancelled"}} {
-		if err := replyError(&assist.MessageInfo{Status: tc.status, Error: "boom"}); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err := replyError(&apiclient.ChatMessage{Status: tc.status, Error: "boom"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", tc.status, err)
 		}
 	}
 	reset := time.Date(2026, 11, 10, 20, 0, 0, 0, time.UTC)
-	if err := replyError(&assist.MessageInfo{Status: "rate_limited", ResetAt: &reset}); err == nil || !strings.Contains(err.Error(), "resets at") {
+	if err := replyError(&apiclient.ChatMessage{Status: "rate_limited", ResetAt: &reset}); err == nil || !strings.Contains(err.Error(), "resets at") {
 		t.Error(err)
 	}
-	if replyError(&assist.MessageInfo{Status: "done"}) != nil {
+	if replyError(&apiclient.ChatMessage{Status: "done"}) != nil {
 		t.Error("done is not an error")
 	}
 }

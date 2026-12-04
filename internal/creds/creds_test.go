@@ -145,7 +145,7 @@ func TestAgentConfiguration(t *testing.T) {
 	if strings.Count(string(toml), "[mcp_servers.icaro]") != 1 || !strings.Contains(string(toml), `"--socket"`) {
 		t.Fatalf("%s", toml)
 	}
-	if _, err := LookupAgent("gemini"); err == nil {
+	if _, err := LookupAgent("aider"); err == nil {
 		t.Fatal("unknown agent")
 	}
 	sh, _ := LookupAgent("")

@@ -3,17 +3,16 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"icaro/internal/apiclient"
 	"io"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-
-	"icaro/internal/hosts"
 )
 
 func init() { register(newHostCmd) }
 
-func newHostCmd(opts *rootOpts) *cobra.Command {
+func newHostCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "host",
 		Short: "Sign the daemon in to remote Ícaro daemons and list them",
@@ -36,23 +35,23 @@ func newHostCmd(opts *rootOpts) *cobra.Command {
 			"alias replaces it.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			token, err := readSecret("API token for "+args[1]+": ", cmd.ErrOrStderr())
+			token, err := ReadSecret("API token for "+args[1]+": ", cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
 			if token == "" {
 				return errors.New("empty token")
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			h, err := c.LoginHost(cmd.Context(), hosts.Login{Alias: args[0], Label: label, URL: args[1], Token: token})
+			h, err := c.LoginHost(cmd.Context(), apiclient.HostLogin{Alias: args[0], Label: label, URL: args[1], Token: token})
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), h)
+				return PrintJSON(cmd.OutOrStdout(), h)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "signed in to %s (%s) at %s as %s, scope %s\n", h.Alias, h.Label, h.URL, h.Principal, h.Scope)
 			return nil
@@ -65,7 +64,7 @@ func newHostCmd(opts *rootOpts) *cobra.Command {
 		Short: "Forget the token of a remote daemon",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -81,7 +80,7 @@ func newHostCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List this machine and every signed-in host",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -90,7 +89,7 @@ func newHostCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), hs)
+				return PrintJSON(cmd.OutOrStdout(), hs)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "ALIAS\tLABEL\tURL\tSIGNED IN AS\tSCOPE")
@@ -112,7 +111,7 @@ func newHostCmd(opts *rootOpts) *cobra.Command {
 // printHostWorkflows prints a listing of every host's workflows, then the
 // hosts that could not be listed. It fails when a host failed, so scripts
 // notice a partial listing.
-func printHostWorkflows(w io.Writer, l *hosts.Listing) error {
+func printHostWorkflows(w io.Writer, l *apiclient.HostListing) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "REF\tHOST\tVERSION\tSTATUS\tSTEPS\tTRIGGERS\tUPDATED")
 	for _, wf := range l.Workflows {

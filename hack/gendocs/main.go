@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/cli"
+	"icaro/internal/localcmd"
 )
 
 func main() {
@@ -23,7 +24,7 @@ func main() {
 	check := flag.Bool("check", false, "fail if the file is out of date instead of writing it")
 	flag.Parse()
 	var buf bytes.Buffer
-	render(&buf, cli.Tree())
+	render(&buf, cli.Tree(localcmd.Commands()...))
 	if *check {
 		cur, err := os.ReadFile(*out)
 		if err != nil || !bytes.Equal(cur, buf.Bytes()) {

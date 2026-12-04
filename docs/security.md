@@ -11,7 +11,7 @@ This page summarizes what Ícaro protects against and what it does not. The cano
 - with a read-only root filesystem and a tmpfs `/tmp`;
 - with pids, memory, CPU and open-file limits;
 - without the Docker socket;
-- on Linux, optionally under gVisor, a user-space kernel between the container and yours ([Sessions: Stronger isolation](sessions.md#stronger-isolation-gvisor)).
+- on Linux, optionally under gVisor, a user-space kernel between the container and yours ([Sessions: Stronger isolation](sessions.md#stronger-isolation-gvisor)), or in a Kata microVM with its own guest kernel ([Sessions: MicroVMs](sessions.md#microvms-kata-containers)).
 
 A workflow file cannot weaken any of this. Preview stacks run your own containers, so they go through the [compose lint](previews.md#the-compose-lint) instead.
 
@@ -33,13 +33,19 @@ A workflow file cannot weaken any of this. Preview stacks run your own container
 
 **Remote hosts.** `icaro host login` stores another daemon's API token, sealed with the master key, and sends it only to that daemon's URL, following no redirects. No API returns it and workflows cannot reach it. Signing in needs `admin`; a `read` token on the remote is enough to list its workflows. Prefer `https://` URLs: over `http://` the token crosses the network in clear.
 
-**Agents over MCP.** No tool returns a secret value or deletes anything, and memory scope comes from the session, not from the agent's arguments. No tool decides an [approval step](workflows.md#approvals-and-waits) either: a person does, with a `write` token or a UI session, and the decision records who. Containers reach only their session's memory endpoint, never the daemon API, so a run cannot approve itself.
+**Vault reads are granted and audited.** The [vault](vault.md) holds logins and tokens that agents may read, which is the one deliberate exception to "no tool returns a secret value". An entry is readable only by running sessions of the profiles (and projects) you granted it to. Every read, refusal and change is written to the audit trail before a value is returned, and if that write fails, no value is returned. Returned values are redacted from the session's logs.
+
+**Session desktops are reached through the daemon only.** A [browser session's](browser.md) screen and Chrome's DevTools endpoint listen on the container's loopback. You view the screen through the daemon, with `write` scope and the same origin as the UI, and each view is audited.
+
+**Agents over MCP.** Apart from `vault_get`, no tool returns a secret value, and no tool deletes anything, and memory scope comes from the session, not from the agent's arguments. No tool decides an [approval step](workflows.md#approvals-and-waits) either: a person does, with a `write` token or a UI session, and the decision records who. Containers reach only their session's memory endpoint, never the daemon API, so a run cannot approve itself.
 
 ## What it does not protect against
 
 - **An allowlisted endpoint is a channel.** A prompt-injected agent can still use its credential against hosts its profile allows, for example to spend quota at the provider. Keep allowlists short.
 - **An injected key can still be used.** With credential injection the agent cannot read the key, but it can still make the allowed provider calls through the proxy, so it can spend your quota. The per-session audit log shows which session did. Subscription logins (Claude Pro/Max, ChatGPT) are not injected; their token lives in the profile home.
-- **Docker non-root is a weak boundary.** Container escapes are a kernel/runtime problem. On Linux, a profile with `runtime: runsc` runs under gVisor, so an escape also needs a gVisor bug; it is opt-in, and Docker Desktop on macOS has no gVisor runtime.
+- **Docker non-root is a weak boundary.** Container escapes are a kernel/runtime problem. On Linux, a profile with `runtime: runsc` runs under gVisor, so an escape also needs a gVisor bug, and one with a Kata runtime runs in a microVM. Both are opt-in, and Docker Desktop on macOS has neither.
+- **A granted vault entry can leak.** An agent that reads a password can send it to any host its profile's allowlist allows. The audit trail shows which session read it; it cannot stop the leak. Grant narrowly and keep those profiles' allowlists short.
+- **Chrome runs without its own sandbox.** The baseline forbids the namespaces Chrome's sandbox needs, so in a browser session the container (and the microVM, if you use one) is the only boundary between a malicious page and the host.
 - **What you put in a workflow.** A step whose `command` interpolates untrusted text (a PR title, an issue body) can be shell-injected. Pass such values through `env` ([Workflows](workflows.md#keep-untrusted-text-out-of-the-shell)).
 - **Preview overrides.** A compose finding you allow with `icaro preview allow` weakens that preview's isolation on purpose.
 
@@ -55,7 +61,8 @@ A workflow file cannot weaken any of this. Preview stacks run your own container
 - that every `inject` secret exists and is bound to its provider's host;
 - orphaned sessions;
 - that every egress network (`icaro-egress-*`) is internal;
-- that every profile's `runtime` is registered with Docker;
+- that every profile's `runtime` is registered with Docker, and for a microVM runtime, that `/dev/kvm` is usable and `kata-runtime check` passes;
+- vault entries that no profile is granted;
 - pinned image digests;
 - the preview network, blocked compose files and `.test` DNS;
 - pack load errors and missing webhook secrets;

@@ -10,10 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"icaro/internal/apiclient"
 	"icaro/internal/paths"
 	"icaro/internal/serial"
-	"icaro/internal/service"
-	"icaro/internal/store"
 )
 
 type fakeLogin struct {
@@ -166,7 +165,7 @@ func TestControllerNotifiesOutagesAndFailures(t *testing.T) {
 	waitFor(t, "back", func() bool { return len(r.ui.snapshot().notes) == 2 })
 	r.polls(t, 2)
 	r.api.set(func(f *fakeAPI) {
-		f.runs[store.RunFailed] = []*service.RunInfo{{ID: "r1", Workflow: "deploy", Status: store.RunFailed, Error: "exit 1"}}
+		f.runs[apiclient.RunFailed] = []*apiclient.Run{{ID: "r1", Workflow: "deploy", Status: apiclient.RunFailed, Error: "exit 1"}}
 	})
 	waitFor(t, "failure", func() bool { return len(r.ui.snapshot().notes) == 3 })
 	if n := r.ui.snapshot().notes[2]; n.Title != "Run failed: deploy" || n.Action.Arg != "runs/r1" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -21,7 +22,7 @@ func init() {
 	// After sessions (20): the injector authorises tokens against the
 	// session spine and configures the egress proxies it built.
 	RegisterWirer(25, "inject", func(_ context.Context, a *App) error {
-		profiles := InjectProfiles(a.Cfg)
+		profiles := RelayProfiles(a.Cfg)
 		if len(profiles) == 0 {
 			return nil // ADR 0005 behaviour for every profile
 		}
@@ -41,6 +42,7 @@ func init() {
 			Keys:       a.Secrets,
 			Audit:      &inject.FileAudit{Dir: filepath.Join(a.Layout.Logs(), "inject"), Log: a.Log},
 			Log:        a.Log,
+			MCP:        relayMCP{a},
 			UID:        uid, GID: gid,
 		})
 		return nil
@@ -57,6 +59,36 @@ func InjectProfiles(cfg *config.Config) map[string]map[string]string {
 		}
 	}
 	return out
+}
+
+// RelayProfiles are the profiles whose egress proxy runs the relay to the
+// daemon: those that inject credentials, and those on a microVM runtime,
+// whose sessions reach their MCP server through it (ADR 0048). A
+// microVM profile without inject has an empty provider map.
+func RelayProfiles(cfg *config.Config) map[string]map[string]string {
+	out := InjectProfiles(cfg)
+	for name, p := range cfg.Profiles {
+		if _, ok := out[name]; !ok && container.IsMicroVM(p.Runtime) {
+			out[name] = map[string]string{}
+		}
+	}
+	return out
+}
+
+// relayMCP serves a microVM session's MCP server on the relay: the
+// session's memory server (with the vault tools), scoped like its socket.
+// Memory is wired after this (40), so it is read per request.
+type relayMCP struct{ a *App }
+
+func (r relayMCP) SessionMCP(ctx context.Context, sessionID string) (http.Handler, error) {
+	if r.a.Memory == nil {
+		return nil, inject.ErrNoMCP
+	}
+	id, err := r.a.Sessions.MCPIdentity(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return r.a.Memory.SessionHandler(id)
 }
 
 // InjectSocketPath is the host path of a profile's injection socket.

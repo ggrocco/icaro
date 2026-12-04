@@ -46,7 +46,15 @@ One daemon per user ([ADR 0001](adr/0001-single-daemon.md)):
 
 ```text
 cmd/icaro/                    # self-built Cobra-like parsing or urfave/cli (TBD); no business logic
-internal/app/                 # composition, lifecycle, dependency graph
+internal/app/                 # composition, lifecycle, dependency graph; Serve runs the daemon process
+internal/cli/                 # API-client commands over internal/apiclient and its DTOs (ADR 0044)
+internal/localcmd/            # commands that run offline or act on this machine: serve, setup, doctor, exec into sessions (ADR 0044)
+internal/apiclient/           # the daemon's HTTP client and its own wire types
+internal/clientconfig/        # client settings (home, daemon.url/token) and the config file/env layering (ADR 0047)
+internal/config/              # the daemon's settings, read from the same file (ADR 0047)
+internal/api/                 # HTTP transport over the service layer only (ADR 0045)
+internal/service/             # service layer: workflows and runs; area packages *svc/ for sessions, previews, memory, chats, integrations, hosts, secrets, usage, vault, session desktops
+internal/project/             # project identity from a git root (leaf)
 internal/daemon/              # HTTP/Unix socket, shutdown and ownership
 internal/session/             # CORE PRIMITIVE: worktree+container+preview+memory lifecycle, sessions table, startup reconciliation (ADR 0002, 0006)
 internal/container/           # image, mount policy, exec, lifecycle
@@ -95,7 +103,7 @@ Image `ghcr.io/ggrocco/icaro-agent-base:<version>`:
 - `asdf` pre-installed in the image; plugins/runtimes declared per profile and materialized during setup.
 - Optional tools: Claude Code, Codex, Pi, Cursor Agent, GitHub Copilot CLI, etc. Never bake credentials into the image.
 - **Credentials live in a persistent per-profile home** ([ADR 0005](adr/0005-persistent-home-egress.md)), stored under `~/.icaro/home/<profile>`. The user logs in once, and the resulting `~/.claude` (and equivalents) is reused across the user's sessions. Workflow image steps do not get it: they run with `HOME=/home` and no profile home, under the egress of `workflows.profile`. Workflow **agent steps** ([ADR 0037](adr/0037-agent-steps.md)) do: each attempt runs as a short-lived session of kind `step` under a profile the operator lists in `workflows.agent_profiles`, with its own writable layer over that profile's seed (discarded when the attempt ends), the profile's egress and credential injection, and the memory socket. The home is a **golden seed layer** that holds the credentials and is read-mostly, plus a **per-session writable overlay** for runtime writes. Concurrent sessions share the login and never corrupt one another's `~/.claude`. Only this managed home is mounted, never the host's real `~/.claude`.
-- The container runs under the hardening baseline and the **mandatory egress allowlist** in [03-security](03-security.md#mandatory-policies). Stronger isolation (per-container microVMs) is evaluated in feasibility spike S5.
+- The container runs under the hardening baseline and the **mandatory egress allowlist** in [03-security](03-security.md#mandatory-policies). On Linux a profile can add stronger isolation underneath: gVisor (`runtime: runsc`, [ADR 0029](adr/0029-gvisor-runtime.md)) or a Kata microVM (`runtime: io.containerd.kata.v2`, [ADR 0048](adr/0048-microvm-runtime.md)). A profile with a `desktop` facet runs a browser desktop ([ADR 0050](adr/0050-session-desktop.md)).
 
 ## 6. Workflow engine
 
@@ -238,29 +246,31 @@ Exposing these tools *inside* agent containers, so a running agent can invoke or
 
 ## 11. Bots and computers
 
-*Proposed in [ADR 0043](adr/0043-bots.md) to [ADR 0048](adr/0048-live-view-and-takeover.md). Nothing here is built yet. [Phases 20–22](04-roadmap.md#dependencies) implement it once the ADRs are accepted.*
+*Proposed in [ADR 0051](adr/0051-bots.md) to [ADR 0056](adr/0056-computer-takeover.md). Nothing here is built yet. [Phases 22–24](04-roadmap.md#dependencies) implement it once the ADRs are accepted. It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
 
-A **bot** is a persistent agent identity: a name, standing instructions, a conversation that continues across days, its own files and memory, and optionally its own computer with a browser. Bots sit beside coding sessions and reuse the same spine. A bot runs in a session of kind `bot`, which has no worktree facet.
+A **bot** is a persistent agent identity: a name, standing instructions, a conversation that continues across days, its own files and memory, and optionally its own **computer** with a browser. Bots sit beside coding sessions and reuse the same spine. A bot runs in a session of kind `bot`, which has no worktree facet.
 
 ```text
 bot (bots table: name, profile, instructions, computer, status)
-  ├── inbox      bot_messages + bot_deliveries; origin per message; one turn at a time (ADR 0044)
-  ├── bot session  long-lived agent container under a listed profile; kept home layer; /workspace (ADR 0043)
-  │     └── MCP socket: memory (scope bot:<id>), bot tools, browser tools, sign_in
-  └── computer   own container: Xvfb + Openbox + Chromium, gVisor, own network + guarded egress (ADR 0045)
-        ├── driven only by the daemon over a docker-exec bridge (CDP over a pipe) (ADR 0046)
-        ├── vault entry: values typed in an isolated world, never returned (ADR 0047)
-        └── live view + takeover over the daemon's HTTP API (ADR 0048)
+  ├── inbox        bot_messages + bot_deliveries; origin per message; one turn at a time (ADR 0052)
+  ├── bot session  long-lived agent container under a listed profile; kept home layer; /workspace (ADR 0051)
+  │     └── MCP: memory (scope bot:<id>), bot tools, browser tools, vault_list/vault_get, sign_in
+  └── computer     its own container: desktop layers + Chrome, Kata where KVM works, own network
+        │          and address-guarded egress, CDP only over a pipe (ADR 0053)
+        ├── driven only by the daemon over a docker-exec bridge (ADR 0054)
+        ├── vault sign-in: values typed in an isolated world, never returned (ADR 0055)
+        └── noVNC viewer through the daemon; control is a leased takeover (ADR 0056)
 ```
 
-- **Who manages bots.** Only people create bots, change their profile, computer or instructions, and grant them vault logins. No MCP tool does it.
+- **Who manages bots.** Only people create bots, change their profile, computer or instructions, and grant them vault entries. No MCP tool does it.
 - **How work arrives.** Work reaches a bot as a message from a person, from another bot (asynchronously, with depth and budget brakes), or from a workflow's `bot` step. Schedules and webhooks reach bots only through workflows.
-- **Authority follows the message's origin,** server-side. Text that did not come from a person is wrapped as untrusted data, cannot use vault logins unless the grant allows unattended use, and cannot leave pending handoffs in memory.
-- **Isolation.** A bot's computer shares nothing with other bots or with the bot's own agent container:
+- **Authority follows the message's origin,** server-side. Text that did not come from a person is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory.
+- **How a computer differs from a session desktop.** A session desktop (ADR 0050) puts Chrome and its DevTools endpoint in the agent's own container, which suits interactive coding work. A computer moves the browser into its own container, so the agent cannot read into it. It shares nothing with other bots or with the bot's agent container:
   - its own network and egress proxy, which refuses private and metadata addresses after resolving;
   - its own browser profile on a per-bot volume;
-  - no listening port;
+  - no port reachable from outside;
   - no credentials.
 
   The agent drives it only through the daemon's browser tools, which return accessibility snapshots wrapped as untrusted data, check every action, and log it.
-- **Saved logins** live in the vault, sealed per item and bound to exact origins. `sign_in` checks the grant, the page and frame origins and the field kinds, then the computer types the values with focus and document checks. Values never return to the agent and are redacted everywhere. A person can watch any bot's browser and take it over through a leased, audited hold.
+- **Saved logins.** Logins with `sign_in` delivery cannot be read with `vault_get`. `sign_in` checks the grant, the page and frame origins and the field kinds, then the computer types the values with focus and document checks. The values are never returned and are redacted everywhere.
+- **Watching and taking over.** People watch a computer through the desktop viewer, and take control through a lease that the daemon enforces on the VNC stream.

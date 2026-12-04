@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/integration"
 )
 
 // fakeAPI serves canned responses, for client paths the real daemon only
@@ -70,26 +69,6 @@ func TestFollowRunPrintsLogLines(t *testing.T) {
 	}
 }
 
-func TestAgentCommandsNeedARunningSession(t *testing.T) {
-	fakeAPI(t, map[string]string{
-		"POST /api/v1/sessions/ensure": `{"id":"s1","status":"error","error":"docker down"}`,
-	})
-	t.Chdir(t.TempDir())
-	failCLI(t, "session s1 is error docker down", "claude", "--help")
-	failCLI(t, "session s1 is error docker down", "sh")
-	t.Setenv("ICARO_PROFILE", "plain")
-	failCLI(t, "session s1 is error", "codex")
-}
-
-func TestAgentCommandRefusesProfileWithoutAgent(t *testing.T) {
-	fakeAPI(t, map[string]string{
-		"POST /api/v1/sessions/ensure": `{"id":"s1","status":"running"}`,
-		"GET /api/v1/sessions/s1/exec": `{"session_id":"s1","container_id":"c1","user":"1000:1000","workdir":"/workspace"}`,
-	})
-	t.Chdir(t.TempDir())
-	failCLI(t, "profile claude has no agent; use `icaro sh`", "claude")
-}
-
 func TestUIReportsSocketHint(t *testing.T) {
 	fakeAPI(t, map[string]string{})
 	failCLI(t, "icaro ui talks to the local daemon socket", "ui", "--print")
@@ -97,9 +76,9 @@ func TestUIReportsSocketHint(t *testing.T) {
 
 func TestPrintIntegrationProblems(t *testing.T) {
 	var b strings.Builder
-	printIntegrationProblems(&b, &integration.Status{
+	printIntegrationProblems(&b, &apiclient.IntegrationStatus{
 		Warnings:       []string{"pack acme is behind"},
-		Errors:         []integration.LoadError{{Pack: "local", File: "x.yaml", Error: "bad", ServingLastGood: true}, {Pack: "local", File: "y.yaml", Error: "worse"}},
+		Errors:         []apiclient.LoadError{{Pack: "local", File: "x.yaml", Error: "bad", ServingLastGood: true}, {Pack: "local", File: "y.yaml", Error: "worse"}},
 		MissingSecrets: []string{"github.webhook_secret"},
 	})
 	for _, want := range []string{
@@ -123,20 +102,12 @@ func TestReadInputArgFromStdin(t *testing.T) {
 	}
 }
 
-func TestReadSecretAndPasswordPromptWithoutTerminal(t *testing.T) {
+func TestReadSecretWithoutTerminal(t *testing.T) {
 	restore := withStdio(t, "s3cret\r\n")
-	v, err := readSecret("ignored: ", &strings.Builder{})
+	v, err := ReadSecret("ignored: ", &strings.Builder{})
 	restore()
 	if err != nil || v != "s3cret" {
 		t.Fatalf("%v %q", err, v)
-	}
-	// Without a terminal there is nobody to ask: the prompt returns "" so
-	// the caller reports that ICARO_PASSWORD is needed.
-	restore = withStdio(t, "")
-	pw, err := passwordPrompt(&strings.Builder{}, true)()
-	restore()
-	if err != nil || pw != "" {
-		t.Fatalf("%v %q", err, pw)
 	}
 }
 
@@ -156,4 +127,18 @@ func TestSessionPushCommand(t *testing.T) {
 	}
 	wantCLI(t, []string{"session", "push", "s2", "--force-with-lease", "--yes"}, "force-pushed")
 	failCLI(t, "not found", "session", "push", "nope")
+}
+
+func TestSessionDesktopPrintsLink(t *testing.T) {
+	fakeAPI(t, map[string]string{
+		"GET /api/v1/sessions/s1": `{"id":"s1","status":"running"}`,
+		"POST /api/v1/ui/link":    `{"url":"http://127.0.0.1:8787/ui/?token=abc","expires_in_seconds":60}`,
+	})
+	wantCLI(t, []string{"session", "desktop", "s1", "--print"}, "/ui/?token=abc#/sessions/s1/desktop\n", "single use")
+	failCLI(t, "not found", "session", "desktop", "nope", "--print")
+	fakeAPI(t, map[string]string{
+		"GET /api/v1/sessions/s1": `{"id":"s1","status":"running"}`,
+		"POST /api/v1/ui/link":    `{"url":"http://127.0.0.1:8787/ui/","trusted":true}`,
+	})
+	wantCLI(t, []string{"session", "desktop", "s1", "--print"}, "/ui/#/sessions/s1/desktop\n", "no sign-in needed")
 }
