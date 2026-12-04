@@ -30,7 +30,7 @@ const CurrentVersion = 1
 const DefaultAgentImage = "ghcr.io/ggrocco/icaro-agent-base:latest"
 
 // DefaultBrowserImage is the agent image with Chrome and a light desktop
-// (ADR 0044), the default image of a profile with a desktop.
+// (ADR 0047), the default image of a profile with a desktop.
 const DefaultBrowserImage = "ghcr.io/ggrocco/icaro-agent-browser:latest"
 
 // Config is the full configuration.
@@ -57,7 +57,7 @@ type Config struct {
 	Vault        VaultConfig                  `yaml:"vault"`
 }
 
-// VaultConfig tunes the vault (ADR 0043).
+// VaultConfig tunes the vault (ADR 0046).
 type VaultConfig struct {
 	// AuditRetention prunes audit rows older than this, once an hour.
 	// Zero (the default) keeps the audit trail forever.
@@ -142,11 +142,11 @@ type ProfileConfig struct {
 	// placeholder, and the daemon adds the key host-side (ADR 0028).
 	Inject map[string]string `yaml:"inject,omitempty"`
 	// Desktop gives the profile's sessions a virtual display, a window
-	// manager, a VNC server and Google Chrome (ADR 0044).
+	// manager, a VNC server and Google Chrome (ADR 0047).
 	Desktop *DesktopConfig `yaml:"desktop,omitempty"`
 }
 
-// DesktopConfig is a profile's desktop (ADR 0044).
+// DesktopConfig is a profile's desktop (ADR 0047).
 type DesktopConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// Resolution is the screen size, WIDTHxHEIGHT (default 1920x1080).

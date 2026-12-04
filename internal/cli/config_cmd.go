@@ -7,7 +7,7 @@ import (
 
 func init() { register(newConfigCmd) }
 
-func newConfigCmd(opts *rootOpts) *cobra.Command {
+func newConfigCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "Inspect configuration",
@@ -16,7 +16,7 @@ func newConfigCmd(opts *rootOpts) *cobra.Command {
 		Use:   "show",
 		Short: "Print the effective configuration as YAML (token redacted)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}

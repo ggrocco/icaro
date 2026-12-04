@@ -429,7 +429,7 @@ func TestServeSessionSocketErrors(t *testing.T) {
 }
 
 // TestSessionHandler: the relay's HTTP handler is scoped to the session
-// identity, whatever headers the request carries (ADR 0042).
+// identity, whatever headers the request carries (ADR 0045).
 func TestSessionHandler(t *testing.T) {
 	e, st := sqliteEngine(t)
 	if _, err := e.SessionHandler(session.Identity{SessionID: "s"}); !errors.Is(err, ErrInvalid) {

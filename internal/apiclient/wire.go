@@ -1,0 +1,107 @@
+package apiclient
+
+// The API's string enums. The daemon defines them in its domain packages;
+// the client keeps its own copy so that it links none of them, and
+// TestWireMatchesDomain in internal/api fails when the two drift apart.
+
+// Run statuses (Run.Status).
+const (
+	RunQueued    = "queued"
+	RunRunning   = "running"
+	RunWaiting   = "waiting"
+	RunSucceeded = "succeeded"
+	RunFailed    = "failed"
+	RunCancelled = "cancelled"
+)
+
+// Terminal reports whether a run status is final.
+func Terminal(status string) bool {
+	switch status {
+	case RunSucceeded, RunFailed, RunCancelled:
+		return true
+	}
+	return false
+}
+
+// Session statuses (Session.Status).
+const (
+	SessionCreating = "creating"
+	SessionRunning  = "running"
+	SessionQueued   = "queued"
+	SessionStopped  = "stopped"
+	SessionOrphaned = "orphaned"
+	SessionError    = "error"
+)
+
+// Chat message roles (ChatMessage.Role).
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
+)
+
+// Chat turn statuses (ChatMessage.Status and status entries).
+const (
+	TurnQueued       = "queued"
+	TurnRunning      = "running"
+	TurnDone         = "done"
+	TurnError        = "error"
+	TurnCancelled    = "cancelled"
+	TurnInterrupted  = "interrupted"
+	TurnRateLimited  = "rate_limited"
+	TurnAuthRequired = "auth_required"
+)
+
+// Chat event-log entry types (the "type" of a chat stream entry).
+const (
+	EntryMessage  = "message"
+	EntryStatus   = "status"
+	EntryEvent    = "event"
+	EntryDraft    = "draft"
+	EntryApproval = "approval"
+	EntryMemory   = "memory"
+)
+
+// Agent stream event kinds (StreamEvent.Kind).
+const (
+	KindSession      = "session"
+	KindText         = "text"
+	KindToolCall     = "tool_call"
+	KindToolResult   = "tool_result"
+	KindUsage        = "usage"
+	KindRateLimited  = "rate_limited"
+	KindAuthRequired = "auth_required"
+	KindError        = "error"
+	KindDone         = "done"
+)
+
+// API token scopes.
+const (
+	ScopeRead  = "read"
+	ScopeWrite = "write"
+	ScopeAdmin = "admin"
+)
+
+// Memory origins (WriteMemoryRequest.Origin).
+const OriginCLI = "cli"
+
+// ImportFormats are the export formats `memory import` reads.
+var ImportFormats = []string{"ai-memory", "graphify"}
+
+// Workflow trigger types.
+const TriggerCron = "cron"
+
+// RunQuery filters ListRunsQuery; empty fields do not filter.
+type RunQuery struct {
+	Workflow, Status, Root string
+	Limit                  int
+}
+
+// Vault entry kinds (VaultInfo.Kind).
+const (
+	VaultLogin = "login"
+	VaultToken = "token"
+	VaultNote  = "note"
+)
+
+// VaultKinds are the vault entry kinds, in the order the daemon lists them.
+var VaultKinds = []string{VaultLogin, VaultToken, VaultNote}

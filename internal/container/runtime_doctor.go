@@ -19,7 +19,7 @@ type RuntimeEngine interface {
 // runtime, e.g. runsc for gVisor) the engine has not registered: the
 // profile's sessions, and the steps of runs on it, would fail to start.
 // runtimes maps a profile to its runtime; profiles on Docker's default
-// runtime are left out. A microVM runtime (Kata, ADR 0042) given by its
+// runtime are left out. A microVM runtime (Kata, ADR 0045) given by its
 // containerd shim name needs no registration, but the host must have
 // /dev/kvm and pass `kata-runtime check`.
 func RuntimeCheck(e RuntimeEngine, runtimes map[string]string) doctor.Check {

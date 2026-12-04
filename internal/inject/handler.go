@@ -39,7 +39,7 @@ type Handler struct {
 	// still be https.
 	Upstreams map[string]string
 	// MCP serves sessions' MCP servers at MCPPath (microVM sessions,
-	// ADR 0042); nil answers 404 there.
+	// ADR 0045); nil answers 404 there.
 	MCP MCPSessions
 }
 

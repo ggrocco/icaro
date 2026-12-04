@@ -23,7 +23,7 @@ func TestFetch(t *testing.T) {
 		f.runs[store.RunQueued] = []*service.RunInfo{{ID: "r2", Workflow: "triage", Status: store.RunQueued}}
 		f.runs[store.RunWaiting] = []*service.RunInfo{{ID: "r3", Workflow: "ship", Status: store.RunWaiting}}
 		f.runs[store.RunFailed] = []*service.RunInfo{{ID: "r0", Workflow: "deploy", Status: store.RunFailed, Error: "exit 1"}}
-		f.previews = []apiclient.Preview{{PreviewInstance: store.PreviewInstance{ID: "p1", WorktreePath: "/w/feat-x", Status: store.PreviewRunning, URL: "http://feat-x.localhost"}}}
+		f.previews = []apiclient.Preview{{PreviewInstance: apiclient.PreviewInstance{ID: "p1", WorktreePath: "/w/feat-x", Status: store.PreviewRunning, URL: "http://feat-x.localhost"}}}
 		f.workflows = []*service.WorkflowInfo{
 			{Name: "fix-ci", Status: store.WorkflowActive},
 			{Name: "triage", Status: store.WorkflowActive, TriggerFields: service.TriggerFields{Required: []string{"issue"}}},

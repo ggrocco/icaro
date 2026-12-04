@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"time"
-
-	"icaro/internal/vault"
 )
 
 // VaultEntry is the body of a vault write (values travel only this way,
@@ -26,9 +24,9 @@ type VaultAuditQuery struct {
 }
 
 // ListVault returns every vault entry's metadata and grants.
-func (c *Client) ListVault(ctx context.Context) ([]vault.Info, error) {
+func (c *Client) ListVault(ctx context.Context) ([]VaultInfo, error) {
 	var out struct {
-		Entries []vault.Info `json:"entries"`
+		Entries []VaultInfo `json:"entries"`
 	}
 	return out.Entries, c.doJSON(ctx, http.MethodGet, "/api/v1/vault", nil, &out)
 }
@@ -53,7 +51,7 @@ func (c *Client) GrantVault(ctx context.Context, name, profile, project string, 
 }
 
 // VaultAudit returns vault audit rows, newest first.
-func (c *Client) VaultAudit(ctx context.Context, q VaultAuditQuery) ([]vault.AuditRecord, error) {
+func (c *Client) VaultAudit(ctx context.Context, q VaultAuditQuery) ([]VaultAuditRecord, error) {
 	v := url.Values{}
 	for k, s := range map[string]string{"entry": q.Entry, "session": q.Session, "action": q.Action} {
 		if s != "" {
@@ -71,7 +69,7 @@ func (c *Client) VaultAudit(ctx context.Context, q VaultAuditQuery) ([]vault.Aud
 		path += "?" + v.Encode()
 	}
 	var out struct {
-		Audit []vault.AuditRecord `json:"audit"`
+		Audit []VaultAuditRecord `json:"audit"`
 	}
 	return out.Audit, c.doJSON(ctx, http.MethodGet, path, nil, &out)
 }

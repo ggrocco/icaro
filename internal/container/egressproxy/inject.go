@@ -11,7 +11,7 @@ import (
 
 // InjectPrefixes are the paths the injection relay forwards (ADR 0028):
 // one per provider the daemon can inject a credential for, and the MCP
-// server of microVM sessions (ADR 0042).
+// server of microVM sessions (ADR 0045).
 var InjectPrefixes = []string{"/anthropic/", "/openai/", "/mcp/"}
 
 // NewForwarder returns the injection relay: it forwards origin-form

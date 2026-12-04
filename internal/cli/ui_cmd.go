@@ -11,7 +11,7 @@ import (
 
 func init() { register(newUICmd) }
 
-func newUICmd(opts *rootOpts) *cobra.Command {
+func newUICmd(opts *Options) *cobra.Command {
 	var printOnly bool
 	cmd := &cobra.Command{
 		Use:   "ui",
@@ -26,8 +26,8 @@ func newUICmd(opts *rootOpts) *cobra.Command {
 
 // openUI prints a sign-in link to the web UI, at the page of the hash
 // route fragment when one is given, and opens it unless printOnly.
-func openUI(cmd *cobra.Command, opts *rootOpts, fragment string, printOnly bool) error {
-	c, err := opts.client(cmd.Context())
+func openUI(cmd *cobra.Command, opts *Options, fragment string, printOnly bool) error {
+	c, err := opts.Client(cmd.Context())
 	if err != nil {
 		return err
 	}

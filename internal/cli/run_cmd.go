@@ -17,11 +17,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/service"
-	"icaro/internal/workflow"
 )
 
-func newRunCmd(opts *rootOpts) *cobra.Command {
+func newRunCmd(opts *Options) *cobra.Command {
 	var sets []string
 	var triggerJSON, triggerFile string
 	var wait, asJSON, noPrompt bool
@@ -55,7 +53,7 @@ workflow requires that is still missing is prompted for on a terminal.`,
 				}
 				trigger[k] = parseValue(v)
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -70,7 +68,7 @@ workflow requires that is still missing is prompted for on a terminal.`,
 				}
 			}
 			if len(missing) > 0 {
-				if noPrompt || !isTerminal(os.Stdin) {
+				if noPrompt || !IsTerminal(os.Stdin) {
 					return fmt.Errorf("workflow %s needs trigger field(s) %s (pass --set %s=<value>)", info.Name, strings.Join(missing, ", "), missing[0])
 				}
 				if err := prompt(cmd.InOrStdin(), cmd.ErrOrStderr(), missing, trigger); err != nil {
@@ -83,7 +81,7 @@ workflow requires that is still missing is prompted for on a terminal.`,
 			}
 			if !wait {
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), run)
+					return PrintJSON(cmd.OutOrStdout(), run)
 				}
 				printRun(cmd.OutOrStdout(), run)
 				return nil
@@ -98,7 +96,7 @@ workflow requires that is still missing is prompted for on a terminal.`,
 				return err
 			}
 			if asJSON {
-				if err := printJSON(cmd.OutOrStdout(), final); err != nil {
+				if err := PrintJSON(cmd.OutOrStdout(), final); err != nil {
 					return err
 				}
 			} else {
@@ -148,14 +146,14 @@ func prompt(in io.Reader, out io.Writer, fields []string, trigger map[string]any
 
 // followRun streams a run's logs (one step, or all when step is "") until
 // it ends, then returns its final state.
-func followRun(ctx context.Context, c *apiclient.Client, runID, step string, w io.Writer) (*service.RunInfo, error) {
-	var final *service.RunInfo
+func followRun(ctx context.Context, c *apiclient.Client, runID, step string, w io.Writer) (*apiclient.Run, error) {
+	var final *apiclient.Run
 	hinted := map[string]bool{}
 	err := c.Events(ctx, runID, true, func(ev apiclient.Event) bool {
 		switch ev.Name {
 		case "snapshot":
 			// Say once what a run waits for, and how to decide it.
-			var run service.RunInfo
+			var run apiclient.Run
 			if json.Unmarshal(ev.Data, &run) != nil {
 				break
 			}
@@ -184,7 +182,7 @@ func followRun(ctx context.Context, c *apiclient.Client, runID, step string, w i
 				}
 			}
 		case "end":
-			var run service.RunInfo
+			var run apiclient.Run
 			if json.Unmarshal(ev.Data, &run) == nil {
 				final = &run
 			}
@@ -214,11 +212,11 @@ func writePrefixed(w io.Writer, prefix string, b []byte) {
 	}
 }
 
-func triggerSummary(ts []workflow.TriggerSpec) string {
+func triggerSummary(ts []apiclient.TriggerSpec) string {
 	var out []string
 	for _, t := range ts {
 		switch {
-		case t.Type == workflow.TriggerCron:
+		case t.Type == apiclient.TriggerCron:
 			out = append(out, "cron("+t.Cron+")")
 		case t.Type != "":
 			out = append(out, t.Type)
@@ -233,7 +231,7 @@ func triggerSummary(ts []workflow.TriggerSpec) string {
 	return strings.Join(out, ",")
 }
 
-func printRun(w io.Writer, run *service.RunInfo) {
+func printRun(w io.Writer, run *apiclient.Run) {
 	fmt.Fprintf(w, "run %s  workflow=%s v%d  status=%s  trigger=%s\n", run.ID, run.Workflow, run.Version, run.Status, run.TriggerKind)
 	if run.ParentRunID != "" {
 		// A child of a call step (ADR 0038).
@@ -287,7 +285,7 @@ func printRun(w io.Writer, run *service.RunInfo) {
 }
 
 // printCallStep shows the child run a call step started (ADR 0038).
-func printCallStep(w io.Writer, id string, c *service.CallStepInfo) {
+func printCallStep(w io.Writer, id string, c *apiclient.CallStep) {
 	if c.RunID == "" {
 		fmt.Fprintf(w, "\ncall step %s: workflow %s, not started\n", id, c.Workflow)
 		return
@@ -304,7 +302,7 @@ func compactJSON(raw json.RawMessage) string {
 }
 
 // printAgentStep shows what ran an agent step and what it used (ADR 0037).
-func printAgentStep(w io.Writer, id string, a *service.AgentStepInfo) {
+func printAgentStep(w io.Writer, id string, a *apiclient.AgentStep) {
 	cli := a.CLI
 	if cli == "" {
 		cli = "?"

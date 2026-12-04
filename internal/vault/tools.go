@@ -28,7 +28,7 @@ var getSchema = json.RawMessage(`{
 }`)
 
 // RegisterSessionTools adds vault_list and vault_get to a per-session MCP
-// server (ADR 0043). Never register them on the host /mcp or an assistant
+// server (ADR 0046). Never register them on the host /mcp or an assistant
 // server: they serve only callers whose identity is a session fixed by the
 // socket, and the service refuses every other session kind anyway.
 func RegisterSessionTools(s *mcp.Server, v *Service) {

@@ -461,7 +461,7 @@ Bridges an MCP client speaking stdio to Ícaro's MCP server.
 On the host (no --socket) it connects to the daemon's /mcp endpoint, scoped to the project of --project
 (default: the current directory's git repository). Inside a session container the agent config runs
 `icaro mcp --socket /icaro/mcp.sock`, whose scope is fixed by the session. In a microVM session
-(ADR 0042), where a socket cannot cross into the VM, it runs `icaro mcp --url <relay>/mcp/ --token-file
+(ADR 0045), where a socket cannot cross into the VM, it runs `icaro mcp --url <relay>/mcp/ --token-file
 /icaro/mcp.token` instead: the same server, reached through the egress proxy with the session's token.
 
 ```text
@@ -1217,7 +1217,7 @@ icaro usage [flags]
 
 ## `icaro vault`
 
-The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0043).
+The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0046).
 An entry is readable only by sessions of a profile it is granted to. Every read, refusal and change is
 recorded in the audit log (icaro vault audit). No command prints a value.
 

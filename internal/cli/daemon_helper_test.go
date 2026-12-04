@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"icaro/internal/app"
 	"icaro/internal/config"
 	"icaro/internal/daemon"
 )
@@ -25,13 +26,13 @@ import (
 func startDaemon(t *testing.T) string {
 	t.Helper()
 	home := daemonEnv(t)
-	cfg, err := (&rootOpts{}).loadConfig()
+	cfg, err := (&Options{}).LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runDaemon(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	go func() { done <- app.Serve(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -86,6 +87,19 @@ func daemonEnv(t *testing.T) string {
 	_, _ = rand.Read(k)
 	t.Setenv("ICARO_MASTER_KEY", base64.StdEncoding.EncodeToString(k))
 	return home
+}
+
+// runCLI runs the command tree with stdin and returns its output.
+func runCLI(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	cmd := newRootCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
 }
 
 // runCLICtx is runCLI with a context, for commands that serve until it ends.

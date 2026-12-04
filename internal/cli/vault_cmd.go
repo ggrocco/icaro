@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -13,8 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/session"
-	"icaro/internal/vault"
+	"icaro/internal/project"
 )
 
 func init() { register(newVaultCmd) }
@@ -26,13 +24,13 @@ var secretFields = []string{"password", "token", "totp_seed", "secret", "api_key
 
 // defaultSecret is the hidden field `vault set` asks for when --secret is
 // not given.
-var defaultSecret = map[string]string{vault.KindLogin: "password", vault.KindToken: "token", vault.KindNote: "notes"}
+var defaultSecret = map[string]string{apiclient.VaultLogin: "password", apiclient.VaultToken: "token", apiclient.VaultNote: "notes"}
 
-func newVaultCmd(opts *rootOpts) *cobra.Command {
+func newVaultCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault",
 		Short: "Keep passwords and tokens for agents; every access is audited",
-		Long: "The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0043).\n" +
+		Long: "The vault holds logins, tokens and notes that agent sessions read with the vault_get MCP tool (ADR 0046).\n" +
 			"An entry is readable only by sessions of a profile it is granted to. Every read, refusal and change is\n" +
 			"recorded in the audit log (icaro vault audit). No command prints a value.",
 	}
@@ -40,7 +38,7 @@ func newVaultCmd(opts *rootOpts) *cobra.Command {
 	return cmd
 }
 
-func vaultSetCmd(opts *rootOpts) *cobra.Command {
+func vaultSetCmd(opts *Options) *cobra.Command {
 	var kind, rawURL string
 	var fields, secretNames []string
 	set := &cobra.Command{
@@ -66,14 +64,14 @@ func vaultSetCmd(opts *rootOpts) *cobra.Command {
 					secretNames = []string{d}
 				}
 			}
-			if len(secretNames) > 1 && !isTerminal(os.Stdin) {
+			if len(secretNames) > 1 && !IsTerminal(os.Stdin) {
 				return errors.New("several --secret fields need a terminal; stdin can carry only one value")
 			}
 			for _, name := range secretNames {
 				if _, dup := e.Fields[name]; dup {
 					return fmt.Errorf("field %s is given twice", name)
 				}
-				v, err := readSecret(fmt.Sprintf("%s for %s: ", name, args[0]), cmd.ErrOrStderr())
+				v, err := ReadSecret(fmt.Sprintf("%s for %s: ", name, args[0]), cmd.ErrOrStderr())
 				if err != nil {
 					return err
 				}
@@ -82,7 +80,7 @@ func vaultSetCmd(opts *rootOpts) *cobra.Command {
 				}
 				e.Fields[name] = v
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -98,14 +96,14 @@ func vaultSetCmd(opts *rootOpts) *cobra.Command {
 			return nil
 		},
 	}
-	set.Flags().StringVar(&kind, "kind", vault.KindLogin, "entry kind: "+strings.Join(vault.Kinds(), ", "))
+	set.Flags().StringVar(&kind, "kind", apiclient.VaultLogin, "entry kind: "+strings.Join(apiclient.VaultKinds, ", "))
 	set.Flags().StringVar(&rawURL, "url", "", "site or API the entry is for")
 	set.Flags().StringArrayVar(&fields, "field", nil, "non-secret field NAME=VALUE, e.g. username=bot (repeatable)")
 	set.Flags().StringSliceVar(&secretNames, "secret", nil, "secret field read from stdin or a hidden prompt (repeatable; default: password, token or notes by kind)")
 	return set
 }
 
-func vaultListCmd(opts *rootOpts) *cobra.Command {
+func vaultListCmd(opts *Options) *cobra.Command {
 	var asJSON bool
 	list := &cobra.Command{
 		Use:     "ls",
@@ -113,7 +111,7 @@ func vaultListCmd(opts *rootOpts) *cobra.Command {
 		Short:   "List entries, their fields and grants (values are never shown)",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -122,7 +120,7 @@ func vaultListCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), infos)
+				return PrintJSON(cmd.OutOrStdout(), infos)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tKIND\tFIELDS\tGRANTED TO\tURL\tUPDATED")
@@ -145,7 +143,7 @@ func vaultListCmd(opts *rootOpts) *cobra.Command {
 	return list
 }
 
-func vaultRmCmd(opts *rootOpts) *cobra.Command {
+func vaultRmCmd(opts *Options) *cobra.Command {
 	var yes bool
 	rm := &cobra.Command{
 		Use:   "rm NAME",
@@ -153,12 +151,12 @@ func vaultRmCmd(opts *rootOpts) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !yes {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete vault entry "+args[0]+"?")
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete vault entry "+args[0]+"?")
 				if err != nil || !ok {
 					return err
 				}
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -169,7 +167,7 @@ func vaultRmCmd(opts *rootOpts) *cobra.Command {
 	return rm
 }
 
-func vaultGrantCmd(opts *rootOpts, add bool) *cobra.Command {
+func vaultGrantCmd(opts *Options, add bool) *cobra.Command {
 	var profile, project string
 	use, short := "grant", "Let the sessions of a profile read an entry, optionally in one project only"
 	if !add {
@@ -187,7 +185,7 @@ func vaultGrantCmd(opts *rootOpts, add bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -217,17 +215,10 @@ func projectRoot(cmd *cobra.Command, dir string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
-	if info, err := session.InspectRepo(cmd.Context(), dir); err == nil {
-		return info.Root, nil
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	return abs, nil
+	return project.Root(dir)
 }
 
-func vaultAuditCmd(opts *rootOpts) *cobra.Command {
+func vaultAuditCmd(opts *Options) *cobra.Command {
 	var q apiclient.VaultAuditQuery
 	var since time.Duration
 	var asJSON bool
@@ -239,7 +230,7 @@ func vaultAuditCmd(opts *rootOpts) *cobra.Command {
 			if since > 0 {
 				q.Since = time.Now().Add(-since)
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -248,7 +239,7 @@ func vaultAuditCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), rows)
+				return PrintJSON(cmd.OutOrStdout(), rows)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "TIME\tACTION\tOUTCOME\tENTRY\tFIELD\tWHO\tPROFILE\tREASON")

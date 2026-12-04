@@ -109,3 +109,26 @@ func (l Layout) Ensure() error {
 	}
 	return nil
 }
+
+// Resolve makes paths comparable: absolute, with symlinks resolved in the
+// deepest existing ancestor, so a path resolves the same before and after
+// its directory is deleted.
+func Resolve(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	rest := ""
+	for cur := abs; ; {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(real, rest), nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}

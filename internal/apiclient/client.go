@@ -15,10 +15,7 @@ import (
 	"time"
 
 	"icaro/internal/apiclient/rest"
-	"icaro/internal/hosts"
-	"icaro/internal/service"
-	"icaro/internal/usage"
-	"icaro/internal/workflow"
+	"icaro/internal/workflow/issue"
 )
 
 // Client talks to an icaro server: the rest transport plus typed calls.
@@ -58,12 +55,12 @@ func (c *Client) Schema(ctx context.Context) ([]byte, error) {
 
 // ValidateResult is the validate endpoint response.
 type ValidateResult struct {
-	Valid  bool            `json:"valid"`
-	Name   string          `json:"name,omitempty"`
-	Issues workflow.Issues `json:"issues"`
+	Valid  bool         `json:"valid"`
+	Name   string       `json:"name,omitempty"`
+	Issues issue.Issues `json:"issues"`
 	// Warnings are valid but worth a second look: untrusted text in an
 	// agent prompt (ADR 0037), callers a change would break (ADR 0038).
-	Warnings workflow.Issues `json:"warnings,omitempty"`
+	Warnings issue.Issues `json:"warnings,omitempty"`
 }
 
 // Validate validates YAML without saving.
@@ -74,24 +71,24 @@ func (c *Client) Validate(ctx context.Context, yaml string) (*ValidateResult, er
 }
 
 // ApplyWorkflow creates or updates a workflow.
-func (c *Client) ApplyWorkflow(ctx context.Context, yaml string) (*service.WorkflowInfo, error) {
-	var out service.WorkflowInfo
+func (c *Client) ApplyWorkflow(ctx context.Context, yaml string) (*Workflow, error) {
+	var out Workflow
 	err := c.do(ctx, http.MethodPost, "/api/v1/workflows", "application/x-yaml", strings.NewReader(yaml), &out)
 	return &out, err
 }
 
 // ListWorkflows lists workflows.
-func (c *Client) ListWorkflows(ctx context.Context) ([]*service.WorkflowInfo, error) {
+func (c *Client) ListWorkflows(ctx context.Context) ([]*Workflow, error) {
 	var out struct {
-		Workflows []*service.WorkflowInfo `json:"workflows"`
+		Workflows []*Workflow `json:"workflows"`
 	}
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/workflows", nil, &out)
 	return out.Workflows, err
 }
 
 // GetWorkflow fetches a workflow including YAML.
-func (c *Client) GetWorkflow(ctx context.Context, name string) (*service.WorkflowInfo, error) {
-	var out service.WorkflowInfo
+func (c *Client) GetWorkflow(ctx context.Context, name string) (*Workflow, error) {
+	var out Workflow
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/workflows/"+url.PathEscape(name), nil, &out)
 	return &out, err
 }
@@ -102,53 +99,53 @@ func (c *Client) DeleteWorkflow(ctx context.Context, name string) error {
 }
 
 // SetWorkflowEnabled enables or disables a workflow.
-func (c *Client) SetWorkflowEnabled(ctx context.Context, name string, enabled bool) (*service.WorkflowInfo, error) {
+func (c *Client) SetWorkflowEnabled(ctx context.Context, name string, enabled bool) (*Workflow, error) {
 	action := "disable"
 	if enabled {
 		action = "enable"
 	}
-	var out service.WorkflowInfo
+	var out Workflow
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/workflows/"+url.PathEscape(name)+"/"+action, nil, &out)
 	return &out, err
 }
 
 // ListVersions lists workflow versions.
-func (c *Client) ListVersions(ctx context.Context, name string) ([]service.VersionInfo, error) {
+func (c *Client) ListVersions(ctx context.Context, name string) ([]WorkflowVersion, error) {
 	var out struct {
-		Versions []service.VersionInfo `json:"versions"`
+		Versions []WorkflowVersion `json:"versions"`
 	}
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/workflows/"+url.PathEscape(name)+"/versions", nil, &out)
 	return out.Versions, err
 }
 
 // GetVersion fetches one version with YAML.
-func (c *Client) GetVersion(ctx context.Context, name string, version int) (*service.VersionInfo, error) {
-	var out service.VersionInfo
+func (c *Client) GetVersion(ctx context.Context, name string, version int) (*WorkflowVersion, error) {
+	var out WorkflowVersion
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/workflows/"+url.PathEscape(name)+"/versions/"+strconv.Itoa(version), nil, &out)
 	return &out, err
 }
 
 // Run starts a manual run with a trigger payload.
-func (c *Client) Run(ctx context.Context, name string, trigger map[string]any) (*service.RunInfo, error) {
-	var out service.RunInfo
+func (c *Client) Run(ctx context.Context, name string, trigger map[string]any) (*Run, error) {
+	var out Run
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/workflows/"+url.PathEscape(name)+"/runs", map[string]any{"trigger": trigger}, &out)
 	return &out, err
 }
 
 // GetRun fetches a run with steps.
-func (c *Client) GetRun(ctx context.Context, id string) (*service.RunInfo, error) {
-	var out service.RunInfo
+func (c *Client) GetRun(ctx context.Context, id string) (*Run, error) {
+	var out Run
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/runs/"+url.PathEscape(id), nil, &out)
 	return &out, err
 }
 
 // ListRuns lists runs.
-func (c *Client) ListRuns(ctx context.Context, workflowName, status string, limit int) ([]*service.RunInfo, error) {
-	return c.ListRunsQuery(ctx, service.RunQuery{Workflow: workflowName, Status: status, Limit: limit})
+func (c *Client) ListRuns(ctx context.Context, workflowName, status string, limit int) ([]*Run, error) {
+	return c.ListRunsQuery(ctx, RunQuery{Workflow: workflowName, Status: status, Limit: limit})
 }
 
 // ListRunsQuery lists runs; Root lists one run tree (ADR 0038).
-func (c *Client) ListRunsQuery(ctx context.Context, rq service.RunQuery) ([]*service.RunInfo, error) {
+func (c *Client) ListRunsQuery(ctx context.Context, rq RunQuery) ([]*Run, error) {
 	q := url.Values{}
 	if rq.Workflow != "" {
 		q.Set("workflow", rq.Workflow)
@@ -163,41 +160,41 @@ func (c *Client) ListRunsQuery(ctx context.Context, rq service.RunQuery) ([]*ser
 		q.Set("limit", strconv.Itoa(rq.Limit))
 	}
 	var out struct {
-		Runs []*service.RunInfo `json:"runs"`
+		Runs []*Run `json:"runs"`
 	}
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/runs?"+q.Encode(), nil, &out)
 	return out.Runs, err
 }
 
 // Rerun starts a run again on the same workflow version and trigger.
-func (c *Client) Rerun(ctx context.Context, id string) (*service.RunInfo, error) {
-	var out service.RunInfo
+func (c *Client) Rerun(ctx context.Context, id string) (*Run, error) {
+	var out Run
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/runs/"+url.PathEscape(id)+"/rerun", nil, &out)
 	return &out, err
 }
 
 // CancelRun requests cancellation.
-func (c *Client) CancelRun(ctx context.Context, id string) (*service.RunInfo, error) {
-	var out service.RunInfo
+func (c *Client) CancelRun(ctx context.Context, id string) (*Run, error) {
+	var out Run
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/runs/"+url.PathEscape(id)+"/cancel", nil, &out)
 	return &out, err
 }
 
 // DecideApproval approves or rejects a run's waiting approval step.
-func (c *Client) DecideApproval(ctx context.Context, id, step string, approve bool, comment string) (*service.RunInfo, error) {
+func (c *Client) DecideApproval(ctx context.Context, id, step string, approve bool, comment string) (*Run, error) {
 	verb := "reject"
 	if approve {
 		verb = "approve"
 	}
-	var out service.RunInfo
+	var out Run
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/runs/"+url.PathEscape(id)+"/steps/"+url.PathEscape(step)+"/"+verb,
 		map[string]string{"comment": comment}, &out)
 	return &out, err
 }
 
 // DeliverAwait resolves a run's waiting await step with an event payload.
-func (c *Client) DeliverAwait(ctx context.Context, id, step string, payload map[string]any) (*service.RunInfo, error) {
-	var out service.RunInfo
+func (c *Client) DeliverAwait(ctx context.Context, id, step string, payload map[string]any) (*Run, error) {
+	var out Run
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/runs/"+url.PathEscape(id)+"/steps/"+url.PathEscape(step)+"/deliver",
 		map[string]any{"payload": payload}, &out)
 	return &out, err
@@ -278,7 +275,7 @@ func (c *Client) Events(ctx context.Context, id string, withLogs bool, fn func(E
 }
 
 // WaitRun polls until the run reaches a terminal state or ctx ends.
-func (c *Client) WaitRun(ctx context.Context, id string, interval time.Duration) (*service.RunInfo, error) {
+func (c *Client) WaitRun(ctx context.Context, id string, interval time.Duration) (*Run, error) {
 	if interval <= 0 {
 		interval = time.Second
 	}
@@ -287,7 +284,7 @@ func (c *Client) WaitRun(ctx context.Context, id string, interval time.Duration)
 		if err != nil {
 			return nil, err
 		}
-		if service.Terminal(run.Status) {
+		if Terminal(run.Status) {
 			return run, nil
 		}
 		select {
@@ -300,31 +297,31 @@ func (c *Client) WaitRun(ctx context.Context, id string, interval time.Duration)
 
 // Usage returns the usage report for a window ("Nd" or YYYY-MM-DD; empty
 // is the server's default), as `icaro usage --json` prints it.
-func (c *Client) Usage(ctx context.Context, since string) (*usage.Report, error) {
-	var out usage.Report
+func (c *Client) Usage(ctx context.Context, since string) (*UsageReport, error) {
+	var out UsageReport
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/usage?since="+url.QueryEscape(since), nil, &out)
 	return &out, err
 }
 
 // Me returns who the client's token signs in as.
-func (c *Client) Me(ctx context.Context) (*service.UIPrincipal, error) {
-	var out service.UIPrincipal
+func (c *Client) Me(ctx context.Context) (*UIPrincipal, error) {
+	var out UIPrincipal
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/ui/me", nil, &out)
 	return &out, err
 }
 
 // ListHosts lists the local host and every signed-in remote host.
-func (c *Client) ListHosts(ctx context.Context) ([]hosts.Host, error) {
+func (c *Client) ListHosts(ctx context.Context) ([]Host, error) {
 	var out struct {
-		Hosts []hosts.Host `json:"hosts"`
+		Hosts []Host `json:"hosts"`
 	}
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/hosts", nil, &out)
 	return out.Hosts, err
 }
 
 // LoginHost signs the daemon in to a remote host.
-func (c *Client) LoginHost(ctx context.Context, in hosts.Login) (*hosts.Host, error) {
-	var out hosts.Host
+func (c *Client) LoginHost(ctx context.Context, in HostLogin) (*Host, error) {
+	var out Host
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/hosts", in, &out)
 	return &out, err
 }
@@ -336,12 +333,12 @@ func (c *Client) LogoutHost(ctx context.Context, alias string) error {
 
 // HostWorkflows lists the workflows of every host, or of one when alias
 // is not empty.
-func (c *Client) HostWorkflows(ctx context.Context, alias string) (*hosts.Listing, error) {
+func (c *Client) HostWorkflows(ctx context.Context, alias string) (*HostListing, error) {
 	path := "/api/v1/hosts/workflows"
 	if alias != "" {
 		path += "?host=" + url.QueryEscape(alias)
 	}
-	var out hosts.Listing
+	var out HostListing
 	err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
 	return &out, err
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# icaro-desktop: the command of a session with a desktop (ADR 0044).
+# icaro-desktop: the command of a session with a desktop (ADR 0047).
 #
 # Starts a virtual display, a window manager, a VNC server and Chrome, then
 # keeps the container alive like Ícaro's default keep-alive command. VNC and
@@ -9,7 +9,7 @@
 #
 # Environment (set by Ícaro from the profile):
 #   ICARO_DESKTOP_RESOLUTION  WIDTHxHEIGHT, default 1920x1080
-#   ICARO_MICROVM             1 under a microVM runtime (ADR 0042)
+#   ICARO_MICROVM             1 under a microVM runtime (ADR 0045)
 #   HTTPS_PROXY               the session's egress proxy, used by Chrome
 set -u
 
@@ -40,7 +40,7 @@ openbox >> "${log}" 2>&1 &
 x11vnc -display "${display}" -localhost -rfbport 5900 -forever -shared -nopw -quiet -noxdamage >> "${log}" 2>&1 &
 
 if [ "${ICARO_MICROVM:-}" != "1" ]; then
-  say "warning: Chrome runs without its own sandbox and this session has no microVM, so the container is the browser's only boundary; use a microVM runtime for this profile (ADR 0042)"
+  say "warning: Chrome runs without its own sandbox and this session has no microVM, so the container is the browser's only boundary; use a microVM runtime for this profile (ADR 0045)"
 fi
 
 proxy=""

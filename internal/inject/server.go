@@ -33,7 +33,7 @@ type Server struct {
 	// Transport and Upstreams are passed to every Handler (tests).
 	Transport http.RoundTripper
 	Upstreams map[string]string
-	// MCP serves microVM sessions' MCP servers (ADR 0042); optional.
+	// MCP serves microVM sessions' MCP servers (ADR 0045); optional.
 	MCP MCPSessions
 	// UID/GID own the sockets when the daemon runs as root, so the egress
 	// proxy (which runs as that user) can connect to the 0600 socket.

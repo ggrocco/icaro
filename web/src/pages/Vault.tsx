@@ -4,7 +4,7 @@ import { Empty, ErrorBox, Loading, PageHeader, When, useLoad } from "../componen
 import { Icon } from "../components/icons";
 import { href } from "../router";
 
-// Vault lists the entries agents may read (ADR 0043) and the audit of
+// Vault lists the entries agents may read (ADR 0046) and the audit of
 // every access. Values never reach the UI: entries and grants change with
 // `icaro vault`, and only granted sessions read values, through vault_get.
 export function Vault() {

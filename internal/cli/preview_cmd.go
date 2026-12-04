@@ -12,14 +12,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/app"
-	"icaro/internal/preview"
+	"icaro/internal/paths"
 )
 
-func init() {
-	register(newPreviewCmd)
-	extraDoctorChecks = append(extraDoctorChecks, app.PreviewChecks)
-}
+func init() { register(newPreviewCmd) }
 
 func printPreviewJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
@@ -27,9 +23,9 @@ func printPreviewJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// previewPath resolves an optional PATH argument (default: the current
+// PreviewPath resolves an optional PATH argument (default: the current
 // directory) to an absolute path: the daemon has its own working dir.
-func previewPath(args []string) (string, error) {
+func PreviewPath(args []string) (string, error) {
 	p := "."
 	if len(args) > 0 {
 		p = args[0]
@@ -51,7 +47,7 @@ func printPreview(w io.Writer, p *apiclient.Preview) {
 	}
 }
 
-func newPreviewCmd(opts *rootOpts) *cobra.Command {
+func newPreviewCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "preview", Short: "Per-worktree previews: compose projects routed at a predictable URL"}
 	var asJSON bool
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -61,7 +57,7 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 		Short: "List previews",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -87,11 +83,11 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 		Short: "Bring up the preview of a worktree (default: current directory)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path, err := previewPath(args)
+			path, err := PreviewPath(args)
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -121,11 +117,11 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 		Short: "Stop a preview and keep its record",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path, err := previewPath(args)
+			path, err := PreviewPath(args)
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -150,11 +146,11 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 			if !yes {
 				return errors.New("removing a preview deletes its compose volumes; pass --yes to confirm")
 			}
-			path, err := previewPath(args)
+			path, err := PreviewPath(args)
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -173,17 +169,17 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 			if len(args) == 1 {
 				ref = args[0]
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
 			if ref == "" || filepath.IsAbs(ref) || ref[0] == '.' || containsSep(ref) {
-				path, err := previewPath(args)
+				path, err := PreviewPath(args)
 				if err != nil {
 					return err
 				}
 				// The daemon records worktree paths with symlinks resolved.
-				if path, err = preview.NormalizePath(path); err != nil {
+				if path, err = paths.Resolve(path); err != nil {
 					return err
 				}
 				ps, err := c.ListPreviews(cmd.Context())
@@ -210,43 +206,6 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 	}
 	logs.Flags().IntVar(&tail, "tail", 200, "lines per container")
 
-	lint := &cobra.Command{
-		Use:   "lint [PATH]",
-		Short: "Check a worktree's compose file against the preview policy (works without the daemon)",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			path, err := previewPath(args)
-			if err != nil {
-				return err
-			}
-			cfg, err := opts.loadConfig()
-			if err != nil {
-				return err
-			}
-			st, err := openStore(cmd.Context(), cfg)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = st.Close() }()
-			m := app.NewPreviewManager(cfg, st, nil, nil)
-			res, err := m.Lint(cmd.Context(), path)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				if err := printPreviewJSON(cmd.OutOrStdout(), res); err != nil {
-					return err
-				}
-			} else {
-				printLint(cmd.OutOrStdout(), res)
-			}
-			if len(res.Blocked) > 0 {
-				return fmt.Errorf("%d blocked finding(s)", len(res.Blocked))
-			}
-			return nil
-		},
-	}
-
 	var findings []string
 	var yesAllow bool
 	allow := &cobra.Command{
@@ -261,11 +220,11 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 			if !yesAllow {
 				return errors.New("allowing a finding weakens the preview sandbox; pass --yes to confirm")
 			}
-			path, err := previewPath(args)
+			path, err := PreviewPath(args)
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -276,18 +235,18 @@ func newPreviewCmd(opts *rootOpts) *cobra.Command {
 			if asJSON {
 				return printPreviewJSON(cmd.OutOrStdout(), res)
 			}
-			printLint(cmd.OutOrStdout(), res)
+			PrintLint(cmd.OutOrStdout(), res)
 			return nil
 		},
 	}
 	allow.Flags().StringArrayVar(&findings, "finding", nil, "finding ID to allow (repeatable)")
 	allow.Flags().BoolVar(&yesAllow, "yes", false, "confirm the override")
 
-	cmd.AddCommand(list, up, down, rm, logs, lint, allow)
+	cmd.AddCommand(list, up, down, rm, logs, allow)
 	return cmd
 }
 
-func printLint(w io.Writer, res *preview.LintResult) {
+func PrintLint(w io.Writer, res *apiclient.PreviewLint) {
 	if len(res.Findings) == 0 {
 		fmt.Fprintf(w, "ok: %s passes the preview policy\n", res.ComposeFile)
 		return

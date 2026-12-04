@@ -300,7 +300,7 @@ export interface Me {
   local?: boolean;
 }
 
-// Vault (ADR 0043): entries are listed without their values, which only
+// Vault (ADR 0046): entries are listed without their values, which only
 // agents of granted sessions can read; every access is audited.
 export interface VaultGrant {
   profile: string;
@@ -348,7 +348,7 @@ const query = (q: Record<string, string | number | undefined>) => {
   return s ? "?" + s : "";
 };
 
-// desktopURL is the WebSocket of a session's desktop (ADR 0044).
+// desktopURL is the WebSocket of a session's desktop (ADR 0047).
 export const desktopURL = (id: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
   `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/api/v1/sessions/${encodeURIComponent(id)}/desktop`;
 

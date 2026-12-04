@@ -46,7 +46,11 @@ One daemon per user ([ADR 0001](adr/0001-single-daemon.md)):
 
 ```text
 cmd/icaro/                    # self-built Cobra-like parsing or urfave/cli (TBD); no business logic
-internal/app/                 # composition, lifecycle, dependency graph
+internal/app/                 # composition, lifecycle, dependency graph; Serve runs the daemon process
+internal/cli/                 # API-client commands over internal/apiclient and its DTOs (ADR 0044)
+internal/localcmd/            # commands that run offline or act on this machine: serve, setup, doctor, exec into sessions (ADR 0044)
+internal/apiclient/           # the daemon's HTTP client and its own wire types
+internal/project/             # project identity from a git root (leaf)
 internal/daemon/              # HTTP/Unix socket, shutdown and ownership
 internal/session/             # CORE PRIMITIVE: worktree+container+preview+memory lifecycle, sessions table, startup reconciliation (ADR 0002, 0006)
 internal/container/           # image, mount policy, exec, lifecycle
@@ -95,7 +99,7 @@ Image `ghcr.io/ggrocco/icaro-agent-base:<version>`:
 - `asdf` pre-installed in the image; plugins/runtimes declared per profile and materialized during setup.
 - Optional tools: Claude Code, Codex, Pi, Cursor Agent, GitHub Copilot CLI, etc. Never bake credentials into the image.
 - **Credentials live in a persistent per-profile home** ([ADR 0005](adr/0005-persistent-home-egress.md)), stored under `~/.icaro/home/<profile>`. The user logs in once, and the resulting `~/.claude` (and equivalents) is reused across the user's sessions. Workflow image steps do not get it: they run with `HOME=/home` and no profile home, under the egress of `workflows.profile`. Workflow **agent steps** ([ADR 0037](adr/0037-agent-steps.md)) do: each attempt runs as a short-lived session of kind `step` under a profile the operator lists in `workflows.agent_profiles`, with its own writable layer over that profile's seed (discarded when the attempt ends), the profile's egress and credential injection, and the memory socket. The home is a **golden seed layer** that holds the credentials and is read-mostly, plus a **per-session writable overlay** for runtime writes. Concurrent sessions share the login and never corrupt one another's `~/.claude`. Only this managed home is mounted, never the host's real `~/.claude`.
-- The container runs under the hardening baseline and the **mandatory egress allowlist** in [03-security](03-security.md#mandatory-policies). On Linux a profile can add stronger isolation underneath: gVisor (`runtime: runsc`, [ADR 0029](adr/0029-gvisor-runtime.md)) or a Kata microVM (`runtime: io.containerd.kata.v2`, [ADR 0042](adr/0042-microvm-runtime.md)). A profile with a `desktop` facet runs a browser desktop ([ADR 0044](adr/0044-session-desktop.md)).
+- The container runs under the hardening baseline and the **mandatory egress allowlist** in [03-security](03-security.md#mandatory-policies). On Linux a profile can add stronger isolation underneath: gVisor (`runtime: runsc`, [ADR 0029](adr/0029-gvisor-runtime.md)) or a Kata microVM (`runtime: io.containerd.kata.v2`, [ADR 0045](adr/0045-microvm-runtime.md)). A profile with a `desktop` facet runs a browser desktop ([ADR 0047](adr/0047-session-desktop.md)).
 
 ## 6. Workflow engine
 

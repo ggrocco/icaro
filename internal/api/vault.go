@@ -10,7 +10,7 @@ import (
 	"icaro/internal/vault"
 )
 
-// RegisterVault mounts the vault's admin endpoints (ADR 0043). No response
+// RegisterVault mounts the vault's admin endpoints (ADR 0046). No response
 // carries a value: agents read values only through vault_get on their
 // session's MCP server. Listing and the audit need read scope; writes and
 // grants need admin. Every call except reading the audit is audited.
