@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"context"
@@ -12,18 +12,19 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/api"
+	"icaro/internal/cli"
 	"icaro/internal/daemon"
 	"icaro/internal/mcp"
 	"icaro/internal/memory"
 )
 
-func init() { register(newMCPCmd) }
+func init() { register("", newMCPCmd) }
 
 // ContainerMCPSocket is where a session's memory socket is mounted inside
 // its agent container (session.MemoryAttacher).
 const ContainerMCPSocket = "/icaro/mcp.sock"
 
-func newMCPCmd(opts *rootOpts) *cobra.Command {
+func newMCPCmd(opts *cli.Options) *cobra.Command {
 	var socket, project, agent string
 	cmd := &cobra.Command{
 		Use:   "mcp",
@@ -54,7 +55,7 @@ func newMCPCmd(opts *rootOpts) *cobra.Command {
 			if agent != "" {
 				header.Set(api.HeaderAgent, agent)
 			}
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -66,7 +67,7 @@ func newMCPCmd(opts *rootOpts) *cobra.Command {
 				return runBridge(ctx, &mcp.Bridge{Client: &http.Client{}, URL: cfg.Daemon.URL + "/mcp", Header: header})
 			}
 			l := cfg.Layout()
-			if err := daemon.EnsureRunning(ctx, l, opts.daemonArgs()); err != nil {
+			if err := daemon.EnsureRunning(ctx, l, opts.DaemonArgs()); err != nil {
 				return fmt.Errorf("reach daemon: %w", err)
 			}
 			return runBridge(ctx, &mcp.Bridge{Client: daemon.HTTPClient(l, 0), URL: daemon.SocketBaseURL + "/mcp", Header: header})
@@ -121,5 +122,3 @@ func orDot(p string) string {
 	}
 	return p
 }
-
-func absPath(p string) (string, error) { return filepath.Abs(p) }

@@ -5,33 +5,31 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-
-	"icaro/internal/integration"
 )
 
 // Integrations lists loaded integrations.
-func (c *Client) Integrations(ctx context.Context) ([]integration.IntegrationInfo, error) {
+func (c *Client) Integrations(ctx context.Context) ([]Integration, error) {
 	var out struct {
-		Integrations []integration.IntegrationInfo `json:"integrations"`
+		Integrations []Integration `json:"integrations"`
 	}
 	return out.Integrations, c.Do(ctx, http.MethodGet, "/api/v1/integrations", nil, &out)
 }
 
 // Integration returns one integration with its manifest.
-func (c *Client) Integration(ctx context.Context, name string) (*integration.IntegrationInfo, error) {
-	var out integration.IntegrationInfo
+func (c *Client) Integration(ctx context.Context, name string) (*Integration, error) {
+	var out Integration
 	return &out, c.Do(ctx, http.MethodGet, "/api/v1/integrations/"+url.PathEscape(name), nil, &out)
 }
 
 // IntegrationStatus reports packs, load errors and missing secrets.
-func (c *Client) IntegrationStatus(ctx context.Context) (*integration.Status, error) {
-	var out integration.Status
+func (c *Client) IntegrationStatus(ctx context.Context) (*IntegrationStatus, error) {
+	var out IntegrationStatus
 	return &out, c.Do(ctx, http.MethodGet, "/api/v1/integrations/status", nil, &out)
 }
 
 // ReloadIntegrations asks the daemon to reload packs now.
-func (c *Client) ReloadIntegrations(ctx context.Context) (*integration.Status, error) {
-	var out integration.Status
+func (c *Client) ReloadIntegrations(ctx context.Context) (*IntegrationStatus, error) {
+	var out IntegrationStatus
 	return &out, c.Do(ctx, http.MethodPost, "/api/v1/integrations/reload", nil, &out)
 }
 
@@ -49,16 +47,16 @@ func (c *Client) EditManifest(ctx context.Context, name, yaml string) (*EditResu
 }
 
 // PlanCredential returns the default host binding for a credential.
-func (c *Client) PlanCredential(ctx context.Context, integ, name string) (*integration.CredentialPlan, error) {
-	var out integration.CredentialPlan
+func (c *Client) PlanCredential(ctx context.Context, integ, name string) (*CredentialPlan, error) {
+	var out CredentialPlan
 	q := url.Values{"integration": {integ}, "name": {name}}
 	return &out, c.Do(ctx, http.MethodGet, "/api/v1/credentials/plan?"+q.Encode(), nil, &out)
 }
 
 // AddCredential stores a host-bound integration credential; nil hosts
 // keeps the planned default binding.
-func (c *Client) AddCredential(ctx context.Context, integ, name, value string, hosts []string) (*integration.CredentialPlan, error) {
-	var out integration.CredentialPlan
+func (c *Client) AddCredential(ctx context.Context, integ, name, value string, hosts []string) (*CredentialPlan, error) {
+	var out CredentialPlan
 	in := map[string]any{"integration": integ, "name": name, "value": value}
 	if hosts != nil {
 		in["hosts"] = hosts
@@ -67,9 +65,9 @@ func (c *Client) AddCredential(ctx context.Context, integ, name, value string, h
 }
 
 // Credentials lists integration credentials (names and hosts only).
-func (c *Client) Credentials(ctx context.Context) ([]integration.CredentialInfo, error) {
+func (c *Client) Credentials(ctx context.Context) ([]CredentialInfo, error) {
 	var out struct {
-		Credentials []integration.CredentialInfo `json:"credentials"`
+		Credentials []CredentialInfo `json:"credentials"`
 	}
 	return out.Credentials, c.Do(ctx, http.MethodGet, "/api/v1/credentials", nil, &out)
 }
@@ -80,7 +78,7 @@ func (c *Client) DeleteCredential(ctx context.Context, name string) error {
 }
 
 // Deliveries lists webhook deliveries.
-func (c *Client) Deliveries(ctx context.Context, integ, status string, limit int) ([]integration.DeliveryInfo, error) {
+func (c *Client) Deliveries(ctx context.Context, integ, status string, limit int) ([]Delivery, error) {
 	q := url.Values{}
 	if integ != "" {
 		q.Set("integration", integ)
@@ -92,20 +90,20 @@ func (c *Client) Deliveries(ctx context.Context, integ, status string, limit int
 		q.Set("limit", strconv.Itoa(limit))
 	}
 	var out struct {
-		Deliveries []integration.DeliveryInfo `json:"deliveries"`
+		Deliveries []Delivery `json:"deliveries"`
 	}
 	return out.Deliveries, c.Do(ctx, http.MethodGet, "/api/v1/deliveries?"+q.Encode(), nil, &out)
 }
 
 // Delivery returns one delivery with headers and body.
-func (c *Client) Delivery(ctx context.Context, id string) (*integration.DeliveryInfo, error) {
-	var out integration.DeliveryInfo
+func (c *Client) Delivery(ctx context.Context, id string) (*Delivery, error) {
+	var out Delivery
 	return &out, c.Do(ctx, http.MethodGet, "/api/v1/deliveries/"+url.PathEscape(id), nil, &out)
 }
 
 // Redeliver re-runs a recorded delivery.
-func (c *Client) Redeliver(ctx context.Context, id string) (*integration.Outcome, error) {
-	var out integration.Outcome
+func (c *Client) Redeliver(ctx context.Context, id string) (*DeliveryOutcome, error) {
+	var out DeliveryOutcome
 	return &out, c.Do(ctx, http.MethodPost, "/api/v1/deliveries/"+url.PathEscape(id)+"/redeliver", nil, &out)
 }
 

@@ -46,7 +46,11 @@ One daemon per user ([ADR 0001](adr/0001-single-daemon.md)):
 
 ```text
 cmd/icaro/                    # self-built Cobra-like parsing or urfave/cli (TBD); no business logic
-internal/app/                 # composition, lifecycle, dependency graph
+internal/app/                 # composition, lifecycle, dependency graph; Serve runs the daemon process
+internal/cli/                 # API-client commands over internal/apiclient and its DTOs (ADR 0044)
+internal/localcmd/            # commands that run offline or act on this machine: serve, setup, doctor, exec into sessions (ADR 0044)
+internal/apiclient/           # the daemon's HTTP client and its own wire types
+internal/project/             # project identity from a git root (leaf)
 internal/daemon/              # HTTP/Unix socket, shutdown and ownership
 internal/session/             # CORE PRIMITIVE: worktree+container+preview+memory lifecycle, sessions table, startup reconciliation (ADR 0002, 0006)
 internal/container/           # image, mount policy, exec, lifecycle

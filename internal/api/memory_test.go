@@ -48,20 +48,20 @@ func TestMemoryREST(t *testing.T) {
 	admin, adminTok := mk("admin", store.ScopeAdmin)
 	reader, readerTok := mk("reader", store.ScopeRead)
 
-	m, err := admin.WriteMemory(ctx, memory.RESTWrite{Project: "pa", Kind: "decision", Title: "Ship the REST fallback", Body: "for non-MCP agents", Agent: "aider", Origin: "cli", TTLSeconds: 3600})
+	m, err := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "decision", Title: "Ship the REST fallback", Body: "for non-MCP agents", Agent: "aider", Origin: "cli", TTLSeconds: 3600})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m.Origin != memory.OriginCLI || m.Source != "agent:aider" || m.CreatedAt.IsZero() || m.ExpiresAt == nil {
 		t.Fatalf("write: %+v", m)
 	}
-	if _, err := reader.WriteMemory(ctx, memory.RESTWrite{Project: "pa", Kind: "task", Title: "x"}); err == nil {
+	if _, err := reader.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "task", Title: "x"}); err == nil {
 		t.Fatal("read token wrote")
 	}
-	if _, err := admin.WriteMemory(ctx, memory.RESTWrite{Kind: "task", Title: "x"}); err == nil || !strings.Contains(err.Error(), "400") {
+	if _, err := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Kind: "task", Title: "x"}); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("missing project: %v", err)
 	}
-	if _, err := admin.WriteMemory(ctx, memory.RESTWrite{Project: "pa", Kind: "file", Title: "x"}); err == nil {
+	if _, err := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "file", Title: "x"}); err == nil {
 		t.Fatal("ingest kind via REST")
 	}
 
@@ -80,39 +80,39 @@ func TestMemoryREST(t *testing.T) {
 		t.Fatalf("provenance %+v %v", p, err)
 	}
 
-	h, _ := admin.WriteMemory(ctx, memory.RESTWrite{Project: "pa", Kind: "handoff", Title: "Wire the attacher", Branch: "main"})
+	h, _ := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "handoff", Title: "Wire the attacher", Branch: "main"})
 	pend, err := reader.PendingHandoffs(ctx, "pa", "main")
 	if err != nil || pend.Count != 1 {
 		t.Fatalf("pending %+v %v", pend, err)
 	}
-	acc, err := admin.AcceptHandoff(ctx, memory.RESTAccept{Project: "pa", Agent: "codex"}, h.ID)
+	acc, err := admin.AcceptHandoff(ctx, apiclient.AcceptHandoffRequest{Project: "pa", Agent: "codex"}, h.ID)
 	if err != nil || acc.Status != memory.StatusAccepted {
 		t.Fatalf("accept %+v %v", acc, err)
 	}
-	if _, err := admin.AcceptHandoff(ctx, memory.RESTAccept{Project: "pa"}, h.ID); err == nil || !strings.Contains(err.Error(), "400") {
+	if _, err := admin.AcceptHandoff(ctx, apiclient.AcceptHandoffRequest{Project: "pa"}, h.ID); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("double accept: %v", err)
 	}
-	if _, err := admin.AcceptHandoff(ctx, memory.RESTAccept{Project: "pb"}, h.ID); !apiclient.IsNotFound(err) {
+	if _, err := admin.AcceptHandoff(ctx, apiclient.AcceptHandoffRequest{Project: "pb"}, h.ID); !apiclient.IsNotFound(err) {
 		t.Fatalf("cross accept: %v", err)
 	}
 
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc Hello() {}\n"), 0o600)
-	ing, err := admin.IngestMemory(ctx, memory.RESTIngest{Path: dir, Commits: -1})
+	ing, err := admin.IngestMemory(ctx, apiclient.IngestMemoryRequest{Path: dir, Commits: -1})
 	if err != nil || ing.Report.Files != 1 || !strings.HasPrefix(ing.Project, "p_") {
 		t.Fatalf("ingest %+v %v", ing, err)
 	}
 	if res, _ := reader.QueryMemory(ctx, apiclient.MemoryQuery{Project: ing.Project, Text: "hello"}); res.Count == 0 {
 		t.Fatal("ingested symbol not found")
 	}
-	if _, err := admin.IngestMemory(ctx, memory.RESTIngest{}); err == nil {
+	if _, err := admin.IngestMemory(ctx, apiclient.IngestMemoryRequest{}); err == nil {
 		t.Fatal("ingest without path")
 	}
-	imp, err := admin.ImportMemory(ctx, memory.RESTImport{Project: "pa", Format: "ai-memory", Data: `[{"id":"z","title":"Imported note"}]`})
+	imp, err := admin.ImportMemory(ctx, apiclient.ImportMemoryRequest{Project: "pa", Format: "ai-memory", Data: `[{"id":"z","title":"Imported note"}]`})
 	if err != nil || imp.Imported != 1 {
 		t.Fatalf("import %+v %v", imp, err)
 	}
-	if _, err := admin.ImportMemory(ctx, memory.RESTImport{Project: "pa", Format: "nope", Data: "{}"}); err == nil {
+	if _, err := admin.ImportMemory(ctx, apiclient.ImportMemoryRequest{Project: "pa", Format: "nope", Data: "{}"}); err == nil {
 		t.Fatal("bad format")
 	}
 	for _, path := range []string{"/api/v1/memory?project=pa&since=x", "/api/v1/memory?project=bad%20id", "/api/v1/memory/handoffs", "/api/v1/memory/x"} {

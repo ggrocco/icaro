@@ -1,9 +1,10 @@
-package cli
+package localcmd
 
 import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"icaro/internal/cli"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 func runCLI(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
-	cmd := newRootCmd()
+	cmd := cli.Tree(Commands()...)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)

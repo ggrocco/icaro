@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"fmt"
@@ -8,13 +8,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/assist/distill"
+	"icaro/internal/cli"
 	"icaro/internal/session"
 )
+
+func init() { register("memory", newMemoryModelCmd) }
 
 // newMemoryModelCmd manages the local models the memory distiller runs
 // (ADR 0036). It works on ~/.icaro/models directly; the daemon picks a
 // pulled model up on its next job.
-func newMemoryModelCmd(opts *rootOpts, asJSON *bool) *cobra.Command {
+func newMemoryModelCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "model",
 		Short: "Manage the local model that summarizes assistant chats (optional)",
@@ -23,7 +26,7 @@ func newMemoryModelCmd(opts *rootOpts, asJSON *bool) *cobra.Command {
 			"with no network; GPU users can set memory.distill.endpoint to their own llama-server or Ollama instead.",
 	}
 	store := func() (distill.Store, string, error) {
-		cfg, err := opts.loadConfig()
+		cfg, err := opts.LoadConfig()
 		if err != nil {
 			return distill.Store{}, "", err
 		}
@@ -43,7 +46,7 @@ func newMemoryModelCmd(opts *rootOpts, asJSON *bool) *cobra.Command {
 			for _, m := range s.Installed() {
 				pulled[m.Name] = true
 			}
-			if *asJSON {
+			if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
 				type row struct {
 					distill.Model
 					Pulled bool `json:"pulled"`
@@ -52,7 +55,7 @@ func newMemoryModelCmd(opts *rootOpts, asJSON *bool) *cobra.Command {
 				for _, m := range distill.Catalog {
 					out = append(out, row{m, pulled[m.Name]})
 				}
-				return printJSON(cmd.OutOrStdout(), map[string]any{"tier": tier, "models": out})
+				return cli.PrintJSON(cmd.OutOrStdout(), map[string]any{"tier": tier, "models": out})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "This machine's tier: %s (default model %s)\n\n", tier, distill.Default(tier).Name)
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
@@ -115,7 +118,7 @@ func newMemoryModelCmd(opts *rootOpts, asJSON *bool) *cobra.Command {
 				return err
 			}
 			if !yes {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Delete model %s (%s)?", m.Name, humanBytes(m.Size)))
+				ok, err := cli.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Delete model %s (%s)?", m.Name, humanBytes(m.Size)))
 				if err != nil || !ok {
 					return err
 				}

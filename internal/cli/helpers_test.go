@@ -10,9 +10,6 @@ import (
 	"time"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/container"
-	"icaro/internal/session"
-	"icaro/internal/store"
 	"icaro/internal/workflow"
 )
 
@@ -62,7 +59,7 @@ func TestTriggerSummary(t *testing.T) {
 	if got := triggerSummary(nil); got != "manual" {
 		t.Fatalf("empty = %q", got)
 	}
-	got := triggerSummary([]workflow.TriggerSpec{
+	got := triggerSummary([]apiclient.TriggerSpec{
 		{Type: workflow.TriggerCron, Cron: "0 * * * *"},
 		{Integration: "github", Event: "push"},
 		{Type: workflow.TriggerManual},
@@ -103,9 +100,6 @@ func TestSmallFormatters(t *testing.T) {
 	if got := intgSorted([]string{"b", "a"}); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("intgSorted = %v", got)
 	}
-	if orDot("") != "." || orDot("x") != "x" {
-		t.Error("orDot")
-	}
 	if !containsSep("a"+string(filepath.Separator)+"b") || containsSep("ab") {
 		t.Error("containsSep")
 	}
@@ -116,10 +110,10 @@ func TestPreviewPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := previewPath(nil); err != nil || got != cwd {
+	if got, err := PreviewPath(nil); err != nil || got != cwd {
 		t.Fatalf("default = %q, %v", got, err)
 	}
-	if got, err := previewPath([]string{"sub"}); err != nil || got != filepath.Join(cwd, "sub") {
+	if got, err := PreviewPath([]string{"sub"}); err != nil || got != filepath.Join(cwd, "sub") {
 		t.Fatalf("relative = %q, %v", got, err)
 	}
 }
@@ -127,7 +121,7 @@ func TestPreviewPath(t *testing.T) {
 func TestPrintPreview(t *testing.T) {
 	var out bytes.Buffer
 	printPreview(&out, &apiclient.Preview{
-		PreviewInstance: store.PreviewInstance{Status: "running", WorktreePath: "/w", URL: "http://x.localhost",
+		PreviewInstance: apiclient.PreviewInstance{Status: "running", WorktreePath: "/w", URL: "http://x.localhost",
 			Service: "web", Port: 8080, ComposeProject: "p", Error: "boom"},
 		Curl: "curl http://x.localhost",
 	})
@@ -138,7 +132,7 @@ func TestPrintPreview(t *testing.T) {
 		}
 	}
 	out.Reset()
-	printPreview(&out, &apiclient.Preview{PreviewInstance: store.PreviewInstance{Status: "pending", WorktreePath: "/w"}})
+	printPreview(&out, &apiclient.Preview{PreviewInstance: apiclient.PreviewInstance{Status: "pending", WorktreePath: "/w"}})
 	if out.String() != "pending  /w\n" {
 		t.Fatalf("minimal = %q", out.String())
 	}
@@ -146,8 +140,8 @@ func TestPrintPreview(t *testing.T) {
 
 func TestPrintSessions(t *testing.T) {
 	var out bytes.Buffer
-	err := printSessions(&out, []*session.Session{
-		{ID: "s1", Kind: "agent", Profile: "p", Status: session.StatusRunning, Error: "ignored while running", WorktreePath: "/w1"},
+	err := printSessions(&out, []*apiclient.Session{
+		{ID: "s1", Kind: "agent", Profile: "p", Status: apiclient.SessionRunning, Error: "ignored while running", WorktreePath: "/w1"},
 		{ID: "s2", Kind: "run", Profile: "p", Status: "orphaned", Error: "container gone", Branch: "b", WorktreePath: "/w2"},
 	})
 	if err != nil {
@@ -166,33 +160,12 @@ func TestPrintSessions(t *testing.T) {
 }
 
 // The login container gets the same baseline as agent containers.
-func TestLoginArgs(t *testing.T) {
-	info := &apiclient.LoginInfo{
-		Image: "img", SeedDir: "/seed", User: "1000:1000", Command: []string{"claude", "login"},
-		Egress: container.Attachment{Network: "icaro-egress-x", Env: []string{"HTTPS_PROXY=http://p:3128"}},
-	}
-	args := loginArgs(info, "/s.json", true)
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"run --rm -i -t", "--user 1000:1000", "--read-only", "--cap-drop ALL",
-		"--security-opt no-new-privileges", "--security-opt seccomp=/s.json", "--network icaro-egress-x",
-		"-v /seed:" + container.HomePath, "-e HTTPS_PROXY=http://p:3128"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing %q in %s", want, joined)
-		}
-	}
-	if !slices.Equal(args[len(args)-3:], []string{"img", "claude", "login"}) {
-		t.Errorf("image and command must come last: %v", args)
-	}
-	if slices.Contains(loginArgs(info, "/s.json", false), "-t") {
-		t.Error("no -t without a terminal")
-	}
-}
 
 func TestDaemonArgs(t *testing.T) {
-	if got := (&rootOpts{}).daemonArgs(); len(got) != 0 {
+	if got := (&Options{}).DaemonArgs(); len(got) != 0 {
 		t.Fatalf("defaults forward nothing: %v", got)
 	}
-	got := (&rootOpts{configPath: "/c.yaml", home: "/h"}).daemonArgs()
+	got := (&Options{configPath: "/c.yaml", home: "/h"}).DaemonArgs()
 	if !slices.Equal(got, []string{"--config", "/c.yaml", "--home", "/h"}) {
 		t.Fatalf("got %v", got)
 	}

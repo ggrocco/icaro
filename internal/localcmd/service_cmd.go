@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"fmt"
@@ -8,31 +8,32 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/autostart"
+	"icaro/internal/cli"
 	"icaro/internal/config"
 	"icaro/internal/update"
 )
 
-func init() { register(newServiceCmd) }
+func init() { registerHost("", newServiceCmd) }
 
 // serviceManager describes the login service for this home.
-func serviceManager(opts *rootOpts, cfg *config.Config, exe string) (*autostart.Manager, error) {
+func serviceManager(opts *cli.Options, cfg *config.Config, exe string) (*autostart.Manager, error) {
 	userDir, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
 	return &autostart.Manager{
-		GOOS: runtime.GOOS, UserDir: userDir, UID: os.Getuid(), Exe: exe, Args: opts.daemonArgs(),
+		GOOS: runtime.GOOS, UserDir: userDir, UID: os.Getuid(), Exe: exe, Args: opts.DaemonArgs(),
 		Home: cfg.Home, LogFile: cfg.Layout().DaemonLog(), Run: autostart.ExecRunner,
 	}, nil
 }
 
-func newServiceCmd(opts *rootOpts) *cobra.Command {
+func newServiceCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "service",
 		Short: "Start the daemon at login (launchd on macOS, systemd --user on Linux)",
 	}
 	manager := func() (*autostart.Manager, error) {
-		cfg, err := opts.loadConfig()
+		cfg, err := opts.LoadConfig()
 		if err != nil {
 			return nil, err
 		}

@@ -11,13 +11,13 @@ import (
 
 func init() { register(newUICmd) }
 
-func newUICmd(opts *rootOpts) *cobra.Command {
+func newUICmd(opts *Options) *cobra.Command {
 	var printOnly bool
 	cmd := &cobra.Command{
 		Use:   "ui",
 		Short: "Open the web UI with a one-time sign-in link (loopback only)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}

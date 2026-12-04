@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/app"
+	"icaro/internal/cli"
 	"icaro/internal/config"
 	"icaro/internal/crypto"
 	"icaro/internal/secrets"
@@ -16,9 +17,9 @@ import (
 )
 
 func init() {
-	register(newInitCmd)
-	register(newMigrateCmd)
-	register(newTokenCmd)
+	registerHost("", newInitCmd)
+	registerHost("", newMigrateCmd)
+	registerHost("", newTokenCmd)
 }
 
 // loadMasterKey resolves (or creates) the master key, prompting for the
@@ -39,12 +40,12 @@ func openStore(ctx context.Context, cfg *config.Config) (*store.Store, error) {
 	return app.OpenStore(ctx, cfg)
 }
 
-func newInitCmd(opts *rootOpts) *cobra.Command {
+func newInitCmd(opts *cli.Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "init",
 		Short: "Create ~/.icaro, the master key and the database schema",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -71,12 +72,12 @@ func newInitCmd(opts *rootOpts) *cobra.Command {
 	}
 }
 
-func newMigrateCmd(opts *rootOpts) *cobra.Command {
+func newMigrateCmd(opts *cli.Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "migrate",
 		Short: "Apply pending database migrations",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -90,7 +91,7 @@ func newMigrateCmd(opts *rootOpts) *cobra.Command {
 	}
 }
 
-func newTokenCmd(opts *rootOpts) *cobra.Command {
+func newTokenCmd(opts *cli.Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Manage API tokens for TCP clients and the web UI (direct database access)",
@@ -105,7 +106,7 @@ func newTokenCmd(opts *rootOpts) *cobra.Command {
 			default:
 				return fmt.Errorf("scope must be read, write or admin")
 			}
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -136,7 +137,7 @@ func newTokenCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List tokens",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -171,12 +172,12 @@ func newTokenCmd(opts *rootOpts) *cobra.Command {
 		Short: "Revoke a token and end the browser sessions signed in with it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}
 			if !revokeYes {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Revoke token "+args[0]+"? Clients using it stop working.")
+				ok, err := cli.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Revoke token "+args[0]+"? Clients using it stop working.")
 				if err != nil || !ok {
 					return err
 				}

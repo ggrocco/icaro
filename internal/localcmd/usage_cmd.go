@@ -1,4 +1,4 @@
-package cli
+package localcmd
 
 import (
 	"encoding/json"
@@ -9,12 +9,13 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"icaro/internal/cli"
 	"icaro/internal/usage"
 )
 
-func init() { register(newUsageCmd) }
+func init() { registerHost("", newUsageCmd) }
 
-func newUsageCmd(opts *rootOpts) *cobra.Command {
+func newUsageCmd(opts *cli.Options) *cobra.Command {
 	var sinceFlag string
 	var asJSON, hostClaude, noSave bool
 	cmd := &cobra.Command{
@@ -27,7 +28,7 @@ gone come from saved snapshots (confidence "snapshot"). Costs come from a list-p
 table and are always estimates; unpriced models show no cost. Alerts fire when
 a day's estimated spend reaches usage.daily_limit_usd, in usage.timezone.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.loadConfig()
+			cfg, err := opts.LoadConfig()
 			if err != nil {
 				return err
 			}

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"icaro/internal/apiclient/rest"
-	"icaro/internal/assist"
 )
 
 func chatPath(id string, rest ...string) string {
@@ -23,32 +22,32 @@ func chatPath(id string, rest ...string) string {
 }
 
 // ListChats lists the assistant's chats.
-func (c *Client) ListChats(ctx context.Context) ([]assist.ChatInfo, error) {
+func (c *Client) ListChats(ctx context.Context) ([]ChatInfo, error) {
 	var out struct {
-		Chats []assist.ChatInfo `json:"chats"`
+		Chats []ChatInfo `json:"chats"`
 	}
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/chats", nil, &out)
 	return out.Chats, err
 }
 
 // CreateChat starts a chat.
-func (c *Client) CreateChat(ctx context.Context, req assist.CreateRequest) (*assist.ChatDetail, error) {
-	var out assist.ChatDetail
+func (c *Client) CreateChat(ctx context.Context, req CreateChatRequest) (*ChatDetail, error) {
+	var out ChatDetail
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/chats", req, &out)
 	return &out, err
 }
 
 // GetChat returns a chat with its messages, draft and pending approvals.
-func (c *Client) GetChat(ctx context.Context, id string) (*assist.ChatDetail, error) {
-	var out assist.ChatDetail
+func (c *Client) GetChat(ctx context.Context, id string) (*ChatDetail, error) {
+	var out ChatDetail
 	err := c.doJSON(ctx, http.MethodGet, chatPath(id), nil, &out)
 	return &out, err
 }
 
 // SendChat sends a message; it returns the message and the queued reply.
-func (c *Client) SendChat(ctx context.Context, id, text string) ([]assist.MessageInfo, error) {
+func (c *Client) SendChat(ctx context.Context, id, text string) ([]ChatMessage, error) {
 	var out struct {
-		Messages []assist.MessageInfo `json:"messages"`
+		Messages []ChatMessage `json:"messages"`
 	}
 	err := c.doJSON(ctx, http.MethodPost, chatPath(id, "messages"), map[string]string{"text": text}, &out)
 	return out.Messages, err
@@ -60,12 +59,12 @@ func (c *Client) CancelChat(ctx context.Context, id string) error {
 }
 
 // DecideChat approves or declines a gated call.
-func (c *Client) DecideChat(ctx context.Context, id, approval string, approve bool) (*assist.ApprovalInfo, error) {
+func (c *Client) DecideChat(ctx context.Context, id, approval string, approve bool) (*ChatApproval, error) {
 	verb := "decline"
 	if approve {
 		verb = "approve"
 	}
-	var out assist.ApprovalInfo
+	var out ChatApproval
 	err := c.doJSON(ctx, http.MethodPost, chatPath(id, "approvals", approval, verb), nil, &out)
 	return &out, err
 }
@@ -136,8 +135,8 @@ func (c *Client) ChatEvents(ctx context.Context, id string, offset int64, fn fun
 
 // ChatMemories returns the memories a chat started with and the ones it
 // left (ADR 0036).
-func (c *Client) ChatMemories(ctx context.Context, id string) (*assist.ChatMemories, error) {
-	var out assist.ChatMemories
+func (c *Client) ChatMemories(ctx context.Context, id string) (*ChatMemories, error) {
+	var out ChatMemories
 	err := c.doJSON(ctx, http.MethodGet, chatPath(id, "memories"), nil, &out)
 	return &out, err
 }
@@ -154,8 +153,8 @@ func (c *Client) DistillChat(ctx context.Context, id string) error {
 
 // AssistantStats compares chats that started with memory and chats that
 // did not.
-func (c *Client) AssistantStats(ctx context.Context) (*assist.Stats, error) {
-	var out assist.Stats
+func (c *Client) AssistantStats(ctx context.Context) (*AssistantStats, error) {
+	var out AssistantStats
 	err := c.doJSON(ctx, http.MethodGet, "/api/v1/assistant/stats", nil, &out)
 	return &out, err
 }
