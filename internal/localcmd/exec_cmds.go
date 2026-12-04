@@ -24,6 +24,7 @@ func init() {
 	registerHost("", newShCmd)
 	registerHost("", func(o *cli.Options) *cobra.Command { return newAgentCmd(o, "claude") })
 	registerHost("", func(o *cli.Options) *cobra.Command { return newAgentCmd(o, "codex") })
+	registerHost("", func(o *cli.Options) *cobra.Command { return newAgentCmd(o, "gemini") })
 	registerHost("", newLoginCmd)
 	registerHost("session", newSessionAttachCmd)
 	extraDoctorChecks = append(extraDoctorChecks, func(_ context.Context, cfg *config.Config, st *store.Store, eng *docker.Engine) []doctor.Check {

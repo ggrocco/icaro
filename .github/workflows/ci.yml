@@ -96,6 +96,7 @@ jobs:
           - { pkg: ./internal/workflow, fuzz: FuzzParse }
           - { pkg: ./internal/integration, fuzz: FuzzParse }
           - { pkg: ./internal/preview, fuzz: FuzzParseCompose }
+          - { pkg: ./internal/wsock, fuzz: FuzzReadFrame }
           - { pkg: ./internal/assist/stream, fuzz: FuzzParse }
           - { pkg: ./internal/assist/distill, fuzz: FuzzParseSummary }
     steps:
@@ -218,6 +219,51 @@ jobs:
       - name: runsc warnings and errors
         if: failure()
         run: sudo sh -c 'grep -rhE "^[WE][0-9]{4} |panic" /tmp/runsc | tail -n 300' || true
+
+  kata:
+    # Spike S14 (ADR 0048): sessions in Kata microVMs. Opt-in until the
+    # spike pins a Kata release: set the repository variable
+    # ICARO_KATA_CI=true and KATA_VERSION/KATA_SHA256 below. Needs a runner
+    # that exposes /dev/kvm (GitHub's larger Linux runners do).
+    if: ${{ vars.ICARO_KATA_CI == 'true' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      KATA_VERSION: ""
+      KATA_SHA256: ""
+      ICARO_TEST_RUNTIME: io.containerd.kata.v2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: install Kata Containers (pinned release, checksum verified)
+        run: |
+          if [ -z "$KATA_VERSION" ] || [ -z "$KATA_SHA256" ]; then
+            echo "::error::pin KATA_VERSION and KATA_SHA256 (spike S14) before enabling this job"; exit 1
+          fi
+          test -c /dev/kvm || { echo "::error::this runner has no /dev/kvm"; exit 1; }
+          sudo chmod 666 /dev/kvm
+          tarball="$RUNNER_TEMP/kata.tar.zst"
+          curl -fsSL -o "$tarball" "https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/kata-static-$KATA_VERSION-amd64.tar.zst"
+          echo "$KATA_SHA256  $tarball" | sha256sum -c -
+          sudo tar --zstd -xf "$tarball" -C /
+          sudo ln -sf /opt/kata/bin/containerd-shim-kata-v2 /usr/local/bin/containerd-shim-kata-v2
+          sudo ln -sf /opt/kata/bin/kata-runtime /usr/local/bin/kata-runtime
+          kata-runtime check --no-network-checks
+          docker run --rm --runtime io.containerd.kata.v2 mirror.gcr.io/library/busybox:1.36 uname -r
+      - name: container integration tests on Kata
+        run: go test -count=1 -tags integration ./internal/container
+      - if: ${{ !cancelled() }}
+        run: make web build
+      - name: e2e sessions on Kata
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -tags e2e ./hack/e2e/
 
   build:
     runs-on: ubuntu-latest

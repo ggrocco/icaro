@@ -177,8 +177,9 @@ func TestValidateRanges(t *testing.T) {
 	cfg.Limits.Timeout = 0
 	cfg.Sessions.MaxActive = -1
 	cfg.Workflows.Profile = "ghost"
+	cfg.Vault.AuditRetention = -time.Hour
 	err = cfg.Validate()
-	for _, want := range []string{"version 0", "home is required", "database.dsn is required", "daemon.ui_listen", "workflows.concurrency", "workflows.max_runs", "workflows.run_parallelism", "limits.timeout", "sessions.max_active", `workflows.profile "ghost"`} {
+	for _, want := range []string{"vault.audit_retention", "version 0", "home is required", "database.dsn is required", "daemon.ui_listen", "workflows.concurrency", "workflows.max_runs", "workflows.run_parallelism", "limits.timeout", "sessions.max_active", `workflows.profile "ghost"`} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}

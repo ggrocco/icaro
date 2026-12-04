@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -25,17 +26,26 @@ func init() { register("", newMCPCmd) }
 const ContainerMCPSocket = "/icaro/mcp.sock"
 
 func newMCPCmd(opts *cli.Options) *cobra.Command {
-	var socket, project, agent string
+	var socket, project, agent, relayURL, tokenFile string
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Run the stdio MCP bridge to Ícaro (for Claude Code, Codex and other MCP clients)",
 		Long: "Bridges an MCP client speaking stdio to Ícaro's MCP server.\n\n" +
 			"On the host (no --socket) it connects to the daemon's /mcp endpoint, scoped to the project of --project\n" +
 			"(default: the current directory's git repository). Inside a session container the agent config runs\n" +
-			"`icaro mcp --socket " + ContainerMCPSocket + "`, whose scope is fixed by the session.",
+			"`icaro mcp --socket " + ContainerMCPSocket + "`, whose scope is fixed by the session. In a microVM session\n" +
+			"(ADR 0048), where a socket cannot cross into the VM, it runs `icaro mcp --url <relay>/mcp/ --token-file\n" +
+			"/icaro/mcp.token` instead: the same server, reached through the egress proxy with the session's token.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			if relayURL != "" {
+				b, err := relayBridge(relayURL, tokenFile)
+				if err != nil {
+					return err
+				}
+				return runBridge(ctx, b)
+			}
 			if socket != "" {
 				if _, err := os.Stat(socket); err != nil {
 					return fmt.Errorf("mcp socket: %w", err)
@@ -71,9 +81,31 @@ func newMCPCmd(opts *cli.Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&socket, "socket", "", "session MCP socket (inside agent containers: "+ContainerMCPSocket+")")
+	cmd.Flags().StringVar(&relayURL, "url", "", "session MCP endpoint on the egress relay (microVM sessions)")
+	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding the session token for --url")
+	cmd.MarkFlagsMutuallyExclusive("url", "socket")
+	cmd.MarkFlagsRequiredTogether("url", "token-file")
 	cmd.Flags().StringVar(&project, "project", "", "project directory that scopes memory (default: current git repository)")
 	cmd.Flags().StringVar(&agent, "agent", os.Getenv("ICARO_AGENT"), "agent name recorded on memories")
 	return cmd
+}
+
+// relayBridge is the bridge of a microVM session: it posts to url with the
+// token read from file (never from argv or the environment). The relay
+// is plain HTTP on the session's internal network, so the bridge goes
+// direct, not through the forward proxy.
+func relayBridge(url, file string) (*mcp.Bridge, error) {
+	raw, err := os.ReadFile(file) //nolint:gosec // the session's own token file
+	if err != nil {
+		return nil, fmt.Errorf("mcp token: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return nil, fmt.Errorf("mcp token: %s is empty", file)
+	}
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+token)
+	return &mcp.Bridge{Client: &http.Client{Transport: &http.Transport{Proxy: nil}}, URL: url, Header: h}, nil
 }
 
 // runBridge serves stdin/stdout; stdout carries only JSON-RPC.
