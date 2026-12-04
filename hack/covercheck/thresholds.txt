@@ -5,5 +5,5 @@
 # raise it when coverage improves; remove the line once 95% is reached.
 
 icaro/internal/cli 85 # ADR 0025: TTY input (secrets, confirmations) and launching a browser run in the integration and e2e suites
-icaro/internal/localcmd 75 # ADR 0025: commands that exec into containers, pull images, read a TTY, install launchd/systemd units or replace the binary run in the integration and e2e suites
+icaro/internal/localcmd 80 # ADR 0025: commands that exec into containers, pull images, read a TTY, install launchd/systemd units or replace the binary run in the integration and e2e suites
 icaro/internal/container/docker 0 # ADR 0025: Docker SDK adapter, no unit tests by design; the integration job gates it at 75%

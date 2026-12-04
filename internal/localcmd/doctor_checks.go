@@ -15,7 +15,7 @@ import (
 // The doctor's checks beyond the base set, each run against the local
 // store and Docker engine, without a daemon.
 func init() {
-	extraDoctorChecks = append(extraDoctorChecks, memoryDoctorChecks, app.PreviewChecks, app.AgentStepsChecks)
+	extraDoctorChecks = append(extraDoctorChecks, memoryDoctorChecks, app.PreviewChecks, app.AgentStepsChecks, app.VaultChecks)
 }
 
 // memoryDoctorChecks reports memories whose TTL passed but that were not

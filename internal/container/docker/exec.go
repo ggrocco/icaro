@@ -19,6 +19,9 @@ type ExecOptions struct {
 	// Stdin is written to the command's standard input, which is then
 	// closed.
 	Stdin []byte
+	// StdinStream, when set instead of Stdin, is copied to the command's
+	// standard input while it runs; its end closes that input.
+	StdinStream io.Reader
 }
 
 // Exec runs o inside container id, streams its stdout and stderr to the
@@ -43,13 +46,20 @@ func (e *Engine) Exec(ctx context.Context, id string, o ExecOptions, stdout, std
 		_, err := stdcopy.StdCopy(stdout, stderr, att.Reader)
 		copied <- err
 	}()
-	if len(o.Stdin) > 0 {
-		if _, err := att.Conn.Write(o.Stdin); err != nil {
+	if o.StdinStream != nil {
+		go func() {
+			_, _ = io.Copy(att.Conn, o.StdinStream)
+			_ = att.CloseWrite()
+		}()
+	} else {
+		if len(o.Stdin) > 0 {
+			if _, err := att.Conn.Write(o.Stdin); err != nil {
+				return -1, err
+			}
+		}
+		if err := att.CloseWrite(); err != nil {
 			return -1, err
 		}
-	}
-	if err := att.CloseWrite(); err != nil {
-		return -1, err
 	}
 	select {
 	case err := <-copied:

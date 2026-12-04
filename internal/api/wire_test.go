@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/usage"
+	"icaro/internal/vault"
 	"icaro/internal/workflow"
 )
 
@@ -68,6 +70,9 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.LoadError{}, integration.LoadError{}},
 		{apiclient.ManifestIssue{}, integration.Issue{}},
 		{apiclient.Memory{}, memory.Memory{}},
+		{apiclient.VaultAuditRecord{}, vault.AuditRecord{}},
+		{apiclient.VaultGrant{}, vault.Grant{}},
+		{apiclient.VaultInfo{}, vault.Info{}},
 		{apiclient.MemoryEdge{}, memory.Edge{}},
 		{apiclient.MemoryImportReport{}, memory.ImportReport{}},
 		{apiclient.MemoryIngestReport{}, memory.IngestReport{}},
@@ -252,6 +257,9 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		{"ScopeAdmin", apiclient.ScopeAdmin, store.ScopeAdmin},
 		{"OriginCLI", apiclient.OriginCLI, memory.OriginCLI},
 		{"TriggerCron", apiclient.TriggerCron, workflow.TriggerCron},
+		{"VaultLogin", apiclient.VaultLogin, vault.KindLogin},
+		{"VaultToken", apiclient.VaultToken, vault.KindToken},
+		{"VaultNote", apiclient.VaultNote, vault.KindNote},
 	}
 	for _, e := range enums {
 		if e.wire != e.domain {
@@ -265,5 +273,11 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		if apiclient.Terminal(s) != service.Terminal(s) {
 			t.Errorf("Terminal(%q) = %v, the daemon says %v", s, apiclient.Terminal(s), service.Terminal(s))
 		}
+	}
+}
+
+func TestVaultKindsMatchDomain(t *testing.T) {
+	if !slices.Equal(apiclient.VaultKinds, vault.Kinds()) {
+		t.Fatalf("apiclient.VaultKinds = %v, the daemon has %v", apiclient.VaultKinds, vault.Kinds())
 	}
 }

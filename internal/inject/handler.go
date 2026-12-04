@@ -38,6 +38,9 @@ type Handler struct {
 	// Upstreams overrides a provider's upstream origin (tests). It must
 	// still be https.
 	Upstreams map[string]string
+	// MCP serves sessions' MCP servers at MCPPath (microVM sessions,
+	// ADR 0048); nil answers 404 there.
+	MCP MCPSessions
 }
 
 // NewTransport is the upstream transport: TLS with the system roots and
@@ -138,6 +141,10 @@ func (c *countingReader) Read(p []byte) (int, error) {
 func (c *countingReader) Close() error { return c.r.Close() }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isMCP(r.URL.Path) {
+		h.serveMCP(w, r)
+		return
+	}
 	start := time.Now()
 	ent := Entry{Profile: h.Profile, Method: r.Method, Path: r.URL.Path}
 	name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
