@@ -10,20 +10,19 @@ import (
 	"icaro/internal/autostart"
 	"icaro/internal/cli"
 	"icaro/internal/config"
-	"icaro/internal/update"
 )
 
 func init() { registerHost("", newServiceCmd) }
 
 // serviceManager describes the login service for this home.
 func serviceManager(opts *cli.Options, cfg *config.Config, exe string) (*autostart.Manager, error) {
-	userDir, err := os.UserHomeDir()
+	userDir, err := host.userHome()
 	if err != nil {
 		return nil, err
 	}
 	return &autostart.Manager{
 		GOOS: runtime.GOOS, UserDir: userDir, UID: os.Getuid(), Exe: exe, Args: opts.DaemonArgs(),
-		Home: cfg.Home, LogFile: cfg.Layout().DaemonLog(), Run: autostart.ExecRunner,
+		Home: cfg.Home, LogFile: cfg.Layout().DaemonLog(), Run: host.services,
 	}, nil
 }
 
@@ -37,7 +36,7 @@ func newServiceCmd(opts *cli.Options) *cobra.Command {
 		if err != nil {
 			return nil, err
 		}
-		exe, err := update.Executable()
+		exe, err := host.executable()
 		if err != nil {
 			return nil, err
 		}

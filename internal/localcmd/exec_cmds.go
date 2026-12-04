@@ -41,31 +41,23 @@ func execInSession(ctx context.Context, opts *cli.Options, info *apiclient.Sessi
 	if len(argv) == 0 {
 		argv = container.ShellCommand
 	}
-	tty := cli.IsTerminal(os.Stdin) && cli.IsTerminal(os.Stdout)
+	tty := host.isTerminal(os.Stdin) && host.isTerminal(os.Stdout)
 	args := container.ExecArgs(container.ExecOptions{
 		Container: info.ContainerID, User: info.User, Workdir: info.Workdir, TTY: tty, Interactive: true, Cmd: argv,
 	})
 	return runDockerCLI(ctx, cfg.Docker.Host, args)
 }
 
-// dockerEnv is the docker CLI's environment: environ, pointed at host
-// (config docker.host) when set, so the CLI reaches the same engine as
-// the daemon. A later DOCKER_HOST entry wins, and DOCKER_HOST overrides
-// the CLI's current context.
-func dockerEnv(environ []string, host string) []string {
-	if host == "" {
-		return environ
+// runDockerCLI runs the docker CLI attached to our stdio, against
+// dockerHost (config docker.host) when set so it reaches the same engine
+// as the daemon; "" keeps the user's environment. A later DOCKER_HOST
+// entry wins, and DOCKER_HOST overrides the CLI's current context.
+func runDockerCLI(ctx context.Context, dockerHost string, args []string) error {
+	var env []string
+	if dockerHost != "" {
+		env = []string{"DOCKER_HOST=" + dockerHost}
 	}
-	return append(append([]string{}, environ...), "DOCKER_HOST="+host)
-}
-
-// runDockerCLI runs the docker CLI against host ("" keeps the user's
-// environment) attached to our stdio.
-func runDockerCLI(ctx context.Context, host string, args []string) error {
-	c := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // argv built by container.ExecArgs
-	c.Env = dockerEnv(os.Environ(), host)
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := c.Run()
+	err := host.run(ctx, "docker", args, env)
 	if err == nil {
 		return nil
 	}
@@ -178,7 +170,7 @@ func newLoginCmd(opts *cli.Options) *cobra.Command {
 			if err := os.WriteFile(seccomp, []byte(sandbox.SeccompProfile()), 0o600); err != nil {
 				return err
 			}
-			dargs := loginArgs(info, seccomp, cli.IsTerminal(os.Stdin))
+			dargs := loginArgs(info, seccomp, host.isTerminal(os.Stdin))
 			fmt.Fprintf(cmd.ErrOrStderr(), "logging in %s; the seed lives in %s (never your host ~/.claude)\n", info.Profile, info.SeedDir)
 			return runDockerCLI(cmd.Context(), cfg.Docker.Host, dargs)
 		},
