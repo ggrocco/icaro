@@ -26,7 +26,7 @@ func newMemoryModelCmd(opts *cli.Options) *cobra.Command {
 			"with no network; GPU users can set memory.distill.endpoint to their own llama-server or Ollama instead.",
 	}
 	store := func() (distill.Store, string, error) {
-		cfg, err := opts.LoadConfig()
+		cfg, err := loadConfig(opts)
 		if err != nil {
 			return distill.Store{}, "", err
 		}

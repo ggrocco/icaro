@@ -35,7 +35,7 @@ func init() {
 // execInSession runs argv in the session container with TTY passthrough
 // and propagates the exit code.
 func execInSession(ctx context.Context, opts *cli.Options, info *apiclient.SessionExec, argv []string) error {
-	cfg, err := opts.LoadConfig()
+	cfg, err := loadConfig(opts)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func newLoginCmd(opts *cli.Options) *cobra.Command {
 			"While the login runs, new sessions of the profile wait and start when it ends.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}

@@ -32,7 +32,7 @@ func newSetupCmd(opts *cli.Options) *cobra.Command {
 		Long: "setup is idempotent: it shows a diff of every change and asks before applying it.\n" +
 			"Running it again changes nothing unless something is missing or you pass --update-images.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := opts.LoadConfig()
+			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
 			}

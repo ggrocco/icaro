@@ -79,7 +79,7 @@ func gitIn(t *testing.T, dir string, args ...string) {
 
 func layout(t *testing.T) *config.Config {
 	t.Helper()
-	cfg, err := (&cli.Options{}).LoadConfig()
+	cfg, err := loadConfig(&cli.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

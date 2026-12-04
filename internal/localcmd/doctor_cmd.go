@@ -18,7 +18,7 @@ func init() { registerHost("", newDoctorCmd) }
 // doctorChecks builds the check list without a daemon, so doctor works
 // when the daemon is down (its most important case).
 var doctorChecks = func(cmd *cobra.Command, opts *cli.Options) ([]doctor.Check, func(), error) {
-	cfg, err := opts.LoadConfig()
+	cfg, err := loadConfig(opts)
 	if err != nil {
 		return nil, nil, err
 	}

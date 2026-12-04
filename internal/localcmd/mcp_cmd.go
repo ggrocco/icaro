@@ -65,14 +65,11 @@ func newMCPCmd(opts *cli.Options) *cobra.Command {
 			if agent != "" {
 				header.Set(api.HeaderAgent, agent)
 			}
-			cfg, err := opts.LoadConfig()
+			cfg, err := opts.ClientConfig()
 			if err != nil {
 				return err
 			}
-			if cfg.Daemon.URL != "" {
-				if cfg.Daemon.Token == "" {
-					return errors.New("daemon.url is set but no token: set daemon.token or ICARO_DAEMON__TOKEN")
-				}
+			if cfg.Remote() {
 				header.Set("Authorization", "Bearer "+cfg.Daemon.Token)
 				return runBridge(ctx, &mcp.Bridge{Client: &http.Client{}, URL: cfg.Daemon.URL + "/mcp", Header: header})
 			}
