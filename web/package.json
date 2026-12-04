@@ -17,6 +17,7 @@
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
     "@lezer/highlight": "^1.2.5",
+    "@novnc/novnc": "^1.7.0",
     "@xyflow/react": "^12.12.1",
     "codemirror": "^6.0.2",
     "react": "^19.3.1",

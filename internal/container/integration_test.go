@@ -53,7 +53,7 @@ func testPids() int64 {
 }
 
 // checkRuntime asserts that container id runs on testRuntime: Docker
-// recorded it, and under gVisor the container sees gVisor's kernel.
+// recorded it, and under gVisor or Kata the container sees its own kernel.
 func checkRuntime(t *testing.T, id string) {
 	t.Helper()
 	if testRuntime == "" {
@@ -62,6 +62,14 @@ func checkRuntime(t *testing.T, id string) {
 	out, err := run(t, "inspect", "-f", "{{.HostConfig.Runtime}}", id)
 	if err != nil || strings.TrimSpace(out) != testRuntime {
 		t.Fatalf("runtime %q, want %q: %v", strings.TrimSpace(out), testRuntime, err)
+	}
+	if IsMicroVM(testRuntime) {
+		// A Kata guest boots its own kernel: its release is not the host's.
+		host, _ := exec.Command("uname", "-r").Output()
+		out, _ := run(t, "exec", id, "uname", "-r")
+		if strings.TrimSpace(out) == strings.TrimSpace(string(host)) {
+			t.Fatalf("not running in a microVM: guest kernel %q is the host's", strings.TrimSpace(out))
+		}
 	}
 	if testRuntime == "runsc" {
 		// gVisor's sentry logs "Starting gVisor..." at boot and reports

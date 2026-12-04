@@ -3,9 +3,12 @@ package memory
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -422,5 +425,34 @@ func TestServeSessionSocketErrors(t *testing.T) {
 	res, err := c.CallTool(ctx, ToolProvenance, map[string]any{"ident": "x"})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].Text, "unknown field") {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// TestSessionHandler: the relay's HTTP handler is scoped to the session
+// identity, whatever headers the request carries (ADR 0048).
+func TestSessionHandler(t *testing.T) {
+	e, st := sqliteEngine(t)
+	if _, err := e.SessionHandler(session.Identity{SessionID: "s"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	h, err := e.SessionHandler(session.Identity{SessionID: "s", ProjectID: "p", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) string {
+		r := httptest.NewRequest(http.MethodPost, "/mcp/", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Icaro-Project", "other")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_write","arguments":{"kind":"finding","title":"Relay works","body":"over http"}}}`)
+	if out := post(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_query","arguments":{"text":"relay"}}}`); !strings.Contains(out, "Relay works") {
+		t.Fatal(out)
+	}
+	// Written under the session's project, not the header's.
+	if mems, err := st.ListMemories(context.Background(), store.MemoryFilter{ProjectID: "p"}); err != nil || len(mems) != 1 {
+		t.Fatal(len(mems), err)
 	}
 }

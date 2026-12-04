@@ -111,3 +111,13 @@ type RunQuery struct {
 	Workflow, Status, Root string
 	Limit                  int
 }
+
+// Vault entry kinds (VaultInfo.Kind).
+const (
+	VaultLogin = "login"
+	VaultToken = "token"
+	VaultNote  = "note"
+)
+
+// VaultKinds are the vault entry kinds, in the order the daemon lists them.
+var VaultKinds = []string{VaultLogin, VaultToken, VaultNote}

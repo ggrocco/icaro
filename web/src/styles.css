@@ -650,6 +650,11 @@ tr.over td:first-child {
   background: var(--surface-2);
   white-space: nowrap;
 }
+.tag.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--warn-soft);
+}
 td.workflow-name {
   min-width: 220px;
 }
@@ -1613,4 +1618,17 @@ main.login {
 }
 .workflow-notes p:last-child {
   margin: 0;
+}
+
+/* Session desktop (ADR 0044): noVNC draws a canvas scaled to this box. */
+.desktop-screen {
+  height: min(75vh, 900px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.desktop-screen.in-control {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

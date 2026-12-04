@@ -154,13 +154,15 @@ linters:
           # call internal/service and its area packages (internal/service/*svc),
           # which hold the request rules and map domain errors; the API maps
           # the service's errors to statuses. It also mounts the MCP
-          # transport and serves the embedded web UI.
+          # transport, serves the desktop viewer's WebSocket (internal/wsock,
+          # ADR 0050) and serves the embedded web UI.
           files: ["**/internal/api/**", "!$test"]
           list-mode: strict
           allow:
             - $gostd
             - icaro/internal/service
             - icaro/internal/mcp
+            - icaro/internal/wsock
             - icaro/web
         wire-transport:
           # rest carries requests and errors with no knowledge of the daemon's types.
