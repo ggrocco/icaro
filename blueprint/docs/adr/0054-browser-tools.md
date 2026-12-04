@@ -46,7 +46,7 @@ The studied projects converge on one shape:
 ### The tools
 
 Tabs and pages:
-- `browser_tabs` lists the bot's tabs: id, title, origin.
+- `browser_tabs` lists the tabs of the calling thread: id, title, origin. A bot runs several threads at once ([ADR 0052](0052-bot-inbox-and-delegation.md)). Each thread sees and drives only the tabs it opened, and the daemon routes every tool call to the caller's thread from the delivery it runs.
 - `browser_open {url}` opens a new tab.
 - `browser_close {tab}` closes one.
 - `browser_navigate {tab, url | back | forward | reload}` moves a tab.

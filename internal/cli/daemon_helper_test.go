@@ -25,7 +25,23 @@ import (
 // runCLI reach it like a user's terminal would.
 func startDaemon(t *testing.T) string {
 	t.Helper()
+	return startDaemonWith(t, "")
+}
+
+// startDaemonWith starts the in-process daemon with yaml as its config
+// file (<home>/config/icaro.yaml), for settings the environment cannot
+// carry, such as lists.
+func startDaemonWith(t *testing.T, yaml string) string {
+	t.Helper()
 	home := daemonEnv(t)
+	if yaml != "" {
+		if err := os.MkdirAll(filepath.Join(home, "config"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "config", "icaro.yaml"), []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg := daemonConfig(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
