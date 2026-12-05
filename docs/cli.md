@@ -129,6 +129,109 @@ Compare chats that started with memory and chats that did not
 icaro assist stats
 ```
 
+## `icaro bot`
+
+A bot is a persistent agent identity (ADR 0051): a name, standing instructions, and a profile from
+bots.profiles that it runs under. Bots are off until the operator lists at least one profile there.
+Only people manage bots; no agent tool can create, change or delete one.
+
+Subcommands: `archive` `create` `edit` `ls` `pause` `resume` `rm` `show`
+
+## `icaro bot archive`
+
+Stop a bot for good and make it read-only; its history is kept
+
+```text
+icaro bot archive NAME
+```
+
+## `icaro bot create`
+
+Create a bot under a profile listed in bots.profiles
+
+```text
+icaro bot create NAME --profile P [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
+```
+
+```text
+      --description string         one line other bots and people see
+      --display-name string        name shown in the UI
+      --instructions string        standing instructions
+      --instructions-file string   read the standing instructions from FILE (- for stdin)
+      --profile string             profile the bot runs under (one of bots.profiles)
+```
+
+## `icaro bot edit`
+
+Change a bot's profile, display name, description or instructions (its name never changes)
+
+```text
+icaro bot edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
+```
+
+```text
+      --description string         one line other bots and people see
+      --display-name string        name shown in the UI
+      --instructions string        standing instructions (replaces them)
+      --instructions-file string   read the standing instructions from FILE (- for stdin)
+      --profile string             profile the bot runs under (one of bots.profiles)
+```
+
+## `icaro bot ls`
+
+List bots (archived ones with --all)
+
+```text
+icaro bot ls [flags]
+```
+
+Aliases: list
+
+```text
+      --all    include archived bots
+      --json   print JSON
+```
+
+## `icaro bot pause`
+
+Stop a bot claiming work; its queue is kept
+
+```text
+icaro bot pause NAME
+```
+
+## `icaro bot resume`
+
+Let a paused bot claim work again
+
+```text
+icaro bot resume NAME
+```
+
+## `icaro bot rm`
+
+Delete a bot
+
+```text
+icaro bot rm NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro bot show`
+
+Show a bot, with its instructions
+
+```text
+icaro bot show NAME [flags]
+```
+
+```text
+      --json   print JSON
+```
+
 ## `icaro claude`
 
 Run claude in an isolated session for the current repository

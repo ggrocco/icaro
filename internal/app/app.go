@@ -16,6 +16,7 @@ import (
 
 	"icaro/internal/api"
 	"icaro/internal/assist"
+	"icaro/internal/bots"
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
@@ -65,6 +66,7 @@ type App struct {
 	MCP      *mcp.Server     // host MCP server at /mcp; Phase 4 adds authoring tools
 	Assist   *assist.Service // the workflow assistant (ADR 0035)
 	Vault    *vault.Service  // passwords and tokens for agents (ADR 0049)
+	Bots     *bots.Manager   // persistent agent identities (ADR 0051)
 	// Workflows holds the workflow engine and the collaborators earlier
 	// wirers provide to it (see internal/app/workflows.go).
 	Workflows WorkflowWiring

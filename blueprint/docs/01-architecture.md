@@ -246,13 +246,13 @@ Exposing these tools *inside* agent containers, so a running agent can invoke or
 
 ## 11. Bots and computers
 
-*Proposed in [ADR 0051](adr/0051-bots.md) to [ADR 0056](adr/0056-computer-takeover.md). Nothing here is built yet. [Phases 22–24](04-roadmap.md#dependencies) implement it once the ADRs are accepted. It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
+*Decided in [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) (accepted) and proposed in [ADR 0053](adr/0053-computers.md) to [ADR 0056](adr/0056-computer-takeover.md). [Phase 22](phases/22-bots.md) is in progress; [Phases 23–24](04-roadmap.md#dependencies) follow once their ADRs are accepted. It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
 
 A **bot** is a persistent agent identity: a name, standing instructions, a conversation that continues across days, its own files and memory, and optionally its own **computer** with a browser. Bots sit beside coding sessions and reuse the same spine. A bot runs in a session of kind `bot`, which has no worktree facet.
 
 ```text
 bot (bots table: name, profile, instructions, computer, status)
-  ├── inbox        bot_messages + bot_deliveries; origin per message; one turn at a time (ADR 0052)
+  ├── inbox        threads (each its own CLI conversation) + messages + deliveries; origin per message (ADR 0052)
   ├── bot session  long-lived agent container under a listed profile; kept home layer; /workspace (ADR 0051)
   │     └── MCP: memory (scope bot:<id>), bot tools, browser tools, vault_list/vault_get, sign_in
   └── computer     its own container: desktop layers + Chrome, Kata where KVM works, own network

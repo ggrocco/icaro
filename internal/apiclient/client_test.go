@@ -185,6 +185,20 @@ func TestEndpoints(t *testing.T) {
 			return c.Do(ctx, "PATCH", "/x", map[string]int{"a": 1}, nil)
 		}, "PATCH", "/x", `{"a":1}`},
 		{"ListVault", func(ctx context.Context, c *Client) error { _, err := c.ListVault(ctx); return err }, "GET", "/api/v1/vault", ""},
+		{"ListBots", func(ctx context.Context, c *Client) error { _, err := c.ListBots(ctx, false); return err }, "GET", "/api/v1/bots", ""},
+		{"ListBotsAll", func(ctx context.Context, c *Client) error { _, err := c.ListBots(ctx, true); return err }, "GET", "/api/v1/bots?all=true", ""},
+		{"CreateBot", func(ctx context.Context, c *Client) error {
+			_, err := c.CreateBot(ctx, CreateBotRequest{Name: "billing", Profile: "claude", Instructions: "Be brief."})
+			return err
+		}, "POST", "/api/v1/bots", `{"name":"billing","profile":"claude","instructions":"Be brief."}`},
+		{"GetBot", func(ctx context.Context, c *Client) error { _, err := c.GetBot(ctx, "billing"); return err }, "GET", "/api/v1/bots/billing", ""},
+		{"UpdateBot", func(ctx context.Context, c *Client) error {
+			desc := "Invoices"
+			_, err := c.UpdateBot(ctx, "billing", UpdateBotRequest{Description: &desc})
+			return err
+		}, "PATCH", "/api/v1/bots/billing", `{"description":"Invoices"}`},
+		{"MoveBot", func(ctx context.Context, c *Client) error { _, err := c.MoveBot(ctx, "billing", BotPause); return err }, "POST", "/api/v1/bots/billing/pause", ""},
+		{"DeleteBot", func(ctx context.Context, c *Client) error { return c.DeleteBot(ctx, "billing") }, "DELETE", "/api/v1/bots/billing", ""},
 		{"SetVault", func(ctx context.Context, c *Client) error {
 			return c.SetVault(ctx, "a b", VaultEntry{Kind: "login", Fields: map[string]string{"password": "p"}})
 		}, "PUT", "/api/v1/vault/a%20b", `{"kind":"login","fields":{"password":"p"}}`},

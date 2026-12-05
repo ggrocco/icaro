@@ -112,6 +112,13 @@ type RunQuery struct {
 	Limit                  int
 }
 
+// Bot statuses (Bot.Status).
+const (
+	BotActive   = "active"
+	BotPaused   = "paused"
+	BotArchived = "archived"
+)
+
 // Vault entry kinds (VaultInfo.Kind).
 const (
 	VaultLogin = "login"
