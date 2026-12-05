@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"icaro/internal/service"
-	"icaro/internal/store"
 )
 
 // Trusted loopback UI (ADR 0034). With daemon.ui_trust_loopback the UI
@@ -26,7 +25,7 @@ import (
 
 // LoopbackPrincipal is who a trusted loopback UI request acts as: the
 // local user, with the same scope as the Unix socket.
-var LoopbackPrincipal = &store.APIToken{ID: "loopback", Name: "local", Scope: store.ScopeAdmin}
+var LoopbackPrincipal = &service.Token{ID: "loopback", Name: "local", Scope: service.ScopeAdmin}
 
 // TrustLoopbackConnContext marks connections from a loopback peer as
 // trusted UI connections; use it as the UI listener's ConnContext when

@@ -185,9 +185,19 @@ func TestSessionSpine(t *testing.T) {
 
 	// Memory: a handoff written over the session socket is recovered by a
 	// host CLI in the same repository (same project scope).
-	sock := filepath.Join(h.home, "run", "sessions", s.ID, "mcp.sock")
-	mcpPost(t, sock, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"1"}}}`)
-	mcpPost(t, sock, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_write","arguments":{"kind":"handoff","title":"spine handoff","body":"v2 is live"}}}`)
+	write := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_write","arguments":{"kind":"handoff","title":"spine handoff","body":"v2 is live"}}}`
+	if container.IsMicroVM(rt) {
+		// A microVM session has no socket (ADR 0048): from inside the
+		// guest, post to the egress relay with the session's token file.
+		out := h.icaro(ctx, "sh", s.ID, "--", "sh", "-c", `test -e /icaro/mcp.sock && echo SOCKET; wget -Y off -q -O- --header "Authorization: Bearer $(cat /icaro/mcp.token)" --header "Content-Type: application/json" --post-data '`+write+`' http://icaro-egress:3129/mcp/`)
+		if strings.Contains(out, "SOCKET") || !strings.Contains(out, `"result"`) {
+			t.Fatalf("memory over the relay: %s", out)
+		}
+	} else {
+		sock := filepath.Join(h.home, "run", "sessions", s.ID, "mcp.sock")
+		mcpPost(t, sock, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"1"}}}`)
+		mcpPost(t, sock, write)
+	}
 
 	cmd := exec.Command(h.bin, "mcp") //nolint:gosec // test binary
 	cmd.Dir, cmd.Env = h.repo, h.env

@@ -300,7 +300,63 @@ export interface Me {
   local?: boolean;
 }
 
+// Vault (ADR 0049): entries are listed without their values, which only
+// agents of granted sessions can read; every access is audited.
+export interface VaultGrant {
+  profile: string;
+  project?: string;
+  created_at: string;
+  created_by?: string;
+}
+
+export interface VaultEntry {
+  name: string;
+  kind: string;
+  url?: string;
+  fields: string[];
+  grants?: VaultGrant[];
+  created_at: string;
+  updated_at: string;
+  created_by?: string;
+}
+
+export interface VaultAuditRow {
+  id: string;
+  at: string;
+  action: string;
+  entry?: string;
+  field?: string;
+  principal?: string;
+  session_id?: string;
+  profile?: string;
+  project?: string;
+  outcome: string;
+  reason?: string;
+}
+
+export interface VaultAuditQuery {
+  entry?: string;
+  session?: string;
+  action?: string;
+  limit?: number;
+}
+
+const query = (q: Record<string, string | number | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+  const s = p.toString();
+  return s ? "?" + s : "";
+};
+
+// desktopURL is the WebSocket of a session's desktop (ADR 0050).
+export const desktopURL = (id: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
+  `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/api/v1/sessions/${encodeURIComponent(id)}/desktop`;
+
 export const api = {
+  vault: () => request<{ entries: VaultEntry[] }>("GET", "/api/v1/vault").then((r) => r.entries ?? []),
+  vaultAudit: (q: VaultAuditQuery = {}) =>
+    request<{ audit: VaultAuditRow[] }>("GET", "/api/v1/vault/audit" + query({ ...q })).then((r) => r.audit ?? []),
+
   me: () => request<Me>("GET", "/api/v1/ui/me"),
   login: (token: string) => request<Me>("POST", "/api/v1/ui/login", { token }),
   logout: () => request<void>("POST", "/api/v1/ui/logout"),

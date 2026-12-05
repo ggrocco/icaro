@@ -1,0 +1,118 @@
+# Phase 23 — Computers, browser tools and takeover
+
+**Objective:** a bot can have its own isolated computer: a desktop and browser in a separate hardened container, in a microVM where KVM exists, with its own network and address-guarded egress. Agents drive it only through daemon browser tools, and people watch it and take control through a lease the daemon enforces. Proposed in [ADR 0053](../adr/0053-computers.md), [ADR 0054](../adr/0054-browser-tools.md) and [ADR 0056](../adr/0056-computer-takeover.md). It reuses the desktop layers, viewer and relay of [Phase 20](20-browser-microvm.md).
+
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs:
+
+- ADRs 0053, 0054 and 0056 **accepted**, with their open questions settled:
+  - the `*` egress default;
+  - computers for coding sessions;
+  - moving session desktops to computers;
+  - snapshot images;
+  - a batch tool;
+  - viewing scope;
+  - unanswered handoffs.
+
+  A change to any of them is made in the ADR first, then here.
+- [Phase 22](22-bots.md) done, and Phase 20's browser image, desktop viewer and Kata runtime built (spike S14 passed for Kata).
+- The **resolved-address guard** shared with the integration executor is in the agent egress proxy: refuse a host if any answer is in a blocked range, dial the checked address, and apply a port policy.
+- Spike **S15** passed.
+
+## Spike S15 — a computer under Ícaro's baseline
+
+Run before any other deliverable, on the reference Linux machine (with KVM) and on Docker Desktop for macOS.
+
+- [ ] Build the computer image from the agent-browser image's desktop and browser layers: Chrome or Chromium, Xvfb, openbox, x11vnc, fonts, `tini`, the static `icaro` binary and the policy file. No agent CLIs, Node.js, Playwright or xterm.
+- [ ] Start it under the full baseline with `--no-sandbox`, on each runtime: Kata, runsc and runc. Record:
+  - start time to the first page;
+  - resident memory with 1 and with 5 tabs;
+  - `/dev/shm` use;
+  - crashes over a 30-minute browsing script.
+
+  The proposed pass criteria:
+  - first page in under 5 s;
+  - under 1.5 GiB with 5 typical tabs;
+  - no crash in the script.
+
+  A runtime that fails is not a computer default (ADR 0053, invariant 3).
+- [ ] Drive Chrome through `docker exec -i … icaro computer-bridge` to the supervisor holding `--remote-debugging-pipe`, on each runtime. Measure the round-trip time of a CDP call. Check that the agent-browser image's CDP-on-port mode is absent.
+- [ ] Check the proxy guard from inside the computer. These must all fail:
+  - a name resolving to 127.0.0.1, 169.254.169.254, 10/8 and the Docker bridge;
+  - a rebinding name;
+  - QUIC and WebRTC UDP;
+  - a non-443 port.
+
+## Deliverables
+
+- [ ] **Computer image.** `images/computer`, built, signed (cosign), with SBOM and provenance in the release workflow beside the agent images. A computer uses the digest pinned when it is created. The policy file disables the password manager, autofill, sync, extensions, the DevTools UI and printing, blocks the non-web schemes, and makes WebAuthn fail.
+- [ ] **Supervisor and bridge.**
+  - `icaro computer-host`, under `tini`, starts Xvfb (`-nolisten tcp`), openbox, x11vnc (loopback, `-nosel`) and Chrome with the ADR 0053 flags, holds the DevTools pipe, and serves a `0600` Unix socket.
+  - `icaro computer-bridge` relays length-prefixed frames over stdio.
+  - Per-tab state (a clean URL, `fenced`) is saved and reopened after a crash.
+- [ ] **Computer profiles and lifecycle.**
+  - `computers.max_active`, `computers.idle_timeout`, `computers.handoff_timeout` and `computers.profiles.<name>` (egress, runtime, resolution, shm_mb, limits).
+  - The runtime defaults to Kata where its doctor check passes, else runsc where registered; runc only when set.
+  - A per-bot internal network and egress proxy with the address guard and the port policy. `*` is accepted in computer profiles only; `private:` entries are explicit.
+  - Lazy start, idle stop and startup reconciliation.
+  - `icaro bot computer reset <bot> --yes`.
+- [ ] **Files.** Downloads land in the bot's `downloads/` and are copied into `/workspace/downloads/` by a guarded copy. Uploads are staged from `/workspace`.
+- [ ] **CDP client.** `internal/computer/cdp`: framed JSON over the bridge, with only the methods ADR 0054 lists, and a fuzz target for its message decoder (`FuzzDecode`).
+- [ ] **Browser tools** on the bot MCP socket, as listed in ADR 0054:
+  - snapshots with revisioned references, caps, diffs, challenge detection and URL redaction;
+  - trusted input with actionability and hit-test checks;
+  - typing that refuses password, code and card fields;
+  - settling;
+  - tool timeouts;
+  - per-tab queues owned by the computer's goroutine;
+  - holds at the dispatch layer;
+  - fencing;
+  - the untrusted-data envelope.
+- [ ] **Browser log.** `~/.icaro/bots/<id>/browser.log`, append-only and redacted as written, shown beside the bot's conversation.
+- [ ] **Viewer and control.**
+  - `GET /api/v1/bots/{bot}/computer/desktop` reuses Phase 20's WebSocket bridge and noVNC page.
+  - The relay gains the RFB client-message filter: handshake and message parsing; key, pointer and clipboard events dropped without the lease; unknown types close the connection. It has a fuzz target, `FuzzRFBClient`. Session desktops use it too, so their **Take control** becomes a lease request.
+  - Viewers are closed and refused during a protected entry, and while the capture scan finds a registered value.
+- [ ] **Takeover.**
+  - The `computer_takeovers` lease, taken by compare-and-set and bound to its viewer connection.
+  - `browser_handoff`, which ends the delivery as `waiting`.
+  - Take control, return and cancel.
+  - Agent tools refused while held, and references invalidated on return.
+  - The resume delivery with fixed text.
+  - Expiry, and release on disconnect.
+  - Audit of lease starts and ends.
+- [ ] **UI.** The computer panel on the Bots page (tabs, viewer, Take control, the browser log), takeover cards in the conversation, and desktop-app notifications for handoffs.
+- [ ] **Doctor checks:**
+  - a computer profile on runc where Kata or runsc would work;
+  - a computer image digest that is not verifiable;
+  - a computer profile with `*` egress, reported as information.
+- [ ] **Docs.**
+  - `docs/computers.md`, with links from `docs/browser.md`.
+  - [Architecture §11](../01-architecture.md#11-bots-and-computers).
+  - [Security](../03-security.md): threats and computer policies.
+  - The README and screenshots.
+  - ADRs 0053, 0054 and 0056 marked Accepted, ADR 0050's amendment, and the decision index.
+
+## Acceptance criteria
+
+- [ ] From inside a computer, the bot's agent container, other computers, the daemon, previews, loopback, the LAN and the metadata address are unreachable. A test probes each. Only the listed public hosts are reachable, on 443 and 80.
+- [ ] The computer has no listening TCP socket other than x11vnc on its loopback, which a test lists. The agent container has no route to the computer, and no CDP endpoint is reachable from anywhere but the supervisor's pipe.
+- [ ] Two bots signed in to the same site hold separate sessions. Signing out in one leaves the other signed in.
+- [ ] A bot completes a scripted task on a fixture website served on a test network through a `private:` entry: open, search, paginate, download a file, upload a file. The download arrives in `/workspace/downloads/`, and the browser log records each step.
+- [ ] A click on an element covered by an overlay fails with `covered`. `browser_type` into a password field is refused. A stale reference after navigation fails clearly.
+- [ ] Snapshot text never contains a password field's value, and query parameters named like secrets are redacted.
+- [ ] Killing the computer mid-click marks the tab `fenced` and the action `uncertain`. After a restart, the tab is not reopened automatically.
+- [ ] A bot's `browser_handoff` ends its delivery as `waiting`. While a person holds the lease, every agent tool on the computer is refused. Returning queues the resume delivery, and the bot continues from a fresh snapshot.
+- [ ] A viewer without the lease sends key and pointer events that never reach x11vnc. This is checked against a recording x11vnc stand-in, for computers and for session desktops. A second person cannot take an active lease.
+- [ ] On Linux, the computer integration suite runs on Kata in the `kata` CI job and on runsc in the `gvisor` job. The default-runtime suite runs in the `integration` job.
+- [ ] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets. Exceptions for the Docker-backed computer adapter follow the container adapter's precedent.
+
+## Where it lives
+
+- **Image:** `images/computer/`; release wiring in `.github/workflows/release.yml`.
+- **Supervisor and bridge:** `internal/computer/host` (a static subcommand of `icaro`), with the command registered as the other in-image commands are.
+- **Daemon side:**
+  - `internal/computer`: lifecycle, tools, holds, the log, the lease;
+  - `internal/computer/cdp`;
+  - container wiring in `internal/container`: computer networks and proxies;
+  - the address guard, in a shared package used by `internal/integration` and `internal/container/egressproxy`.
+- **Viewer filter:** next to the desktop relay in the service layer (`internal/service/desktopsvc`), with the API route in `internal/api`; `web/` for the UI.

@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"icaro/internal/container"
+	"icaro/internal/creds"
 	"icaro/internal/crypto"
 	"icaro/internal/inject"
 	"icaro/internal/store"
@@ -25,19 +27,64 @@ import (
 // for its container: base URLs on the proxy's relay and the token as the
 // API key. A profile without inject gets nothing.
 func (m *Manager) injectEnv(ctx context.Context, row *store.SessionRow, providers map[string]string, att container.Attachment) ([]string, error) {
-	if len(providers) == 0 {
-		return nil, nil
+	env, _, err := m.sessionToken(ctx, row, providers, att, false)
+	return env, err
+}
+
+// sessionToken issues the session's capability token when it injects
+// credentials or reaches its MCP server over the relay (relay, a microVM
+// session: ADR 0048), and returns the provider variables and the token.
+// One token serves both; issuing replaces the previous one.
+func (m *Manager) sessionToken(ctx context.Context, row *store.SessionRow, providers map[string]string, att container.Attachment, relay bool) ([]string, string, error) {
+	if len(providers) == 0 && !relay {
+		return nil, "", nil
 	}
 	if att.Inject == "" {
-		return nil, fmt.Errorf("profile %s injects credentials but its egress proxy has no injection relay", row.Profile)
+		if relay {
+			return nil, "", fmt.Errorf("profile %s runs in a microVM but its egress proxy has no relay for the session's MCP server", row.Profile)
+		}
+		return nil, "", fmt.Errorf("profile %s injects credentials but its egress proxy has no injection relay", row.Profile)
 	}
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw) // never fails (crypto/rand)
 	token := inject.TokenPrefix + row.ID + "." + base64.RawURLEncoding.EncodeToString(raw)
 	if err := m.o.Store.PutInjectToken(ctx, row.ID, crypto.HashToken(token)); err != nil {
-		return nil, fmt.Errorf("injection token: %w", err)
+		return nil, "", fmt.Errorf("injection token: %w", err)
 	}
-	return inject.Env(att.Inject, providers, token), nil
+	if len(providers) == 0 {
+		return nil, token, nil
+	}
+	return inject.Env(att.Inject, providers, token), token, nil
+}
+
+// relayMCP reports whether a session reaches its MCP server over the
+// egress relay instead of a Unix socket: an agent session with memory on
+// a microVM runtime, where a socket cannot cross virtiofs (ADR 0048).
+func (m *Manager) relayMCP(row *store.SessionRow) bool {
+	return row.Kind == KindAgent && m.o.Memory != nil && container.IsMicroVM(m.o.Config.Profiles[row.Profile].Runtime)
+}
+
+// mcpTokenFile is the host path of a relay session's token, mounted at
+// creds.MCPTokenFile.
+func (m *Manager) mcpTokenFile(id string) string { return filepath.Join(m.icaroDir(id), "mcp.token") }
+
+// MCPIdentity is the MCP scope of a session that reaches its MCP server
+// over the relay; the relay has already authorized its token
+// (inject.MCPSessions). Any other session is refused.
+func (m *Manager) MCPIdentity(ctx context.Context, id string) (Identity, error) {
+	row, err := m.o.Store.GetSession(ctx, id)
+	if err != nil {
+		return Identity{}, err
+	}
+	if !m.relayMCP(row) {
+		return Identity{}, invalid("session %s does not reach its MCP server over the relay", id)
+	}
+	proj, err := m.o.Store.GetProject(ctx, row.ProjectID)
+	if err != nil {
+		return Identity{}, fmt.Errorf("project: %w", err)
+	}
+	agent, _ := creds.LookupAgent(m.o.Config.Profiles[row.Profile].Agent)
+	return m.identity(row, proj, agent.Name), nil
 }
 
 // revokeInject forgets a session's token; the session-status check in

@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"icaro/internal/apiclient/rest"
-	"icaro/internal/config"
+	"icaro/internal/apiclient"
+	"icaro/internal/clientconfig"
 	"icaro/internal/daemon"
 	"icaro/internal/paths"
 )
@@ -35,7 +35,7 @@ type Options struct {
 // API as the CLI and, when none answers, starts `icaro serve` the way the
 // CLI does. The daemon's lock keeps that to one daemon, whoever starts it.
 type Daemon struct {
-	Client *rest.Client
+	Client *apiclient.Client
 	Layout paths.Layout
 	// Remote is set when daemon.url points at a TCP daemon, which the app
 	// reaches but never starts.
@@ -47,21 +47,11 @@ type Daemon struct {
 	ping  func(ctx context.Context, l paths.Layout) error
 }
 
-// Open resolves the configuration like the CLI does and returns a handle;
+// Open resolves the client settings like the CLI does and returns a handle;
 // it does not contact or start the daemon.
 func Open(o Options) (*Daemon, error) {
-	if o.Home != "" {
-		// The home flag also decides where the default config file lives.
-		_ = os.Setenv(paths.RootEnv, o.Home)
-	}
-	cfg, err := config.Load(o.ConfigPath)
+	cfg, err := clientconfig.Open(o.ConfigPath, o.Home)
 	if err != nil {
-		return nil, err
-	}
-	if o.Home != "" {
-		cfg.Home = o.Home
-	}
-	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	d := &Daemon{Layout: cfg.Layout(), icaro: o.Icaro, start: daemon.StartProgram, ping: daemon.Ping}
@@ -71,15 +61,12 @@ func Open(o Options) (*Daemon, error) {
 	if o.Home != "" {
 		d.args = append(d.args, "--home", o.Home)
 	}
-	if cfg.Daemon.URL != "" {
-		if cfg.Daemon.Token == "" {
-			return nil, errors.New("daemon.url is set but no token: set daemon.token or ICARO_DAEMON__TOKEN")
-		}
+	if cfg.Remote() {
 		d.Remote = true
-		d.Client = rest.New(cfg.Daemon.URL, cfg.Daemon.Token)
+		d.Client = apiclient.New(cfg.Daemon.URL, cfg.Daemon.Token)
 		return d, nil
 	}
-	d.Client = rest.NewWithHTTP(daemon.SocketBaseURL, "", daemon.HTTPClient(d.Layout, 30*time.Second))
+	d.Client = apiclient.NewWithHTTP(daemon.SocketBaseURL, "", daemon.HTTPClient(d.Layout, 30*time.Second))
 	return d, nil
 }
 

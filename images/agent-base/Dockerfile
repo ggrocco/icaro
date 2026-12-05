@@ -3,7 +3,7 @@
 # - non-root user `icaro` (uid 1000); sessions run as the host uid:gid and
 #   HOME=/home/icaro is the profile home mounted by the daemon
 # - asdf for per-profile runtimes, materialized at setup
-# - optional agent CLIs (Claude Code, Codex) via npm
+# - optional agent CLIs (Claude Code, Codex, Gemini CLI) via npm
 # - the static icaro binary for internal commands (`icaro mcp --socket`,
 #   `icaro egress-proxy`)
 # - never any credentials
@@ -16,8 +16,9 @@
 # To move one by hand:
 #   base   docker buildx imagetools inspect debian:trixie-slim  (the index digest)
 #   node   https://nodejs.org/dist/<version>/SHASUMS256.txt     (linux-x64 / linux-arm64 .tar.xz)
-#   agents npm view @anthropic-ai/claude-code version; npm view @openai/codex version
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+#   agents npm view @anthropic-ai/claude-code version; npm view @openai/codex version;
+#          npm view @google/gemini-cli version
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # asdf ships one static binary per architecture; the release only publishes
 # md5 files, so the SHA-256 of each tarball is pinned here.
@@ -29,8 +30,9 @@ ARG NODE_SHA256_AMD64=6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa7
 ARG NODE_SHA256_ARM64=dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e
 ARG CLAUDE_CODE_VERSION=2.1.310
 ARG CODEX_VERSION=0.164.0
+ARG GEMINI_CLI_VERSION=0.72.0
 # Exact name@version specs; empty installs no agent CLI.
-ARG INSTALL_AGENTS="@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION}"
+ARG INSTALL_AGENTS="@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} @google/gemini-cli@${GEMINI_CLI_VERSION}"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \

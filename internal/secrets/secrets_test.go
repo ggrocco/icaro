@@ -95,3 +95,20 @@ func TestSecretsLifecycle(t *testing.T) {
 		t.Fatal("a stored top-level wildcard must match nothing")
 	}
 }
+
+func TestRedactionSources(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.Set(ctx, "a", "secret-a-value", nil); err != nil {
+		t.Fatal(err)
+	}
+	s.AddRedactionSource(func(context.Context) ([]string, error) { return []string{"vault-value"}, nil })
+	vals, err := s.Values(ctx)
+	if err != nil || len(vals) != 2 || vals[1] != "vault-value" {
+		t.Fatalf("values: %v %v", vals, err)
+	}
+	s.AddRedactionSource(func(context.Context) ([]string, error) { return nil, errors.New("down") })
+	if vals, err := s.Values(ctx); err == nil || len(vals) != 2 {
+		t.Fatalf("a failing source reports its error and keeps the rest: %v %v", vals, err)
+	}
+}

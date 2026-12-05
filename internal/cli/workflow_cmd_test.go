@@ -88,7 +88,6 @@ func TestWorkflowLifecycle(t *testing.T) {
 	mustCLI(t, "workflow", "apply", file)
 	mustCLI(t, "workflow", "delete", "hello", "--yes")
 	failCLI(t, "", "workflow", "delete", "hello", "--yes")
-	wantCLI(t, []string{"schema"}, `"$schema"`)
 }
 
 func TestRunAndRunsCommands(t *testing.T) {

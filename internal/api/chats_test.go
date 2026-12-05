@@ -17,6 +17,7 @@ import (
 	"icaro/internal/assist"
 	"icaro/internal/crypto"
 	"icaro/internal/service"
+	"icaro/internal/service/chatsvc"
 	"icaro/internal/store"
 	"icaro/internal/workflow/events"
 )
@@ -154,7 +155,7 @@ func newChatFixture(t *testing.T) *chatFixture {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
 	f := &chatFixture{t: t, chats: &fakeChats{calls: make(chan string, 16), lines: make(chan []assist.LogLine, 16)}, bus: events.New(ctx), cancel: cancel}
-	RegisterChats(s, f.chats, f.bus)
+	RegisterChats(s, chatsvc.New(f.chats, f.bus))
 	f.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(f.srv.Close)
 	for _, tok := range []struct {
@@ -279,7 +280,7 @@ func TestChatErrors(t *testing.T) {
 }
 
 func TestChatDecideAnonymous(t *testing.T) {
-	h := &chatHandlers{c: &fakeChats{calls: make(chan string, 1)}}
+	h := &chatHandlers{cs: chatsvc.New(&fakeChats{calls: make(chan string, 1)}, nil)}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/", nil)
 	req.SetPathValue("id", "c1")

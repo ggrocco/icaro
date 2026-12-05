@@ -8,6 +8,8 @@ import { Hosts } from "./pages/Hosts";
 import { Deliveries, Integrations, ManifestEditor } from "./pages/Integrations";
 import { RunDetail } from "./pages/RunDetail";
 import { Usage } from "./pages/Usage";
+import { Vault } from "./pages/Vault";
+import { SessionDesktop } from "./components/lazy";
 import { RunTable, WorkflowDetail } from "./pages/WorkflowDetail";
 import { Workflows } from "./pages/Workflows";
 import { href, useRoute } from "./router";
@@ -35,6 +37,7 @@ function Shell({ me }: { me: Me }) {
     ["deliveries", "Deliveries", "deliveries"],
     ["integrations", "Integrations", "integrations"],
     ["hosts", "Hosts", "hosts"],
+    ["vault", "Vault", "vault"],
     ["usage", "Usage", "usage"],
   ];
   return (
@@ -100,7 +103,10 @@ function Shell({ me }: { me: Me }) {
         {section === "integrations" && a && <ManifestEditor name={a} />}
         {section === "hosts" && <Hosts />}
         {section === "usage" && <Usage since={a} />}
-        {!["workflows", "new", "assistant", "runs", "deliveries", "integrations", "hosts", "usage"].includes(section) && <p>Page not found.</p>}
+        {section === "vault" && <Vault />}
+        {section === "sessions" && a && b === "desktop" && <SessionDesktop key={a} id={a} />}
+        {!["workflows", "new", "assistant", "runs", "deliveries", "integrations", "hosts", "vault", "usage"].includes(section) &&
+          !(section === "sessions" && a && b === "desktop") && <p>Page not found.</p>}
       </main>
     </div>
   );

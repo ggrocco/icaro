@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"icaro/internal/paths"
@@ -197,6 +199,8 @@ func StartProgram(ctx context.Context, l paths.Layout, exe string, extraArgs []s
 		return err
 	}
 	defer func() { _ = logf.Close() }()
+	// Where this start's output begins, to quote it if the daemon exits.
+	start, _ := logf.Seek(0, io.SeekEnd)
 	args := append(append([]string{}, extraArgs...), "serve")
 	cmd := exec.Command(exe, args...) //nolint:gosec // our own binary (re-exec, or the one bundled with the app)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = logf, logf, nil
@@ -218,6 +222,9 @@ func StartProgram(ctx context.Context, l paths.Layout, exe string, extraArgs []s
 			if Ping(ctx, l) == nil {
 				return nil
 			}
+			if why := lastLines(l.DaemonLog(), start, 3); why != "" {
+				return fmt.Errorf("daemon exited during startup (%v): %s; see %s", err, why, l.DaemonLog())
+			}
 			return fmt.Errorf("daemon exited during startup (%v); see %s", err, l.DaemonLog())
 		case <-ctx.Done():
 			return ctx.Err()
@@ -225,6 +232,36 @@ func StartProgram(ctx context.Context, l paths.Layout, exe string, extraArgs []s
 		}
 	}
 	return fmt.Errorf("daemon did not become ready within %s; see %s", wait, l.DaemonLog())
+}
+
+// lastLines returns up to n of the last non-empty lines written to the
+// file at or after offset, joined with "; ": why a daemon that clients
+// started refused to run (a setting it rejects, a held lock), which only
+// it validates (ADR 0047). It reads at most the last 4 KiB.
+func lastLines(path string, offset int64, n int) string {
+	f, err := os.Open(path) //nolint:gosec // the daemon's own log
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	const window = 4 << 10
+	if fi, err := f.Stat(); err == nil && fi.Size()-offset > window {
+		offset = fi.Size() - window
+	}
+	b, err := io.ReadAll(io.NewSectionReader(f, offset, window))
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "; ")
 }
 
 // EnsureRunning returns nil when a daemon answers, starting one otherwise.

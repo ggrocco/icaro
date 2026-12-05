@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { diffLines } from "./diff";
 import { layout, shortLabel, stepSummary, stepsFromSpec } from "./graph";
 import { stepIssues } from "./components/FormEditor";
+import { loadCollapsed, saveCollapsed } from "./prefs";
 import { canonicalJSON, parse, pointerToPath, rangeFor, setIn } from "./yamldoc";
 import { pathAtLine, propertiesAt } from "./schema";
 import { triggerFields } from "./pages/WorkflowDetail";
@@ -132,6 +133,37 @@ describe("stepIssues", () => {
     expect(stepIssues(issues, 1)).toBe(2);
     expect(stepIssues(issues, 10)).toBe(1);
     expect(stepIssues(issues, 0)).toBe(0);
+  });
+});
+
+describe("prefs", () => {
+  const fake = () => {
+    const m = new Map<string, string>();
+    return { m, store: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) } };
+  };
+  it("round-trips collapsed step ids per workflow", () => {
+    const { m, store } = fake();
+    saveCollapsed("deploy", ["b", "a", "a"], store);
+    expect(m.get("icaro.editor.collapsed.deploy")).toBe('["a","b"]');
+    expect([...loadCollapsed("deploy", store)]).toEqual(["a", "b"]);
+    expect(loadCollapsed("other", store).size).toBe(0);
+    saveCollapsed("deploy", [], store);
+    expect(m.has("icaro.editor.collapsed.deploy")).toBe(false);
+  });
+  it("finds nothing in corrupt, foreign or missing storage", () => {
+    const { m, store } = fake();
+    m.set("icaro.editor.collapsed.x", "{not json");
+    expect(loadCollapsed("x", store).size).toBe(0);
+    m.set("icaro.editor.collapsed.x", '{"a":1}');
+    expect(loadCollapsed("x", store).size).toBe(0);
+    m.set("icaro.editor.collapsed.x", '["a",2,null]');
+    expect([...loadCollapsed("x", store)]).toEqual(["a"]);
+    expect(loadCollapsed("x", undefined).size).toBe(0);
+  });
+  it("drops a write that storage refuses", () => {
+    const store = { getItem: () => null, setItem: () => { throw new Error("quota"); }, removeItem: () => { throw new Error("blocked"); } };
+    expect(() => saveCollapsed("x", ["a"], store)).not.toThrow();
+    expect(() => saveCollapsed("x", [], store)).not.toThrow();
   });
 });
 

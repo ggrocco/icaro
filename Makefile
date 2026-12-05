@@ -106,3 +106,11 @@ AGENT_ARCH  ?= $(shell go env GOARCH)
 image-agent:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(AGENT_ARCH) go build -ldflags '$(LDFLAGS)' -o bin/icaro-linux ./cmd/icaro
 	docker build -f images/agent-base/Dockerfile -t $(AGENT_IMAGE) .
+
+BROWSER_IMAGE ?= ghcr.io/ggrocco/icaro-agent-browser:$(VERSION)
+
+# The browser image (ADR 0044) builds on the agent base image; run
+# image-agent first, or pass AGENT_IMAGE=<a published base image>.
+.PHONY: image-browser
+image-browser:
+	docker build -f images/agent-browser/Dockerfile --build-arg BASE_IMAGE=$(AGENT_IMAGE) -t $(BROWSER_IMAGE) .

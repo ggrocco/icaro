@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"icaro/internal/creds"
+	"icaro/internal/service/sessionsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -98,7 +99,7 @@ func TestProfileLoginRoute(t *testing.T) {
 	t.Parallel()
 	f := newFull(t)
 	code, body := f.call("POST", "/api/v1/profiles/claude/login", nil)
-	var li LoginInfo
+	var li sessionsvc.LoginInfo
 	_ = json.Unmarshal([]byte(body), &li)
 	homes := &creds.Homes{Layout: f.cfg.Layout()}
 	if code != 200 || li.Image == "" || !strings.HasSuffix(li.Image, "@sha256:abc") || li.SeedDir != homes.SeedDir("claude") ||
@@ -142,20 +143,20 @@ func TestProfileLoginRoute(t *testing.T) {
 func TestProfileLoginDependencyFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		deps func(d *SessionDeps)
+		deps func(d *sessionsvc.Deps)
 	}{
-		{"image", func(d *SessionDeps) { d.Images = fakeImages{err: errBoom} }},
-		{"egress", func(d *SessionDeps) { d.Egress = fakeEgress{err: errBoom} }},
+		{"image", func(d *sessionsvc.Deps) { d.Images = fakeImages{err: errBoom} }},
+		{"egress", func(d *sessionsvc.Deps) { d.Egress = fakeEgress{err: errBoom} }},
 		// The seed directory cannot be created under a regular file.
-		{"seed", func(d *SessionDeps) { d.Homes = &creds.Homes{Layout: blockedLayout(t)} }},
+		{"seed", func(d *sessionsvc.Deps) { d.Homes = &creds.Homes{Layout: blockedLayout(t)} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFull(t)
-			d := SessionDeps{Egress: fakeEgress{}, Images: fakeImages{}, Homes: &creds.Homes{Layout: f.cfg.Layout()}, Config: f.cfg}
+			d := sessionsvc.Deps{Egress: fakeEgress{}, Images: fakeImages{}, Homes: &creds.Homes{Layout: f.cfg.Layout()}, Config: f.cfg}
 			tc.deps(&d)
 			s := New(f.svc, quietLog())
-			s.RegisterSessions(d)
+			s.RegisterSessions(sessionsvc.New(d), nil)
 			c := serveUnix(t, s.Handler())
 			code, body := doReq(t, c, "POST", "http://icaro/api/v1/profiles/claude/login", nil, nil)
 			if code != 500 || errBody(t, body).Error != "internal error" {
