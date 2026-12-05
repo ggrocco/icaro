@@ -290,7 +290,7 @@ func TestBotIdleStop(t *testing.T) {
 	// A running turn keeps the bot up.
 	turn := make(chan error, 1)
 	go func() {
-		_, err := e.m.RunTurn(ctx, s.ID, TurnRequest{Cmd: []string{"claude", "block"}}, io.Discard)
+		_, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "t1", Cmd: []string{"claude", "block"}}, io.Discard)
 		turn <- err
 	}()
 	<-fx.execs
@@ -316,7 +316,7 @@ func TestBotIdleStop(t *testing.T) {
 	if e.m.claimIdle(s.ID, 0) != nil {
 		t.Fatal("claimed twice")
 	}
-	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{Cmd: []string{"claude"}}, io.Discard); !errors.Is(err, ErrBotStopping) {
+	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "t2", Cmd: []string{"claude"}}, io.Discard); !errors.Is(err, ErrBotStopping) {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -625,24 +625,64 @@ func TestRemoveBot(t *testing.T) {
 	}
 }
 
-// Bots take turns as assistant chats do.
+// Bots take turns as assistant chats do, up to bots.max_threads at once.
 func TestBotTurns(t *testing.T) {
 	t.Parallel()
-	e, fx := newBotEnv(t, 2)
+	e, fx := newBotEnv(t, 2, func(o *Options) { o.Config.Bots.MaxThreads = 2 })
 	ctx := context.Background()
 	s := e.ensureBot(t, e.bot(t, "talk").ID)
-	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{Cmd: []string{"claude", "-p"}}, io.Discard); err != nil {
+	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "a", Cmd: []string{"claude", "-p"}}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if o := <-fx.execs; o.Workdir != container.WorkspacePath || !slices.Contains(o.Cmd, "-p") {
+	if o := <-fx.execs; o.Workdir != container.WorkspacePath || !slices.Contains(o.Cmd, "-p") || !slices.Contains(o.Cmd, "/tmp/icaro-turn-a.pid") {
 		t.Fatalf("%+v", o)
 	}
-	if err := e.m.CancelTurn(ctx, s.ID); err != nil {
+	if err := e.m.CancelTurn(ctx, s.ID, "a"); err != nil {
 		t.Fatal(err)
 	}
 	<-fx.execs
+
+	// Two turns run at once; a third is refused until one ends.
+	release := make(chan struct{})
+	fx.run = func(o docker.ExecOptions, _, _ io.Writer) (int, error) {
+		if slices.Contains(o.Cmd, "block") {
+			<-release
+		}
+		return 0, nil
+	}
+	running := make(chan error, 2)
+	for _, id := range []string{"b", "c"} {
+		go func() {
+			_, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: id, Cmd: []string{"claude", "block"}}, io.Discard)
+			running <- err
+		}()
+	}
+	<-fx.execs
+	<-fx.execs
+	var busy *ErrBusy
+	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "d", Cmd: []string{"claude"}}, io.Discard); !errors.As(err, &busy) || !strings.Contains(err.Error(), "bots.max_threads") {
+		t.Fatal("a third turn ran", err)
+	}
+	close(release)
+	for range 2 {
+		if err := <-running; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "d", Cmd: []string{"claude"}}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	<-fx.execs
+	if e.m.BotMaxThreads() != 2 {
+		t.Fatal(e.m.BotMaxThreads())
+	}
+	e.m.o.Config.Bots.MaxThreads = 0
+	if e.m.BotMaxThreads() != DefaultBotMaxThreads {
+		t.Fatal("default", e.m.BotMaxThreads())
+	}
+
 	// A manager that has not seen the session yet (after a restart).
-	if _, err := e.idle().RunTurn(ctx, s.ID, TurnRequest{Cmd: []string{"claude"}}, io.Discard); err != nil {
+	if _, err := e.idle().RunTurn(ctx, s.ID, TurnRequest{ID: "e", Cmd: []string{"claude"}}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	<-fx.execs

@@ -68,6 +68,12 @@ type BotsConfig struct {
 	// IdleTimeout stops a bot's container after this long without a turn;
 	// the next delivery starts it again.
 	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	// MaxThreads caps the turns one bot runs at once, each in its own
+	// thread (ADR 0052); more wait queued.
+	MaxThreads int `yaml:"max_threads"`
+	// TurnTimeout bounds one bot turn: a CLI that runs longer is stopped
+	// and its delivery fails, so a hung turn cannot hold a thread.
+	TurnTimeout time.Duration `yaml:"turn_timeout"`
 }
 
 // VaultConfig tunes the vault (ADR 0049).
@@ -438,6 +444,8 @@ func Defaults() map[string]any {
 		"assistant.memory_budget":     2000,
 		"bots.max_active":             2,
 		"bots.idle_timeout":           "15m",
+		"bots.max_threads":            2,
+		"bots.turn_timeout":           "1h",
 		"memory.distill.enabled":      true,
 		"memory.distill.model":        "auto",
 		"memory.distill.cpus":         2.0,
@@ -580,6 +588,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Bots.IdleTimeout <= 0 {
 		errs = append(errs, errors.New("bots.idle_timeout must be > 0"))
+	}
+	if c.Bots.MaxThreads < 1 {
+		errs = append(errs, errors.New("bots.max_threads must be >= 1"))
+	}
+	if c.Bots.TurnTimeout <= 0 {
+		errs = append(errs, errors.New("bots.turn_timeout must be > 0"))
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {

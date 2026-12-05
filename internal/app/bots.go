@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 
 	"icaro/internal/api"
 	"icaro/internal/bots"
@@ -18,6 +19,15 @@ func init() {
 		a.Bots = bots.New(a.Store, a.Cfg.Bots.Profiles)
 		if a.Sessions != nil {
 			a.Bots.SetSessions(a.Sessions)
+			// Turns run in the bot's session; the inbox (ADR 0052) starts them.
+			o := bots.TurnOptions{
+				Store: a.Store, Sessions: a.Sessions, Config: a.Cfg, Log: a.Log,
+				LogsDir: filepath.Join(a.Layout.Logs(), "bots"),
+			}
+			if a.Secrets != nil {
+				o.Secrets = a.Secrets
+			}
+			a.BotTurns = bots.NewTurns(o)
 		}
 		api.RegisterBots(a.API, botsvc.New(a.Bots))
 		return nil
