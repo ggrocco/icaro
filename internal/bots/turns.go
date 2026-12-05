@@ -58,6 +58,9 @@ type Turn struct {
 	// Previous is how the thread's previous delivery ended, when it did
 	// not complete; the turn is told before its message (ADR 0052).
 	Previous *Ending
+	// OnStart, when set, is called once the bot's container runs, just
+	// before the CLI starts.
+	OnStart func()
 }
 
 // Ending is how a delivery ended.
@@ -180,10 +183,15 @@ func (t *Turns) run(ctx context.Context, turn Turn, lg *turnLog) Outcome {
 	req := session.TurnRequest{ID: turn.ID, Cmd: cmd, Env: agent.ChatEnv(), Stdin: []byte(Prompt(turn))}
 	// An idle stop that races the turn refuses it; the next ensure waits
 	// for the stop and starts the container again.
+	started := false
 	for range 3 {
 		sid, err := t.ensure(ctx, bot, lg)
 		if err != nil {
 			return fail("%v", err)
+		}
+		if !started && turn.OnStart != nil {
+			started = true
+			turn.OnStart()
 		}
 		o, err := t.exec(ctx, sid, agent, req, lg)
 		if errors.Is(err, session.ErrBotStopping) {

@@ -15,8 +15,11 @@ func init() {
 	// with none listed, every create is refused and bots are off. Each
 	// bot runs in one session of the spine (ADR 0052), which stops its
 	// container on a profile change or archive and removes its files.
+	// The inbox (ADR 0052) delivers people's messages to them, a turn per
+	// thread at a time, and runs as a component.
 	RegisterWirer(42, "bots", func(_ context.Context, a *App) error {
 		a.Bots = bots.New(a.Store, a.Cfg.Bots.Profiles)
+		var inbox botsvc.Inbox
 		if a.Sessions != nil {
 			a.Bots.SetSessions(a.Sessions)
 			// Turns run in the bot's session; the inbox (ADR 0052) starts them.
@@ -28,8 +31,16 @@ func init() {
 				o.Secrets = a.Secrets
 			}
 			a.BotTurns = bots.NewTurns(o)
+			io := bots.InboxOptions{Store: a.Store, Turns: a.BotTurns, Sessions: a.Sessions, Config: a.Cfg, Log: a.Log}
+			if a.Secrets != nil {
+				io.Secrets = a.Secrets
+			}
+			a.BotInbox = bots.NewInbox(io)
+			a.Bots.SetInbox(a.BotInbox)
+			a.Add(a.BotInbox)
+			inbox = a.BotInbox
 		}
-		api.RegisterBots(a.API, botsvc.New(a.Bots))
+		api.RegisterBots(a.API, botsvc.New(a.Bots, inbox))
 		return nil
 	})
 }

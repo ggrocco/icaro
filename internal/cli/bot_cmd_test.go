@@ -1,10 +1,15 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"icaro/internal/apiclient"
 )
 
 func TestBotCommands(t *testing.T) {
@@ -75,4 +80,104 @@ func TestBotsOff(t *testing.T) {
 	startDaemon(t)
 	failCLI(t, "bots are off", "bot", "create", "billing", "--profile", "claude")
 	wantCLI(t, []string{"bot", "ls"}, "NAME")
+}
+
+// TestBotInboxCommands drives a paused bot's inbox, so its deliveries
+// stay queued, then lets one run on a daemon without Docker, where the
+// turn fails.
+func TestBotInboxCommands(t *testing.T) {
+	startDaemonWith(t, "version: 1\nbots:\n  profiles: [claude]\n")
+	defer func(d time.Duration) { botPoll = d }(botPoll)
+	botPoll = 10 * time.Millisecond
+
+	wantCLI(t, []string{"bot", "create", "billing", "--profile", "claude"}, "created bot billing")
+	wantCLI(t, []string{"bot", "pause", "billing"}, "bot billing is paused")
+
+	out := wantCLI(t, []string{"bot", "send", "billing", "Download the invoices"}, "sent to bot billing in thread", "(Main) as delivery d_")
+	first := strings.TrimSpace(out[strings.LastIndex(out, " ")+1:])
+	wantCLI(t, []string{"bot", "send", "billing", "Renew the domain\nbefore Friday", "--thread", "new", "--json"}, `"kind": "task"`, `"title": "Renew the domain"`)
+	if out, err := runCLI(t, "Pay the rent\n", "bot", "send", "billing", "-", "--thread", "new", "--title", "Rent"); err != nil || !strings.Contains(out, "(Rent) as delivery") {
+		t.Fatalf("send from stdin: %v\n%s", err, out)
+	}
+	failCLI(t, "empty", "bot", "send", "billing", " ")
+	failCLI(t, "not found", "bot", "send", "nope", "hi")
+
+	out = wantCLI(t, []string{"bot", "threads", "billing"}, "ID", "main", "Main", "Renew the domain", "Rent", "task", "open")
+	var rent string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "Rent") {
+			rent = strings.Fields(line)[0]
+		}
+	}
+	wantCLI(t, []string{"bot", "threads", "billing", "--json"}, `"kind": "main"`)
+	wantCLI(t, []string{"bot", "thread", "billing", "main"}, "kind=main", "status=open", "Download the invoices", "["+first+" queued]")
+	wantCLI(t, []string{"bot", "thread", "billing", rent, "--json"}, `"body": "Pay the rent"`)
+	failCLI(t, "not found", "bot", "thread", "billing", "t_nope")
+
+	wantCLI(t, []string{"bot", "inbox", "billing"}, "STATUS", first, "queued", "Download the invoices", "Renew the domain …", "Pay the rent")
+	wantCLI(t, []string{"bot", "inbox", "billing", "--status", "queued", "--thread", rent, "--limit", "5", "--json"}, `"body": "Pay the rent"`)
+	failCLI(t, "status", "bot", "inbox", "billing", "--status", "lost")
+
+	wantCLI(t, []string{"bot", "cancel", "billing", first}, "delivery "+first+" is cancelled")
+	failCLI(t, "cannot be cancelled", "bot", "cancel", "billing", first)
+	out = wantCLI(t, []string{"bot", "retry", "billing", first}, "posted delivery "+first+" again as d_", "(Main)")
+	again := strings.Fields(out)[5]
+	failCLI(t, "queued", "bot", "retry", "billing", again)
+
+	if out, err := runCLI(t, "n\n", "bot", "close", "billing", rent); err != nil || !strings.Contains(out, "cancel its queued messages?") {
+		t.Fatalf("close declined: %v\n%s", err, out)
+	}
+	wantCLI(t, []string{"bot", "close", "billing", rent, "--yes"}, "closed thread "+rent+" (Rent) of bot billing")
+	failCLI(t, "never closes", "bot", "close", "billing", "main", "--yes")
+	failCLI(t, "send to a new thread", "bot", "send", "billing", "more rent", "--thread", rent)
+	if out := wantCLI(t, []string{"bot", "threads", "billing"}, "Main"); strings.Contains(out, "Rent") {
+		t.Fatalf("closed threads are hidden without --all:\n%s", out)
+	}
+	wantCLI(t, []string{"bot", "threads", "billing", "--all"}, "Rent", "closed")
+	wantCLI(t, []string{"bot", "inbox", "billing", "--thread", rent}, "cancelled", "Pay the rent")
+
+	// --wait gives up with the context while the bot is paused.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if out, err := runCLICtx(ctx, "bot", "send", "billing", "Anyone there?", "--wait"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("send --wait on a paused bot: %v\n%s", err, out)
+	}
+
+	// Resumed, the bot claims its queue; without Docker its turns fail,
+	// and --wait reports how.
+	wantCLI(t, []string{"bot", "resume", "billing"}, "bot billing is active")
+	failCLI(t, "failed", "bot", "send", "billing", "Status?", "--wait")
+	out, err := runCLI(t, "", "bot", "send", "billing", "Status?", "--wait", "--json")
+	if err == nil || !strings.Contains(out, `"status": "failed"`) {
+		t.Fatalf("send --wait --json: %v\n%s", err, out)
+	}
+}
+
+func TestBotInboxFormatting(t *testing.T) {
+	if got := threadName(&apiclient.BotThread{ID: "t_1"}); got != "t_1" {
+		t.Errorf("untitled thread: %q", got)
+	}
+	for _, c := range []struct {
+		m    apiclient.BotMessage
+		want string
+	}{
+		{apiclient.BotMessage{Role: apiclient.BotMessageReply, Origin: "bot:b_1"}, "billing"},
+		{apiclient.BotMessage{Role: "in", Origin: "person", Actor: "ana"}, "ana"},
+		{apiclient.BotMessage{Role: "in", Origin: "workflow:r_1/notify"}, "workflow:r_1/notify"},
+	} {
+		if got := messageFrom("billing", &c.m); got != c.want {
+			t.Errorf("messageFrom(%+v) = %q, want %q", c.m, got, c.want)
+		}
+	}
+	for in, want := range map[string]string{
+		"  ":                        "-",
+		"short":                     "short",
+		"one\ntwo":                  "one …",
+		strings.Repeat("é", 70):     strings.Repeat("é", 9) + "…",
+		"a long first line\nsecond": "a long fi…",
+	} {
+		if got := oneLine(in, 10); got != want {
+			t.Errorf("oneLine(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

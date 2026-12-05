@@ -135,7 +135,7 @@ A bot is a persistent agent identity (ADR 0051): a name, standing instructions, 
 bots.profiles that it runs under. Bots are off until the operator lists at least one profile there.
 Only people manage bots; no agent tool can create, change or delete one.
 
-Subcommands: `archive` `create` `edit` `ls` `pause` `reset-login` `resume` `rm` `show`
+Subcommands: `archive` `cancel` `close` `create` `edit` `inbox` `ls` `pause` `reset-login` `resume` `retry` `rm` `send` `show` `thread` `threads`
 
 ## `icaro bot archive`
 
@@ -143,6 +143,29 @@ Stop a bot and its container for good and make it read-only; its history is kept
 
 ```text
 icaro bot archive NAME
+```
+
+## `icaro bot cancel`
+
+Cancel a queued delivery, or stop the turn a running one is in. Stopping a turn cancels every
+delivery merged into it. A cancelled delivery can be posted again with icaro bot retry.
+
+```text
+icaro bot cancel NAME DELIVERY
+```
+
+## `icaro bot close`
+
+Close a bot's task thread. Its queued deliveries are cancelled, its running turn is stopped, and it
+takes no more messages. The main thread never closes. Idle task threads close on their own after
+bots.thread_idle_close.
+
+```text
+icaro bot close NAME THREAD [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
 ```
 
 ## `icaro bot create`
@@ -177,6 +200,22 @@ icaro bot edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--
       --instructions string        standing instructions (replaces them)
       --instructions-file string   read the standing instructions from FILE (- for stdin)
       --profile string             profile the bot runs under (one of bots.profiles)
+```
+
+## `icaro bot inbox`
+
+List a bot's deliveries, newest first. A delivery is one message the bot acts on; it is queued,
+starting, running, completed, failed, interrupted (the daemon restarted during its turn) or cancelled.
+
+```text
+icaro bot inbox NAME [--status S,...] [--thread ID] [--limit N] [flags]
+```
+
+```text
+      --json             print JSON
+      --limit int        show at most N deliveries (default 50, at most 500)
+      --status strings   only deliveries with these statuses (comma-separated or repeated)
+      --thread string    only deliveries of this thread
 ```
 
 ## `icaro bot ls`
@@ -225,6 +264,15 @@ Let a paused bot claim work again
 icaro bot resume NAME
 ```
 
+## `icaro bot retry`
+
+Post a failed, interrupted or cancelled delivery's message again, in the same thread, as a new
+delivery. Bots never retry on their own: a turn may already have acted before it ended.
+
+```text
+icaro bot retry NAME DELIVERY
+```
+
 ## `icaro bot rm`
 
 Delete a bot with its container, home layer, transcripts and workspace
@@ -237,6 +285,24 @@ icaro bot rm NAME [flags]
       --yes   do not ask for confirmation
 ```
 
+## `icaro bot send`
+
+Send a bot a message. It goes to the bot's main thread, to a new task thread with --thread new, or to
+the open thread you name. "-" reads the message from stdin. The bot answers in a turn of that thread;
+messages that arrive while one runs are answered together in its next turn. With --wait, the command
+waits for the turn to end and prints the reply.
+
+```text
+icaro bot send NAME TEXT|- [--thread ID|new] [--title TEXT] [--wait] [flags]
+```
+
+```text
+      --json            print JSON
+      --thread string   thread to send to: a thread ID, or new for a new task thread (default: main)
+      --title string    title of the new thread (default: the message's first line)
+      --wait            wait for the bot's turn to end and print its reply
+```
+
 ## `icaro bot show`
 
 Show a bot, with its instructions
@@ -246,6 +312,31 @@ icaro bot show NAME [flags]
 ```
 
 ```text
+      --json   print JSON
+```
+
+## `icaro bot thread`
+
+Show a bot's thread with its last messages and how each delivery went (THREAD may be main)
+
+```text
+icaro bot thread NAME THREAD [flags]
+```
+
+```text
+      --json   print JSON
+```
+
+## `icaro bot threads`
+
+List a bot's threads, the main one first (closed ones with --all)
+
+```text
+icaro bot threads NAME [flags]
+```
+
+```text
+      --all    include closed threads
       --json   print JSON
 ```
 

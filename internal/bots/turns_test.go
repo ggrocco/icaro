@@ -265,9 +265,10 @@ func TestTurnCancelAndTimeout(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-blocked; cancel() }()
-	o := e.turns.Run(ctx, Turn{ID: "D1", BotID: e.bot.ID, Text: "x"})
-	if o.Status != TurnCancelled || o.ConversationID != "s1" {
-		t.Fatalf("%+v", o)
+	starts := 0
+	o := e.turns.Run(ctx, Turn{ID: "D1", BotID: e.bot.ID, Text: "x", OnStart: func() { starts++ }})
+	if o.Status != TurnCancelled || o.ConversationID != "s1" || starts != 1 {
+		t.Fatalf("%+v, started %d times", o, starts)
 	}
 	if id := <-e.sess.cancels; id != "D1" {
 		t.Fatal(id)

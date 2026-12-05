@@ -3,8 +3,8 @@
 A **bot** is a persistent agent: a name, standing instructions, and the profile it runs under ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). Unlike a session, a bot is not tied to a git worktree. It keeps its own files, memory and conversations across days, and holds several conversations ("threads") at once ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)).
 
 > **Status: in progress ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
-> You can create and manage bots today. The daemon can run each one in its own container with a kept home and workspace, and run its agent's turns there. Giving them work comes next:
-> - messages, threads and delegation between bots;
+> You can create bots and send them messages today, from the CLI or the API. Each bot runs in its own container with a kept home and workspace and answers in several threads at once. Next come:
+> - delegation between bots, and the bot's own tools;
 > - the `bot` workflow step;
 > - the Bots page in the web UI.
 >
@@ -19,8 +19,9 @@ bots:
   profiles: [claude]
   max_active: 2         # bot containers running at once; more wait
   idle_timeout: 15m     # a bot's container stops after this long without a turn
-  max_threads: 2        # turns one bot runs at once, one per conversation
+  max_threads: 2        # turns one bot runs at once, one per thread
   turn_timeout: 1h      # a turn that runs longer is stopped and fails
+  thread_idle_close: 168h  # a task thread with no message for this long closes
 ```
 
 The profile decides what a bot can reach: its egress allowlist, its runtime (gVisor or a Kata microVM) and its credential injection. A bot's browser is its own computer (Phase 23), so a profile with a `desktop` cannot be listed. See [Sessions and agents](sessions.md).
@@ -51,6 +52,45 @@ icaro bot rm billing --yes  # deletes it with its home, transcripts and workspac
 
 The API is under `/api/v1/bots`. Reading needs `read` scope and every change needs `write`. See the [CLI reference](cli.md#icaro-bot).
 
+## Talk to a bot
+
+Send a bot a message and it answers in a turn. `--wait` waits for the turn and prints the reply:
+
+```sh
+icaro bot send billing "Which invoices are still missing for November?" --wait
+icaro bot send billing "Download every invoice from the vendor portal" --thread new --title "November invoices"
+git log -5 | icaro bot send support -
+```
+
+**Threads.** A bot holds several conversations at once, so a long task does not block a quick question. Each is a **thread** with its own conversation in the agent CLI; threads never see each other's turns, but share the bot's home and workspace.
+
+- Every bot has a **main** thread, which a message without `--thread` goes to. It never closes.
+- `--thread new` opens a **task** thread, titled by `--title` or the message's first line. `--thread ID` continues an open one; `main` names the main thread wherever a thread ID is taken.
+- A bot runs one turn per thread at a time, and at most `bots.max_threads` turns at once.
+- Close a task thread when you are done with it, or let it close after `bots.thread_idle_close` without a message. A closed thread takes no new messages and stays readable with `--all`.
+
+```sh
+icaro bot threads billing             # open threads, main first (--all adds closed ones)
+icaro bot thread billing main         # a thread's last 200 messages and how each delivery went
+icaro bot close billing t_01j... --yes # cancels its queued messages and stops its running turn
+```
+
+**The inbox.** Each message a bot must act on is a **delivery**. It is `queued` until the bot claims it, `starting` while its container starts, `running` during the turn, then `completed`, `failed`, `cancelled` or `interrupted`.
+
+```sh
+icaro bot inbox billing                          # newest first
+icaro bot inbox billing --status queued,running --thread main
+icaro bot cancel billing d_01j...   # a queued delivery is dropped; a running one stops its turn
+icaro bot retry billing d_01j...    # posts a failed, interrupted or cancelled message again
+```
+
+- **Messages that arrive during a turn wait.** When the turn ends, the thread's queued messages from the same sender are answered together in its next turn, oldest first, as one prompt with each message marked: at most 20 messages or 128 KiB, the rest in the turns after. The reply is linked to each of them.
+- **Pause and resume.** A paused bot finishes its running turns and claims nothing more; its queue is kept for `icaro bot resume`. Archiving or deleting a bot, or changing its profile, stops its running turns and cancels their deliveries.
+- **Restarts are never replayed.** When the daemon stops or restarts during a turn, the turn's deliveries become `interrupted`, and the turn's process left in the bot's container is stopped. The bot may already have acted, for example clicked a button on a website, so nothing runs it again. The thread's next turn is told how the previous one ended. Retry it yourself if it should run again.
+- **Secrets stay out.** A message is limited to 32 KiB. Values of your stored secrets are redacted from it before it is stored, so the bot never sees them.
+
+The inbox's API is under `/api/v1/bots/{name}`: `messages`, `threads` and `deliveries`.
+
 ## How a bot runs
 
 Each active bot runs in one long-lived container, a session of kind `bot` ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). It starts when the bot has work and stops after `bots.idle_timeout` without a turn. At most `bots.max_active` bot containers run at once; the others wait queued and start as slots free. Bots have their own cap and do not count against `sessions.max_active`. `icaro session list --kind bot` lists their sessions.
@@ -62,7 +102,7 @@ The container runs under the same baseline as every session, with the profile's 
 
 Two bots share nothing: neither can read the other's home or workspace, even under one profile.
 
-Each message a bot acts on is one **turn**: one run of the agent CLI in the bot's container, continuing that conversation by the CLI's own id. The CLI runs unattended with all of its tools, in `/workspace`. The container is the sandbox, as for an [agent step](workflows.md#agent-steps). A bot runs at most `bots.max_threads` turns at once, each in its own conversation. A turn that runs longer than `bots.turn_timeout` is stopped. Cancelling a turn stops the CLI and every process it started. Each turn's events are written, with secrets redacted, to `~/.icaro/logs/bots/<id>/`.
+A bot answers in **turns**: one run of the agent CLI in the bot's container, continuing its thread's conversation by the CLI's own id ([Talk to a bot](#talk-to-a-bot)). The CLI runs unattended with all of its tools, in `/workspace`. The container is the sandbox, as for an [agent step](workflows.md#agent-steps). A bot runs at most `bots.max_threads` turns at once, each in its own conversation. A turn that runs longer than `bots.turn_timeout` is stopped. Cancelling a turn stops the CLI and every process it started. Each turn's events are written, with secrets redacted, to `~/.icaro/logs/bots/<id>/`.
 
 When the daemon restarts, it re-attaches to each running bot container and stops one it cannot use, keeping its home and workspace. A bot container that dies is stopped in the same way and starts again with the bot's next turn.
 

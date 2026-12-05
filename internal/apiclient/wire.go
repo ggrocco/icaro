@@ -119,6 +119,36 @@ const (
 	BotArchived = "archived"
 )
 
+// Bot delivery statuses (BotDelivery.Status), thread values and message
+// roles (ADR 0052).
+const (
+	DeliveryQueued      = "queued"
+	DeliveryStarting    = "starting"
+	DeliveryRunning     = "running"
+	DeliveryCompleted   = "completed"
+	DeliveryFailed      = "failed"
+	DeliveryInterrupted = "interrupted"
+	DeliveryCancelled   = "cancelled"
+	DeliveryWaiting     = "waiting"
+
+	BotThreadMain   = "main"
+	BotThreadTask   = "task"
+	BotThreadClosed = "closed"
+	BotNewThread    = "new"
+
+	BotMessageReply = "reply"
+)
+
+// DeliveryEnded reports whether a delivery's status is final: it will not
+// run (again).
+func DeliveryEnded(status string) bool {
+	switch status {
+	case DeliveryCompleted, DeliveryFailed, DeliveryInterrupted, DeliveryCancelled:
+		return true
+	}
+	return false
+}
+
 // Vault entry kinds (VaultInfo.Kind).
 const (
 	VaultLogin = "login"

@@ -37,12 +37,13 @@ Nod's turn model adds that an interrupted step with side effects is never replay
 Two new tables, in both dialects:
 
 - **`bot_messages`**:
-  - `id`, `bot_id`, `body`, `attachments_json` (workspace paths), `reply_to`, `created_at`;
+  - `id`, `bot_id`, `thread_id`, `body`, `attachments_json` (workspace paths), `reply_to`, `created_at`;
+  - `role`: `in` for a message to the bot, `reply` for the bot's answer, which links the message it answers by `reply_to`;
   - its **origin**: `origin_kind`, `origin_ref`, `actor`.
 - **`bot_deliveries`**: one per message the bot must act on, with:
   - `id`, `message_id`, `bot_id`, `thread_id` and `status`;
   - `claimed_at`, `started_at` and `finished_at`;
-  - `error`, `reply_message_id` and the CLI's turn id;
+  - `error`, `reply_message_id` and `turn_id`, the turn that took it: the id of the turn's first delivery, shared by every delivery merged into that turn and naming the turn's log;
   - the lineage `parent_delivery_id`, `root_delivery_id` and `depth`.
 
 **Statuses:** `queued → starting → running → completed | failed | interrupted | cancelled | waiting`, and `waiting → queued | cancelled`.
@@ -58,7 +59,7 @@ A bot holds several conversations at once, so a long task does not block a quick
 | `id`, `bot_id` | `t_…` id, and the bot the thread belongs to |
 | `kind` | `main` (one per bot, created with it, never closed) or `task` |
 | `title` | Shown in the UI; a person's first line, or the step or caller that opened it |
-| `key` | Optional: a stable name a workflow reuses (below); unique per bot among open threads |
+| `thread_key` | Optional: a stable name a workflow reuses (below); unique per bot among open threads |
 | `opened_by_kind`, `opened_by_ref` | The origin that opened it (below) |
 | `conversation_id` | The CLI's own conversation id, set after the thread's first turn |
 | `status` | `open` or `closed` |
