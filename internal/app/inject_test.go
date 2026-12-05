@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/doctor"
+	"icaro/internal/inject"
 )
 
 func injectConfig(c *config.Config) {
@@ -94,4 +96,37 @@ func TestInjectCheck(t *testing.T) {
 	if r := run(t, check); r.Severity != doctor.Error {
 		t.Fatalf("closed store: %+v", r)
 	}
+}
+
+// TestMicroVMRelayWiring: a Kata profile gets the relay without
+// injecting anything, and the relay serves session MCP (ADR 0048).
+func TestMicroVMRelayWiring(t *testing.T) {
+	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), func(c *config.Config) {
+		p := c.Profiles["claude"]
+		p.Runtime = "io.containerd.kata.v2"
+		c.Profiles["claude"] = p
+	})
+	if got := a.Egress.InjectDir("claude"); got == "" {
+		t.Fatal("a microVM profile needs the relay")
+	}
+	if got := a.Egress.InjectDir("codex"); got != "" {
+		t.Fatalf("codex: %q", got)
+	}
+	if p := RelayProfiles(a.Cfg); len(p) != 1 || len(p["claude"]) != 0 {
+		t.Fatalf("%v", p)
+	}
+	if r := run(t, InjectCheck(a.Cfg, a.Store)); r.Severity != doctor.OK || !strings.Contains(r.Detail, "no profile") {
+		t.Fatalf("relay-only profiles inject nothing: %+v", r)
+	}
+	ctx := context.Background()
+	rm := relayMCP{a}
+	if _, err := rm.SessionMCP(ctx, "NOPE"); err == nil {
+		t.Fatal("unknown session")
+	}
+	mem := a.Memory
+	a.Memory = nil
+	if _, err := rm.SessionMCP(ctx, "NOPE"); !errors.Is(err, inject.ErrNoMCP) {
+		t.Fatal(err)
+	}
+	a.Memory = mem
 }

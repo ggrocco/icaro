@@ -1,34 +1,35 @@
-// Package config loads Ícaro configuration from defaults, an optional YAML
-// file and ICARO_* environment variables (nested keys joined with "__").
-//
-// The file is versioned: `version` names the config schema, and a file
-// written for a newer schema is rejected instead of half-applied.
+// Package config holds the daemon's settings. It reads them from the same
+// defaults, YAML file and ICARO_* environment variables as the client's
+// settings (internal/clientconfig, ADR 0047), which own the layering and
+// the keys clients read: version, home, daemon.url and daemon.token.
 package config
 
 import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
+	"icaro/internal/clientconfig"
 	"icaro/internal/paths"
 )
 
-const envPrefix = "ICARO_"
-
 // CurrentVersion is the config schema version this binary understands.
-const CurrentVersion = 1
+const CurrentVersion = clientconfig.CurrentVersion
 
 // DefaultAgentImage is the agent base image (architecture §5).
 const DefaultAgentImage = "ghcr.io/ggrocco/icaro-agent-base:latest"
 
-// Config is the full configuration.
+// DefaultBrowserImage is the agent image with Chrome and a light desktop
+// (ADR 0050), the default image of a profile with a desktop.
+const DefaultBrowserImage = "ghcr.io/ggrocco/icaro-agent-browser:latest"
+
+// Config is the daemon's configuration. The client's keys (daemon.url,
+// daemon.token) are in clientconfig.Settings.
 type Config struct {
 	Version   int                      `yaml:"version"`
 	Home      string                   `yaml:"home"`
@@ -49,9 +50,18 @@ type Config struct {
 	Integrations map[string]IntegrationConfig `yaml:"integrations"`
 	Usage        UsageConfig                  `yaml:"usage"`
 	Update       UpdateConfig                 `yaml:"update"`
+	Vault        VaultConfig                  `yaml:"vault"`
 }
 
-// DaemonConfig controls `icaro serve` and how clients reach it.
+// VaultConfig tunes the vault (ADR 0049).
+type VaultConfig struct {
+	// AuditRetention prunes audit rows older than this, once an hour.
+	// Zero (the default) keeps the audit trail forever.
+	AuditRetention time.Duration `yaml:"audit_retention"`
+}
+
+// DaemonConfig controls `icaro serve`. How clients reach it
+// (daemon.url, daemon.token) is clientconfig.Daemon.
 type DaemonConfig struct {
 	// Listen adds a TCP listener (token required). Empty means Unix socket
 	// only. It must be a loopback address unless AllowRemote is set: the
@@ -61,10 +71,6 @@ type DaemonConfig struct {
 	// AllowRemote lets Listen bind a non-loopback address (plain HTTP,
 	// tokens in clear on the wire). Off by default (MVP cut 2).
 	AllowRemote bool `yaml:"allow_remote"`
-	// URL makes CLI clients use TCP instead of the local socket.
-	URL string `yaml:"url"`
-	// Token is the API token clients send over TCP.
-	Token string `yaml:"token"`
 	// UIListen is the loopback address `icaro ui` opens for the browser
 	// (ADR 0023). It must be a loopback address.
 	UIListen string `yaml:"ui_listen"`
@@ -128,10 +134,79 @@ type ProfileConfig struct {
 	// gets a base URL on the profile's egress proxy and a per-session
 	// placeholder, and the daemon adds the key host-side (ADR 0028).
 	Inject map[string]string `yaml:"inject,omitempty"`
+	// Desktop gives the profile's sessions a virtual display, a window
+	// manager, a VNC server and Google Chrome (ADR 0050).
+	Desktop *DesktopConfig `yaml:"desktop,omitempty"`
+}
+
+// DesktopConfig is a profile's desktop (ADR 0050).
+type DesktopConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Resolution is the screen size, WIDTHxHEIGHT (default 1920x1080).
+	Resolution string `yaml:"resolution,omitempty"`
+	// ShmMB sizes /dev/shm, which Chrome needs to be large (default 2048).
+	ShmMB int `yaml:"shm_mb,omitempty"`
+}
+
+// Desktop defaults and bounds.
+const (
+	DefaultDesktopResolution = "1920x1080"
+	DefaultDesktopShmMB      = 2048
+	minDesktopShmMB          = 64
+	maxDesktopShmMB          = 16384
+)
+
+var resolutionRe = regexp.MustCompile(`^([0-9]{3,5})x([0-9]{3,5})$`)
+
+// HasDesktop reports whether the profile's sessions get a desktop.
+func (p ProfileConfig) HasDesktop() bool { return p.Desktop != nil && p.Desktop.Enabled }
+
+// DesktopResolution is the profile's screen size, or the default.
+func (p ProfileConfig) DesktopResolution() string {
+	if p.Desktop == nil || p.Desktop.Resolution == "" {
+		return DefaultDesktopResolution
+	}
+	return p.Desktop.Resolution
+}
+
+// DesktopShmBytes is the size of the profile's /dev/shm, or the default.
+func (p ProfileConfig) DesktopShmBytes() int64 {
+	mb := DefaultDesktopShmMB
+	if p.Desktop != nil && p.Desktop.ShmMB != 0 {
+		mb = p.Desktop.ShmMB
+	}
+	return int64(mb) << 20
+}
+
+func validateDesktop(name string, d *DesktopConfig) []error {
+	if d == nil {
+		return nil
+	}
+	var errs []error
+	if d.Resolution != "" {
+		m := resolutionRe.FindStringSubmatch(d.Resolution)
+		w, h := 0, 0
+		if m != nil {
+			w, _ = strconv.Atoi(m[1])
+			h, _ = strconv.Atoi(m[2])
+		}
+		if m == nil || w < 640 || h < 480 || w > 7680 || h > 4320 {
+			errs = append(errs, fmt.Errorf("profiles.%s.desktop.resolution: %q must be WIDTHxHEIGHT, from 640x480 to 7680x4320", name, d.Resolution))
+		}
+	}
+	if d.ShmMB != 0 && (d.ShmMB < minDesktopShmMB || d.ShmMB > maxDesktopShmMB) {
+		errs = append(errs, fmt.Errorf("profiles.%s.desktop.shm_mb must be between %d and %d", name, minDesktopShmMB, maxDesktopShmMB))
+	}
+	return errs
 }
 
 // InjectProviders are the providers profiles.<name>.inject accepts.
 var InjectProviders = []string{"anthropic", "openai"}
+
+// egressPrivatePrefix mirrors egressproxy.PrivatePrefix: an egress entry
+// "private:host" lets host resolve to a private, loopback, link-local or
+// reserved address, which the proxy refuses otherwise (ADR 0057).
+const egressPrivatePrefix = "private:"
 
 // secretNameRe mirrors secrets.ValidName (config cannot import secrets).
 var secretNameRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$`)
@@ -307,6 +382,10 @@ func DefaultProfiles() map[string]ProfileConfig {
 		"codex": {Agent: "codex", Image: DefaultAgentImage, Egress: []string{
 			"api.openai.com", "auth.openai.com", "chatgpt.com",
 		}},
+		"gemini": {Agent: "gemini", Image: DefaultAgentImage, Egress: []string{
+			"generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com",
+			"accounts.google.com", "www.googleapis.com",
+		}},
 		"shell":    {Agent: "", Image: DefaultAgentImage, Egress: []string{}},
 		"workflow": {Agent: "", Image: DefaultAgentImage, Egress: []string{}},
 	}
@@ -358,49 +437,15 @@ func Defaults() map[string]any {
 const DefaultPreamble = "Before you start, call the icaro memory tool `memory_query` with kind=handoff to accept any pending handoff for this branch. When you finish or stop, call `memory_write` with kind=handoff summarizing state, decisions and next steps."
 
 // Load builds a Config from defaults, the config file and the
-// environment. The file is the explicit path, else $ICARO_CONFIG, else
-// <home>/config/icaro.yaml when it exists.
+// environment, layered as clientconfig.Decode does. The file is the
+// explicit path, else $ICARO_CONFIG, else <home>/config/icaro.yaml when
+// it exists.
 func Load(path string) (*Config, error) {
-	tree := map[string]any{}
-	for key, v := range Defaults() {
-		setKey(tree, key, v)
-	}
-	resolved, err := resolveConfigPath(path)
-	if err != nil {
-		return nil, err
-	}
-	if resolved != "" {
-		data, err := os.ReadFile(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("config %s: %w", resolved, err)
-		}
-		var file map[string]any
-		if err := yaml.Unmarshal(data, &file); err != nil {
-			return nil, fmt.Errorf("config %s: %w", resolved, err)
-		}
-		merge(tree, file)
-	}
-	for _, kv := range os.Environ() {
-		name, value, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(name, envPrefix) {
-			continue
-		}
-		if key := envKey(name); key != "" {
-			setKey(tree, key, envValue(value))
-		}
-	}
-	// The merged tree is decoded as YAML, so every layer gets the same
-	// typing: durations parse from "30m", and an environment value is
-	// typed by the field it lands in.
-	data, err := yaml.Marshal(tree)
-	if err != nil {
-		return nil, err
-	}
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("config: %w", err)
+	if err := clientconfig.Decode(path, Defaults(), &cfg); err != nil {
+		return nil, err
 	}
-	cfg.Home = expandHome(cfg.Home)
+	cfg.Home = clientconfig.ExpandHome(cfg.Home)
 	profiles := DefaultProfiles()
 	for name, p := range cfg.Profiles {
 		base, ok := profiles[name]
@@ -417,6 +462,9 @@ func Load(path string) (*Config, error) {
 		}
 		if p.Image == "" {
 			p.Image = DefaultAgentImage
+			if p.HasDesktop() {
+				p.Image = DefaultBrowserImage
+			}
 		}
 		profiles[name] = p
 	}
@@ -424,64 +472,19 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// setKey sets a dotted key (daemon.listen) in a nested tree.
-func setKey(tree map[string]any, key string, v any) {
-	parts := strings.Split(key, ".")
-	for _, p := range parts[:len(parts)-1] {
-		next, ok := tree[p].(map[string]any)
-		if !ok {
-			next = map[string]any{}
-			tree[p] = next
-		}
-		tree = next
-	}
-	tree[parts[len(parts)-1]] = v
-}
-
-// merge lays src over dst: maps merge key by key, anything else (lists
-// included) replaces.
-func merge(dst, src map[string]any) {
-	for k, v := range src {
-		if sm, ok := v.(map[string]any); ok {
-			if dm, ok := dst[k].(map[string]any); ok {
-				merge(dm, sm)
-				continue
-			}
-		}
-		dst[k] = v
-	}
-}
-
-// envValue is an environment value, emitted as an untagged scalar so it
-// decodes as the field's type: "7" into an int, "true" into a bool, and
-// "2s" into a duration.
-type envValue string
-
-func (v envValue) MarshalYAML() (any, error) {
-	return &yaml.Node{Kind: yaml.ScalarNode, Value: string(v)}, nil
-}
-
-// envKey maps ICARO_DAEMON__LISTEN to daemon.listen. ICARO_HOME,
-// ICARO_CONFIG and ICARO_MASTER_KEY are not config keys.
-func envKey(s string) string {
-	s = strings.TrimPrefix(s, envPrefix)
-	switch s {
-	case "CONFIG", "MASTER_KEY", "PASSWORD", "TEST_POSTGRES_DSN", "SESSION", "DOCKER_TESTS":
-		return ""
-	}
-	return strings.ReplaceAll(strings.ToLower(s), "__", ".")
-}
-
 var profileNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 // Validate checks invariants that cannot be expressed structurally.
 func (c *Config) Validate() error {
 	var errs []error
-	if c.Version > CurrentVersion || c.Version < 1 {
-		errs = append(errs, fmt.Errorf("config version %d is not supported by this binary (supports %d); upgrade icaro", c.Version, CurrentVersion))
+	if err := clientconfig.CheckVersion(c.Version); err != nil {
+		errs = append(errs, err)
 	}
 	if c.Home == "" {
 		errs = append(errs, errors.New("home is required"))
+	}
+	if c.Vault.AuditRetention < 0 {
+		errs = append(errs, errors.New("vault.audit_retention must not be negative (0 keeps the audit forever)"))
 	}
 	switch c.Database.Driver {
 	case "sqlite", "postgres":
@@ -526,10 +529,11 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("profiles.%s.egress is mandatory (use [] for no network)", name))
 		}
 		for _, h := range p.Egress {
-			if strings.ContainsAny(h, "/: ") {
-				errs = append(errs, fmt.Errorf("profiles.%s.egress: %q must be a hostname or *.domain", name, h))
+			if host := strings.TrimPrefix(h, egressPrivatePrefix); host == "" || strings.ContainsAny(host, "/: ") {
+				errs = append(errs, fmt.Errorf("profiles.%s.egress: %q must be a hostname or *.domain, optionally prefixed with %s to allow its private addresses", name, h, egressPrivatePrefix))
 			}
 		}
+		errs = append(errs, validateDesktop(name, p.Desktop)...)
 		for prov, secret := range p.Inject {
 			if !slices.Contains(InjectProviders, prov) {
 				errs = append(errs, fmt.Errorf("profiles.%s.inject: unknown provider %q (known: %s)", name, prov, strings.Join(InjectProviders, ", ")))
@@ -598,41 +602,6 @@ func (c *Config) SQLitePath() string {
 
 // LogsDir is where step logs are written.
 func (c *Config) LogsDir() string { return c.Layout().Logs() }
-
-// ResolvedPath returns the config file Load would read, or "".
-func ResolvedPath(explicit string) string {
-	p, _ := resolveConfigPath(explicit)
-	return p
-}
-
-func resolveConfigPath(explicit string) (string, error) {
-	if explicit != "" {
-		if _, err := os.Stat(explicit); err != nil {
-			return "", fmt.Errorf("config file: %w", err)
-		}
-		return explicit, nil
-	}
-	if v := os.Getenv("ICARO_CONFIG"); v != "" {
-		if _, err := os.Stat(v); err != nil {
-			return "", fmt.Errorf("ICARO_CONFIG: %w", err)
-		}
-		return v, nil
-	}
-	p := paths.Default().ConfigFile()
-	if _, err := os.Stat(p); err == nil {
-		return p, nil
-	}
-	return "", nil
-}
-
-func expandHome(p string) string {
-	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return home + p[1:]
-		}
-	}
-	return p
-}
 
 // RemoteListen reports whether Listen binds something other than a
 // loopback address (":8787" binds every interface).

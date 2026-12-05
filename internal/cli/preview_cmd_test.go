@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -22,7 +23,7 @@ const privilegedCompose = `services:
 `
 
 // Previews need Docker to start; with the engine unreachable the commands
-// still list, lint, allow and report errors.
+// still list, allow and report errors.
 func TestPreviewCommandsWithoutDocker(t *testing.T) {
 	startDaemon(t)
 	safe := t.TempDir()
@@ -30,28 +31,23 @@ func TestPreviewCommandsWithoutDocker(t *testing.T) {
 	risky := t.TempDir()
 	writeFile(t, risky, "compose.yaml", privilegedCompose)
 
-	wantCLI(t, []string{"preview", "lint", safe}, "ok: ", "passes the preview policy")
-	wantCLI(t, []string{"preview", "lint", "--json", safe}, `"compose_file"`)
-	out, err := runCLI(t, "", "preview", "lint", risky)
-	if err == nil || !strings.Contains(err.Error(), "blocked finding(s)") || !strings.Contains(out, "[BLOCKED]") {
-		t.Fatalf("lint risky: %v\n%s", err, out)
+	// The finding to allow comes from the daemon's lint (`icaro preview
+	// lint` itself runs offline, in internal/localcmd).
+	c, err := (&Options{}).Client(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	out, _ = runCLI(t, "", "preview", "lint", "--json", risky)
-	var res struct {
-		Blocked []struct {
-			ID string `json:"id"`
-		} `json:"blocked"`
+	lint, err := c.PreviewLint(context.Background(), risky)
+	if err != nil || len(lint.Blocked) == 0 {
+		t.Fatalf("lint: %v %+v", err, lint)
 	}
-	if err := json.Unmarshal([]byte(out), &res); err != nil || len(res.Blocked) == 0 {
-		t.Fatalf("lint --json: %v\n%s", err, out)
-	}
-	failCLI(t, "", "preview", "lint", t.TempDir()) // no compose file
+	res := lint
+	var out string
 
 	failCLI(t, "name at least one --finding", "preview", "allow", risky)
 	failCLI(t, "pass --yes", "preview", "allow", risky, "--finding", res.Blocked[0].ID)
 	wantCLI(t, []string{"preview", "allow", risky, "--finding", res.Blocked[0].ID, "--yes"}, "[allowed]")
 	wantCLI(t, []string{"preview", "allow", "--json", risky, "--finding", res.Blocked[0].ID, "--yes"}, `"findings"`)
-	wantCLI(t, []string{"preview", "lint", risky}, "[allowed]")
 	failCLI(t, "", "preview", "allow", risky, "--finding", "no-such-finding", "--yes")
 
 	wantCLI(t, []string{"preview", "list"}, "ID", "STATUS")

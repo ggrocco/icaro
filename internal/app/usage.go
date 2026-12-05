@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"icaro/internal/api"
+	"icaro/internal/service/usagesvc"
 	"icaro/internal/usage"
 )
 
@@ -30,9 +31,9 @@ func init() {
 		// transcripts plus stored snapshots for rows whose transcript is
 		// gone. Snapshots are written by the periodic job below and by
 		// `icaro usage`.
-		api.RegisterUsage(a.API, func(ctx context.Context, since string) (*usage.Report, error) {
+		api.RegisterUsage(a.API, usagesvc.New(func(ctx context.Context, since string) (*usage.Report, error) {
 			return usage.BuildReport(ctx, opts(since))
-		})
+		}))
 		a.Add(&usageSnapshots{a: a, opts: opts})
 		return nil
 	})

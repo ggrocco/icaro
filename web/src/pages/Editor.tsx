@@ -161,6 +161,7 @@ export function Editor({ name, initial, onSaved, chat, onChatSettled }: Props) {
               workflows={workflows.data ?? []}
               issues={issues}
               focus={focus}
+              remember={name}
             />
           )}
           {tab === "yaml" && <YamlEditor label="Workflow YAML" value={yaml} onChange={setYaml} issues={issues} schema={schema.data} />}

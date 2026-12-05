@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"icaro/internal/service"
-	"icaro/internal/store"
 	"icaro/web"
 )
 
@@ -46,7 +45,7 @@ func (s *Server) RegisterUI(o UIOptions) {
 	m := s.mux
 	m.HandleFunc("POST /api/v1/ui/login", s.handleUILogin)
 	m.HandleFunc("POST /api/v1/ui/logout", s.handleUILogout)
-	m.Handle("GET /api/v1/ui/me", s.auth(store.ScopeRead, func(w http.ResponseWriter, r *http.Request) {
+	m.Handle("GET /api/v1/ui/me", s.auth(service.ScopeRead, func(w http.ResponseWriter, r *http.Request) {
 		t := TokenFrom(r.Context())
 		writeJSON(w, http.StatusOK, service.UIPrincipal{Name: t.Name, Scope: t.Scope, Local: IsLoopbackPrincipal(r.Context())})
 	}))
@@ -69,7 +68,7 @@ func (s *Server) RegisterUI(o UIOptions) {
 			writeJSON(w, http.StatusOK, map[string]any{"url": strings.TrimRight(base, "/") + "/ui/", "base_url": base, "trusted": true})
 			return
 		}
-		code, err := s.svc.NewUILoginCode(r.Context(), "local", store.ScopeWrite)
+		code, err := s.svc.NewUILoginCode(r.Context(), "local", service.ScopeWrite)
 		if err != nil {
 			s.writeError(w, err)
 			return

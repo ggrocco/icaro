@@ -254,25 +254,7 @@ func (m *Manager) startWorker(ctx context.Context, after <-chan struct{}) *worke
 // NormalizePath makes worktree paths comparable: absolute, with symlinks
 // resolved in the deepest existing ancestor, so a path normalizes the same
 // before and after its directory is deleted.
-func NormalizePath(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return "", err
-	}
-	abs = filepath.Clean(abs)
-	rest := ""
-	for cur := abs; ; {
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(real, rest), nil
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return abs, nil
-		}
-		rest = filepath.Join(filepath.Base(cur), rest)
-		cur = parent
-	}
-}
+func NormalizePath(p string) (string, error) { return paths.Resolve(p) }
 
 // AddRequest registers a worktree.
 type AddRequest struct {

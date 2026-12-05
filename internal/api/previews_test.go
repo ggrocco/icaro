@@ -17,6 +17,7 @@ import (
 	"icaro/internal/paths"
 	"icaro/internal/preview"
 	"icaro/internal/service"
+	"icaro/internal/service/previewsvc"
 	"icaro/internal/store"
 )
 
@@ -71,7 +72,7 @@ func TestPreviewEndpoints(t *testing.T) {
 	go func() { _ = m.Run(ctx) }()
 	key, _ := crypto.NewKey()
 	srv := New(service.New(service.Options{Store: st, Key: key, Log: quiet}), quiet)
-	RegisterPreviews(srv, m)
+	RegisterPreviews(srv, previewsvc.New(m))
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)
 	mk := func(name, scope string) *apiclient.Client {

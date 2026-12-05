@@ -11,22 +11,18 @@ import (
 	"time"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/apiclient/rest"
 	"icaro/internal/paths"
 	"icaro/internal/serial"
-	"icaro/internal/service"
-	"icaro/internal/store"
-	"icaro/internal/usage"
 )
 
 // fakeAPI is the slice of the daemon API the app uses.
 type fakeAPI struct {
 	ops       serial.Queue
 	down      bool
-	runs      map[string][]*service.RunInfo // by status
+	runs      map[string][]*apiclient.Run // by status
 	previews  []apiclient.Preview
-	workflows []*service.WorkflowInfo
-	usage     usage.Report
+	workflows []*apiclient.Workflow
+	usage     apiclient.UsageReport
 	fail      map[string]int // path prefix -> HTTP status
 	calls     []string
 	pings     int // health checks of the local daemon
@@ -34,7 +30,7 @@ type fakeAPI struct {
 
 func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 	t.Helper()
-	f := &fakeAPI{ops: serial.New(), runs: map[string][]*service.RunInfo{}, fail: map[string]int{}, usage: usage.Report{Timezone: "UTC"}}
+	f := &fakeAPI{ops: serial.New(), runs: map[string][]*apiclient.Run{}, fail: map[string]int{}, usage: apiclient.UsageReport{Timezone: "UTC"}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -71,9 +67,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && p == "/api/v1/runs":
 		reply(map[string]any{"runs": f.runs[r.URL.Query().Get("status")]})
 	case r.Method == http.MethodPost && strings.HasSuffix(p, "/cancel"):
-		reply(service.RunInfo{ID: strings.Split(p, "/")[4], Status: store.RunCancelled})
+		reply(apiclient.Run{ID: strings.Split(p, "/")[4], Status: apiclient.RunCancelled})
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/api/v1/workflows/") && strings.HasSuffix(p, "/runs"):
-		reply(service.RunInfo{ID: "r-new", Workflow: strings.Split(p, "/")[4], Status: store.RunQueued})
+		reply(apiclient.Run{ID: "r-new", Workflow: strings.Split(p, "/")[4], Status: apiclient.RunQueued})
 	case p == "/api/v1/previews":
 		reply(map[string]any{"previews": f.previews})
 	case p == "/api/v1/workflows":
@@ -89,7 +85,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 
 // remoteDaemon reaches the fake as a TCP daemon.
 func remoteDaemon(srv *httptest.Server) *Daemon {
-	return &Daemon{Client: rest.New(srv.URL, "t"), Remote: true}
+	return &Daemon{Client: apiclient.New(srv.URL, "t"), Remote: true}
 }
 
 // localDaemon reaches the fake as the local daemon, with its health
@@ -121,7 +117,7 @@ func (s *starter) count() (n int) {
 
 func localDaemon(f *fakeAPI, srv *httptest.Server, st *starter) *Daemon {
 	return &Daemon{
-		Client: rest.New(srv.URL, ""), icaro: "/opt/icaro/bin/icaro", args: []string{"--home", "/h"},
+		Client: apiclient.New(srv.URL, ""), icaro: "/opt/icaro/bin/icaro", args: []string{"--home", "/h"},
 		start: st.start,
 		ping: func(context.Context, paths.Layout) (err error) {
 			f.ops.Do(func() {
