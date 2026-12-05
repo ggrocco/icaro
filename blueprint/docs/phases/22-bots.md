@@ -17,7 +17,7 @@
   - The config keys `bots.profiles` (empty by default), `bots.max_active` (2), `bots.idle_timeout`, `bots.max_threads` (2) and `bots.thread_idle_close` (7 days).
   - Validation: a bot's profile must be listed, and a bot with a computer needs a defined computer profile.
 
-  *(Done: the `bots` table (migration 00023, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. Open: the `bot` session kind, which comes with bot sessions; the other `bots.*` keys, which come with the code that uses them; the computer field, which comes with [Phase 23](23-computers.md).)*
+  *(Done: the `bots` table (migration 00024, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. Open: the `bot` session kind, which comes with bot sessions; the other `bots.*` keys, which come with the code that uses them; the computer field, which comes with [Phase 23](23-computers.md).)*
 - [ ] **Persistent bot homes.**
   - `~/.icaro/bots/<id>/home` is a layer over the profile's seed that is kept across container stops: overlay on Linux, a copy elsewhere, as in ADR 0012.
   - The agent catalog writes the instructions file into it.
