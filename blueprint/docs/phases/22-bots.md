@@ -17,19 +17,23 @@
   - The config keys `bots.profiles` (empty by default), `bots.max_active` (2), `bots.idle_timeout`, `bots.max_threads` (2) and `bots.thread_idle_close` (7 days).
   - Validation: a bot's profile must be listed, and a bot with a computer needs a defined computer profile.
 
-  *(Done: the `bots` table (migration 00024, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. Open: the `bot` session kind, which comes with bot sessions; the other `bots.*` keys, which come with the code that uses them; the computer field, which comes with [Phase 23](23-computers.md).)*
+  *(Done: the `bots` table (migration 00024, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. The `bot` session kind and `bots.max_active` / `bots.idle_timeout` came with bot sessions. Open: `bots.max_threads` and `bots.thread_idle_close`, which come with threads; the computer field, which comes with [Phase 23](23-computers.md).)*
 - [ ] **Persistent bot homes.**
   - `~/.icaro/bots/<id>/home` is a layer over the profile's seed that is kept across container stops: overlay on Linux, a copy elsewhere, as in ADR 0012.
   - The agent catalog writes the instructions file into it.
   - On a microVM profile ([ADR 0048](../adr/0048-microvm-runtime.md)), the bot's MCP server is reached through the egress proxy's relay with the session's capability token, as for agent sessions.
   - While `icaro login <profile>` runs, that profile's bots are not started.
   - `icaro bot reset-login <bot> --yes` removes the catalog's credential files from the layer.
-- [ ] **Workspace.** `~/.icaro/bots/<id>/workspace` is mounted at `/workspace` under the mount policy. Host-side reads go through a guarded reader: `os.Root`, non-blocking, a regular-file check, a size cap.
-- [ ] **Bot sessions.**
+
+  *(Done, with the workspace and bot sessions, in one pull request: `creds.PrepareBot` makes the layer once under `~/.icaro/bots/<id>/home` and reuses it; a layer keeps its form, and an overlay is folded into a copy when overlays stop working. The layer records its profile: on a profile change, the next start points the overlay at the new seed and removes every catalog agent's credential files. The instructions file is written at each start. The login lease of `icaro login` already holds a bot's session queued like any other, and a running bot on an overlay refuses the login. `reset-login` holds the bot, stops it and resets the layer. Open: bots get no MCP socket yet, so the microVM relay comes with **Bot tools**.)*
+- [x] **Workspace.** `~/.icaro/bots/<id>/workspace` is mounted at `/workspace` under the mount policy. Host-side reads go through a guarded reader: `os.Root`, non-blocking, a regular-file check, a size cap. *(Done: `~/.icaro` is a credential directory the user mount policy refuses, so the daemon mounts the workspace itself after checking it is a real directory, never a link; `session.ReadBotFile` is the reader.)*
+- [x] **Bot sessions.**
   - One long-lived container per active bot, under the baseline, with the profile's egress, runtime and `inject`.
   - It is stopped after `bots.idle_timeout`.
   - Startup reconciliation re-attaches or stops each bot container.
   - The `bots.max_active` cap is claimed by compare-and-set.
+
+  *(Done: migration 00025 adds `sessions.bot_id` with a unique partial index, so a bot has one session row; `session.EnsureBot` creates or requeues it and the run loop claims it under `bots.max_active`. The idle stop is claimed in the probe tick and refuses new turns while it runs. A bot container that fails its liveness check, or cannot be re-attached at startup, is stopped instead of orphaned, keeping its home and workspace. Pausing lets running turns finish; archiving or a new profile stops the container; deleting removes the session, home and workspace. An integration test checks two bots' isolation from inside their containers and that their files survive a stop and a daemon restart.)*
 - [ ] **Turns.**
   - One headless `docker exec` per delivery, resuming the conversation id of the delivery's thread. Up to `bots.max_threads` turns run at once, each in its own thread. The stream is parsed, capped and redacted as written.
   - Cancel stops the CLI's process group.

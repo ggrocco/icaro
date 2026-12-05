@@ -20,6 +20,7 @@ func RegisterBots(s *Server, b *botsvc.Service) {
 	m.Handle("PATCH /api/v1/bots/{name}", s.Auth(service.ScopeWrite, h.update))
 	m.Handle("DELETE /api/v1/bots/{name}", s.Auth(service.ScopeWrite, h.remove))
 	m.Handle("POST /api/v1/bots/{name}/{action}", s.Auth(service.ScopeWrite, h.move))
+	m.Handle("POST /api/v1/bots/{name}/reset-login", s.Auth(service.ScopeWrite, h.resetLogin))
 }
 
 type botHandlers struct {
@@ -91,4 +92,13 @@ func (h *botHandlers) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, b)
+}
+
+func (h *botHandlers) resetLogin(w http.ResponseWriter, r *http.Request) {
+	out, err := h.b.ResetLogin(r.Context(), r.PathValue("name"))
+	if err != nil {
+		h.s.writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

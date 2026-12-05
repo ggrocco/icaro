@@ -23,10 +23,10 @@ func newBotCmd(opts *Options) *cobra.Command {
 			"Only people manage bots; no agent tool can create, change or delete one.",
 	}
 	cmd.AddCommand(botCreateCmd(opts), botListCmd(opts), botShowCmd(opts), botEditCmd(opts),
-		botMoveCmd(opts, apiclient.BotPause, "Stop a bot claiming work; its queue is kept"),
+		botMoveCmd(opts, apiclient.BotPause, "Stop a bot claiming work; running turns finish and its queue is kept"),
 		botMoveCmd(opts, apiclient.BotResume, "Let a paused bot claim work again"),
-		botMoveCmd(opts, apiclient.BotArchive, "Stop a bot for good and make it read-only; its history is kept"),
-		botRmCmd(opts))
+		botMoveCmd(opts, apiclient.BotArchive, "Stop a bot and its container for good and make it read-only; its history is kept"),
+		botRmCmd(opts), botResetLoginCmd(opts))
 	return cmd
 }
 
@@ -154,7 +154,10 @@ func botEditCmd(opts *Options) *cobra.Command {
 	edit := &cobra.Command{
 		Use:   "edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
 		Short: "Change a bot's profile, display name, description or instructions (its name never changes)",
-		Args:  cobra.ExactArgs(1),
+		Long: "Change a bot's profile, display name, description or instructions. Its name never changes.\n" +
+			"A new profile stops the bot's container at once, ending a running turn; new instructions apply\n" +
+			"at the container's next start.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var req apiclient.UpdateBotRequest
 			for flag, dst := range map[string]**string{"display-name": &req.DisplayName, "description": &req.Description, "profile": &req.Profile} {
@@ -218,11 +221,11 @@ func botRmCmd(opts *Options) *cobra.Command {
 	var yes bool
 	rm := &cobra.Command{
 		Use:   "rm NAME",
-		Short: "Delete a bot",
+		Short: "Delete a bot with its container, home layer, transcripts and workspace",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !yes {
-				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete bot "+args[0]+"?")
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete bot "+args[0]+" with its transcripts and workspace?")
 				if err != nil || !ok {
 					return err
 				}
@@ -240,4 +243,45 @@ func botRmCmd(opts *Options) *cobra.Command {
 	}
 	rm.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	return rm
+}
+
+func botResetLoginCmd(opts *Options) *cobra.Command {
+	var yes bool
+	reset := &cobra.Command{
+		Use:   "reset-login NAME",
+		Short: "Stop a bot and drop its own copy of the agent's login, so the profile's login applies",
+		Long: "A bot's home layer keeps the token refreshes its agent CLI writes. When the bot reports that its\n" +
+			"login expired, sign the profile in again (icaro login PROFILE), then reset the bot's login: its\n" +
+			"container is stopped and the agent's credential files are removed from its layer, so its next\n" +
+			"start uses the profile's login. Its transcripts and workspace stay.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yes {
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Stop bot "+args[0]+" and reset its login?")
+				if err != nil || !ok {
+					return err
+				}
+			}
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			r, err := c.ResetBotLogin(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if len(r.Changed) == 0 {
+				fmt.Fprintf(out, "bot %s had no login of its own; it uses the profile's\n", args[0])
+				return nil
+			}
+			fmt.Fprintf(out, "reset the login of bot %s:\n", args[0])
+			for _, f := range r.Changed {
+				fmt.Fprintf(out, "  %s\n", f)
+			}
+			return nil
+		},
+	}
+	reset.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return reset
 }

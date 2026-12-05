@@ -54,7 +54,13 @@ func TestBotCommands(t *testing.T) {
 	}
 	wantCLI(t, []string{"bot", "ls", "--all"}, "support", "archived")
 
-	if out, err := runCLI(t, "n\n", "bot", "rm", "billing"); err != nil || !strings.Contains(out, "Delete bot billing?") {
+	if out, err := runCLI(t, "n\n", "bot", "reset-login", "billing"); err != nil || !strings.Contains(out, "reset its login?") {
+		t.Fatalf("reset-login declined: %v\n%s", err, out)
+	}
+	wantCLI(t, []string{"bot", "reset-login", "billing", "--yes"}, "bot billing had no login of its own")
+	failCLI(t, "read-only", "bot", "reset-login", "support", "--yes")
+
+	if out, err := runCLI(t, "n\n", "bot", "rm", "billing"); err != nil || !strings.Contains(out, "Delete bot billing with its transcripts and workspace?") {
 		t.Fatalf("rm declined: %v\n%s", err, out)
 	}
 	wantCLI(t, []string{"bot", "show", "billing"}, "billing")

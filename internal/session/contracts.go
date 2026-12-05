@@ -30,12 +30,15 @@ const (
 	// KindAssist backs one workflow assistant chat (ADR 0035): a scratch
 	// workspace, an idle container, and the assistant's MCP tools.
 	KindAssist = "assist"
+	// KindBot runs one bot (ADR 0051): a long-lived container over the
+	// bot's persistent home layer and workspace, with no worktree.
+	KindBot = "bot"
 )
 
 // interactive reports kinds whose container the session manager runs and
-// supervises (an agent's or an assistant's); a run session's containers
-// belong to the workflow engine.
-func interactive(kind string) bool { return kind == KindAgent || kind == KindAssist }
+// supervises (an agent's, an assistant's or a bot's); a run session's
+// containers belong to the workflow engine.
+func interactive(kind string) bool { return kind == KindAgent || kind == KindAssist || kind == KindBot }
 
 // Session is the persisted parent row (ADR 0006).
 type Session struct {
@@ -48,6 +51,7 @@ type Session struct {
 	ContainerID       string     `json:"container_id,omitempty"`
 	PreviewInstanceID string     `json:"preview_instance_id,omitempty"`
 	RunID             string     `json:"run_id,omitempty"`
+	BotID             string     `json:"bot_id,omitempty"`
 	Status            string     `json:"status"`
 	Error             string     `json:"error,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`

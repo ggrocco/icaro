@@ -226,3 +226,5 @@ Each workflow run also gets a session of kind `run`, whose workspace its steps s
 ## Assistant sessions
 
 Each [workflow assistant](assistant.md) chat gets a session of kind `assist` ([ADR 0035](../blueprint/docs/adr/0035-workflow-assistant-chat.md)): a scratch workspace instead of a worktree, a container that idles between messages and stops after `assistant.idle_timeout`, and an MCP socket that serves the assistant's tools instead of memory. They have their own cap, `assistant.max_active`, and do not count against `sessions.max_active`. `icaro session list --kind assist` shows them; deleting the chat removes its session.
+
+Each running [bot](bots.md) gets a session of kind `bot` ([ADR 0051](../blueprint/docs/adr/0051-bots.md)): no worktree, a home layer and a `/workspace` kept across stops under `~/.icaro/bots/<id>`, a container that stops after `bots.idle_timeout`, and its own cap, `bots.max_active`. Deleting the bot removes its session and files.
