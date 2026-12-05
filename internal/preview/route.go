@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"icaro/internal/safefile"
 )
 
 // Network is the dedicated external network every routed service joins.
@@ -223,8 +226,18 @@ var configFiles = []string{
 	"poetry.lock", "Pipfile.lock", "uv.lock", "Cargo.lock", "composer.lock", "mix.lock", "Dockerfile",
 }
 
+// maxConfigFileSize caps each file ConfigHash and the compose fallback
+// read. Lockfiles of large monorepos run to tens of MiB; past this a file
+// is refused rather than read.
+const maxConfigFileSize = 64 << 20
+
 // ConfigHash hashes the compose files, .env and lockfiles in dir. Code
 // edits do not change it: hot reload is the dev server's job.
+//
+// dir is a worktree an agent controls and the watcher hashes every
+// worktree in one pass, so the files are read through safefile: a FIFO,
+// a device, a symlink out of dir or a file over maxConfigFileSize is an
+// error, never a read that blocks or does not end.
 func ConfigHash(dir string) (string, error) {
 	names := append(append([]string{}, ComposeFileNames...), OverrideFileNames...)
 	names = append(names, configFiles...)
@@ -239,6 +252,11 @@ func ConfigHash(dir string) (string, error) {
 		}
 	}
 	sort.Strings(names)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
 	h := sha256.New()
 	seen := map[string]bool{}
 	for _, n := range names {
@@ -246,20 +264,37 @@ func ConfigHash(dir string) (string, error) {
 			continue
 		}
 		seen[n] = true
-		f, err := os.Open(filepath.Join(dir, n))
-		if errors.Is(err, os.ErrNotExist) {
+		// Each present file hashes as name NUL content NUL; a missing one
+		// adds nothing. Copy writes nothing unless the file opened.
+		pw := &prefixWriter{w: h, prefix: []byte(n + "\x00")}
+		_, err := safefile.Copy(pw, root, n, maxConfigFileSize)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(h, "%s\x00", n)
-		_, err = io.Copy(h, f)
-		_ = f.Close()
-		if err != nil {
-			return "", err
-		}
+		pw.flush()
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+// prefixWriter writes prefix before the first byte written through it,
+// or on flush when nothing was (an empty file).
+type prefixWriter struct {
+	w      io.Writer
+	prefix []byte
+}
+
+func (p *prefixWriter) Write(b []byte) (int, error) {
+	p.flush()
+	return p.w.Write(b)
+}
+
+func (p *prefixWriter) flush() {
+	if p.prefix != nil {
+		_, _ = p.w.Write(p.prefix)
+		p.prefix = nil
+	}
 }
