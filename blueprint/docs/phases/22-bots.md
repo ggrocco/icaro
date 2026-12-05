@@ -17,7 +17,7 @@
   - The config keys `bots.profiles` (empty by default), `bots.max_active` (2), `bots.idle_timeout`, `bots.max_threads` (2) and `bots.thread_idle_close` (7 days).
   - Validation: a bot's profile must be listed, and a bot with a computer needs a defined computer profile.
 
-  *(Done: the `bots` table (migration 00023, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. The `bot` session kind and `bots.max_active` / `bots.idle_timeout` came with bot sessions. Open: `bots.max_threads` and `bots.thread_idle_close`, which come with threads; the computer field, which comes with [Phase 23](23-computers.md).)*
+  *(Done: the `bots` table (migration 00024, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. The `bot` session kind and `bots.max_active` / `bots.idle_timeout` came with bot sessions. Open: `bots.max_threads` and `bots.thread_idle_close`, which come with threads; the computer field, which comes with [Phase 23](23-computers.md).)*
 - [ ] **Persistent bot homes.**
   - `~/.icaro/bots/<id>/home` is a layer over the profile's seed that is kept across container stops: overlay on Linux, a copy elsewhere, as in ADR 0012.
   - The agent catalog writes the instructions file into it.
@@ -33,7 +33,7 @@
   - Startup reconciliation re-attaches or stops each bot container.
   - The `bots.max_active` cap is claimed by compare-and-set.
 
-  *(Done: migration 00024 adds `sessions.bot_id` with a unique partial index, so a bot has one session row; `session.EnsureBot` creates or requeues it and the run loop claims it under `bots.max_active`. The idle stop is claimed in the probe tick and refuses new turns while it runs. A bot container that fails its liveness check, or cannot be re-attached at startup, is stopped instead of orphaned, keeping its home and workspace. Pausing lets running turns finish; archiving or a new profile stops the container; deleting removes the session, home and workspace. An integration test checks two bots' isolation from inside their containers and that their files survive a stop and a daemon restart.)*
+  *(Done: migration 00025 adds `sessions.bot_id` with a unique partial index, so a bot has one session row; `session.EnsureBot` creates or requeues it and the run loop claims it under `bots.max_active`. The idle stop is claimed in the probe tick and refuses new turns while it runs. A bot container that fails its liveness check, or cannot be re-attached at startup, is stopped instead of orphaned, keeping its home and workspace. Pausing lets running turns finish; archiving or a new profile stops the container; deleting removes the session, home and workspace. An integration test checks two bots' isolation from inside their containers and that their files survive a stop and a daemon restart.)*
 - [x] **Turns.**
   - One headless `docker exec` per delivery, resuming the conversation id of the delivery's thread. Up to `bots.max_threads` turns run at once, each in its own thread. The stream is parsed, capped and redacted as written.
   - Cancel stops the CLI's process group.
