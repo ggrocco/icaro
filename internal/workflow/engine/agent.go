@@ -317,14 +317,6 @@ func (rx *runExec) readAgentStream(ctx context.Context, containerID, agent strin
 			// The result is the agent's last message: text after its last
 			// tool use.
 			result.Reset()
-		case stream.KindUsage:
-			if u := ev.Usage; u != nil {
-				out.usage.Input += u.Input
-				out.usage.Output += u.Output
-				out.usage.CacheRead += u.CacheRead
-				out.usage.CacheWrite += u.CacheWrite
-				out.usage.CostUSD += u.CostUSD
-			}
 		}
 		for _, l := range formatEvent(ev) {
 			lc.write(true, []byte(l+"\n"))
@@ -339,6 +331,14 @@ func (rx *runExec) readAgentStream(ctx context.Context, containerID, agent strin
 		}
 		if stderr.over {
 			lc.line("stderr: (truncated)")
+		}
+	}
+	// The CLI's own totals, or, for an attempt killed or cut before its
+	// result, what its messages reported up to then.
+	if u := sum.Usage; u != nil {
+		out.usage = *u
+		if sum.PartialUsage {
+			lc.line(fmt.Sprintf("usage until it stopped: %d input, %d output tokens", u.Input+u.CacheRead, u.Output))
 		}
 	}
 	out.terminal = sum.Terminal

@@ -51,6 +51,15 @@ type Config struct {
 	Usage        UsageConfig                  `yaml:"usage"`
 	Update       UpdateConfig                 `yaml:"update"`
 	Vault        VaultConfig                  `yaml:"vault"`
+	Bots         BotsConfig                   `yaml:"bots"`
+}
+
+// BotsConfig tunes bots (ADR 0051).
+type BotsConfig struct {
+	// Profiles are the profiles bots may run under, empty by default:
+	// bots are off until the operator lists one, and a bot can name no
+	// other profile.
+	Profiles []string `yaml:"profiles"`
 }
 
 // VaultConfig tunes the vault (ADR 0049).
@@ -305,6 +314,20 @@ type AssistantConfig struct {
 	MemoryBudget int `yaml:"memory_budget"`
 }
 
+// InjectProfiles returns the profiles that inject a provider API key
+// (profiles.<name>.inject). Only their agents' own cost figures are shown
+// as estimates of a bill; a subscription login reports one too, but
+// nothing is billed for it (ADR 0022).
+func (c *Config) InjectProfiles() map[string]bool {
+	out := map[string]bool{}
+	for name, p := range c.Profiles {
+		if len(p.Inject) > 0 {
+			out[name] = true
+		}
+	}
+	return out
+}
+
 // AssistantProfile returns the profile the assistant runs under, or ""
 // when no profile has an agent with a headless chat mode.
 func (c *Config) AssistantProfile() string {
@@ -535,6 +558,7 @@ func (c *Config) Validate() error {
 	if _, ok := c.Profiles[c.Workflows.Profile]; !ok {
 		errs = append(errs, fmt.Errorf("workflows.profile %q is not a profile", c.Workflows.Profile))
 	}
+	errs = append(errs, validateAgentProfiles("bots.profiles", "bots", c.Profiles, c.Bots.Profiles)...)
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {
 		prof, ok := c.Profiles[p]
@@ -605,4 +629,25 @@ func isLoopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// validateAgentProfiles checks a list of profiles that run an agent CLI
+// headless (bots, ADR 0051): each must exist, run claude or codex, and
+// appear once.
+func validateAgentProfiles(key, what string, profiles map[string]ProfileConfig, list []string) []error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, p := range list {
+		prof, ok := profiles[p]
+		switch {
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s: %q is not a profile", key, p))
+		case prof.Agent != "claude" && prof.Agent != "codex":
+			errs = append(errs, fmt.Errorf("%s: profile %q runs agent %q; %s need claude or codex", key, p, prof.Agent, what))
+		case seen[p]:
+			errs = append(errs, fmt.Errorf("%s: %q is listed twice", key, p))
+		}
+		seen[p] = true
+	}
+	return errs
 }

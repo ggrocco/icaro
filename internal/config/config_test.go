@@ -117,10 +117,12 @@ func TestValidate(t *testing.T) {
 	cfg.Profiles["inj"] = ProfileConfig{Egress: []string{}, Inject: map[string]string{"gemini": "k", "openai": "bad name", "anthropic": "ok-key"}}
 	cfg.Sessions.DefaultProfile = "nope"
 	cfg.Database.Driver = "mysql"
+	cfg.Bots.Profiles = []string{"claude", "claude", "missing", "inj"}
 	err = cfg.Validate()
 	for _, want := range []string{"version 99", "bad name", "noegress.egress is mandatory", "hostname", "default_profile", "mysql",
 		`noprivatehost.egress: "private:"`, `privateport.egress: "private:registry.lan:5000"`,
-		"inj.inject: unknown provider \"gemini\"", "inj.inject.openai: \"bad name\" is not a secret name"} {
+		"inj.inject: unknown provider \"gemini\"", "inj.inject.openai: \"bad name\" is not a secret name",
+		`bots.profiles: "claude" is listed twice`, `bots.profiles: "missing" is not a profile`, `bots.profiles: profile "inj" runs agent ""; bots need claude or codex`} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
@@ -352,6 +354,10 @@ func TestAssistantConfig(t *testing.T) {
 	cfg.Assistant.Profile = "pinned"
 	if got := cfg.AssistantProfile(); got != "pinned" {
 		t.Fatalf("explicit %q", got)
+	}
+	cfg.Profiles = map[string]ProfileConfig{"sub": {Agent: "claude"}, "api": {Agent: "claude", Inject: map[string]string{"anthropic": "k"}}}
+	if got := cfg.InjectProfiles(); len(got) != 1 || !got["api"] {
+		t.Fatalf("inject profiles %v", got)
 	}
 
 	cfg, _ = Load("")

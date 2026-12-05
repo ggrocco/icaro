@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -46,6 +48,11 @@ func TestClaudeCodeTranscripts(t *testing.T) {
 	// 01:00Z is 22:00 the previous day in São Paulo.
 	if opus == nil || opus.Day != "2025-03-01" || *opus.CostUSD != 5 {
 		t.Fatalf("opus: %+v", opus)
+	}
+	// A later 4.x is priced as itself ($5/MTok input), not as the
+	// claude-opus-4 prefix ($15) it starts with.
+	if o46 := find(recs, "profile:claude", "claude-opus-4-6"); o46 == nil || o46.CostUSD == nil || *o46.CostUSD != 5 {
+		t.Fatalf("opus 4.6: %+v", o46)
 	}
 	future := find(recs, "profile:claude", "claude-future-9")
 	if future == nil || future.CostUSD != nil {
@@ -118,12 +125,6 @@ func TestAlerts(t *testing.T) {
 	if l, _ := Location("Local"); l != time.Local {
 		t.Fatal("local")
 	}
-	if _, ok := PriceFor("claude-opus-4-1-2025"); !ok {
-		t.Fatal("prefix")
-	}
-	if p, _ := PriceFor("claude-opus-4-5-x"); p.Input != 5 {
-		t.Fatal("longest prefix wins")
-	}
 }
 
 func TestParseSince(t *testing.T) {
@@ -139,5 +140,46 @@ func TestParseSince(t *testing.T) {
 	var bad *BadOption
 	if _, err := ParseSince("yesterday", now); !errors.As(err, &bad) {
 		t.Fatalf("bad input: %v", err)
+	}
+}
+
+// TestOneHourCacheWrites is the regression test for 1-hour cache writes
+// priced at the 5-minute rate. Claude Code's usage breaks
+// cache_creation_input_tokens down by duration (usage.cache_creation), and
+// a 1-hour write costs 2x input where a 5-minute one costs 1.25x. Without
+// the breakdown every write is priced as a 5-minute one.
+func TestOneHourCacheWrites(t *testing.T) {
+	proj := filepath.Join(t.TempDir(), "projects", "p")
+	if err := os.MkdirAll(proj, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := func(id, cacheCreation string) string {
+		return `{"type":"assistant","timestamp":"2025-03-01T10:00:00Z","requestId":"r` + id + `","message":{"id":"m` + id +
+			`","model":"claude-sonnet-4-6","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000000` + cacheCreation + `}}}`
+	}
+	lines := []string{
+		line("1", `,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000000}`),     // all 1-hour: $6
+		line("2", `,"cache_creation":{"ephemeral_5m_input_tokens":600000,"ephemeral_1h_input_tokens":400000}`), // $2.25 + $2.40
+		line("3", ``), // no breakdown, all 5-minute: $3.75
+		line("4", `,"cache_creation":{"ephemeral_1h_input_tokens":5000000}`), // capped at the total: $6
+		line("5", `,"cache_creation":{"ephemeral_1h_input_tokens":-5}`),      // ignored: $3.75
+	}
+	if err := os.WriteFile(filepath.Join(proj, "s.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := (&ClaudeCode{Roots: []Root{{Label: "host", Dir: filepath.Dir(filepath.Dir(proj))}}}).Collect(context.Background(), since(), time.UTC)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("%+v %v", recs, err)
+	}
+	r := recs[0]
+	if r.Messages != 5 || r.CacheWriteTokens != 5_000_000 {
+		t.Fatalf("writes are counted in full whatever their duration: %+v", r)
+	}
+	if r.CostUSD == nil || math.Abs(*r.CostUSD-(6+4.65+3.75+6+3.75)) > 1e-9 {
+		got := -1.0
+		if r.CostUSD != nil {
+			got = *r.CostUSD
+		}
+		t.Fatalf("cost $%v, want $24.15", got)
 	}
 }

@@ -1,25 +1,23 @@
 # Phase 22 — Bots
 
-**Objective:** many persistent bots, each with its own identity, conversation, home layer, workspace, memory scope and inbox, running in its own container under an operator-allowed profile. Workflows reach bots through a `bot` step. Proposed in [ADR 0051](../adr/0051-bots.md) and [ADR 0052](../adr/0052-bot-inbox-and-delegation.md).
+**Objective:** many persistent bots, each with its own identity, conversation, home layer, workspace, memory scope and inbox, running in its own container under an operator-allowed profile. Each bot holds several threads, each its own CLI conversation. Workflows reach bots through a `bot` step. Decided in [ADR 0051](../adr/0051-bots.md) and [ADR 0052](../adr/0052-bot-inbox-and-delegation.md).
 
 **Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs:
 
-- ADRs 0051 and 0052 **accepted**, with their open questions settled:
-  - the default of `bots.max_active`;
-  - read access to project memory;
-  - parallel threads per bot;
-  - reordering queued deliveries.
+- ADRs 0051 and 0052 **accepted**, with their open questions settled. *(Done: `bots.max_active` is a constant 2; no project memory in v1; parallel threads from v1; queued deliveries are cancelled, not reordered.)* A change to any of them is made in the ADR first, then here.
+- The agent adapters of [Phase 14](14-workflow-assistant.md).
+- Spikes **S11** (headless turns on real logins) and **S16** (each CLI resumes a conversation by id from a home layer kept while its container was stopped and started again, and after a daemon upgrade). *(Open. As in [Phase 16](16-agent-steps.md), the phase is built and tested against modeled CLI streams with a fake CLI. Both spikes must pass on real logins before bots are released.)*
 
-  A change to any of them is made in the ADR first, then here.
-- Spike **S11** passed (headless turns on real logins), and the agent adapters of [Phase 14](14-workflow-assistant.md).
-- Spike **S16** passed: each CLI resumes a conversation by id from a home layer that was kept while its container was stopped and started again, and after a daemon upgrade.
+**Order.** The deliverables are built in the order listed, each in its own pull request, so every step merges with its tests and leaves a daemon that behaves as before for people who list no bot profile.
 
 ## Deliverables
 
 - [ ] **Bots.**
   - The `bots` table (both dialects) and the `bot` session kind, with an empty `worktree_path`.
-  - The config keys `bots.profiles` (empty by default), `bots.max_active` and `bots.idle_timeout`.
+  - The config keys `bots.profiles` (empty by default), `bots.max_active` (2), `bots.idle_timeout`, `bots.max_threads` (2) and `bots.thread_idle_close` (7 days).
   - Validation: a bot's profile must be listed, and a bot with a computer needs a defined computer profile.
+
+  *(Done: the `bots` table (migration 00023, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. Open: the `bot` session kind, which comes with bot sessions; the other `bots.*` keys, which come with the code that uses them; the computer field, which comes with [Phase 23](23-computers.md).)*
 - [ ] **Persistent bot homes.**
   - `~/.icaro/bots/<id>/home` is a layer over the profile's seed that is kept across container stops: overlay on Linux, a copy elsewhere, as in ADR 0012.
   - The agent catalog writes the instructions file into it.
@@ -33,13 +31,13 @@
   - Startup reconciliation re-attaches or stops each bot container.
   - The `bots.max_active` cap is claimed by compare-and-set.
 - [ ] **Turns.**
-  - One headless `docker exec` per delivery, resuming the bot's CLI conversation id. The stream is parsed, capped and redacted as written.
+  - One headless `docker exec` per delivery, resuming the conversation id of the delivery's thread. Up to `bots.max_threads` turns run at once, each in its own thread. The stream is parsed, capped and redacted as written.
   - Cancel stops the CLI's process group.
   - The next turn is told how the previous delivery ended.
-- [ ] **Inbox.**
-  - The tables `bot_messages` and `bot_deliveries`, with origins and lineage.
-  - Deliveries move through their statuses by compare-and-set claims.
-  - Queued messages from the same origin are merged into the next turn.
+- [ ] **Inbox and threads.**
+  - The tables `bot_threads`, `bot_messages` and `bot_deliveries`, with origins and lineage. Every bot has a `main` thread; `task` threads are opened by a person, by delegation (one per chain and caller) or by a `bot` step (new, or by `thread:` key), and close after `bots.thread_idle_close`.
+  - Deliveries move through their statuses by compare-and-set claims, one running per thread and at most `bots.max_threads` per bot.
+  - Queued messages of a thread from the same origin are merged into its next turn.
   - Pause, resume and cancel.
   - Restart marks `starting` and `running` deliveries `interrupted`. Retry posts again.
 - [ ] **Origins.** Non-person text is wrapped in the untrusted-data envelope. Memories written during non-person deliveries carry `untrusted_input` and cannot be pending handoffs. The origin is passed to the vault checks of Phase 24.
@@ -53,7 +51,7 @@
   - Schema, validator, engine and the run views.
   - It books the delivery on the step run in one transaction, with an idempotency key per attempt.
   - The run parks without a slot, and the delivery's end wakes it.
-  - Outputs are `reply`, `status` and `delivery`, and the timeout is a deadline.
+  - Outputs are `reply`, `status` and `delivery`, and the timeout is a deadline. An optional `thread:` key reuses one thread across runs.
   - Validation warns when the message reads `trigger.*` in a workflow with an integration trigger.
   - Run `go generate ./...` for the schema.
 - [ ] **Surfaces.**

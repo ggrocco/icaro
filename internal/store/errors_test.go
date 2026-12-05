@@ -118,7 +118,19 @@ func TestClosedDatabase(t *testing.T) {
 			_, err := s.ClaimDueRun(ctx, "daemon")
 			return err
 		},
-		"ParkRun":       func() error { return s.ParkRun(ctx, "r", nil) },
+		"ParkRun":   func() error { return s.ParkRun(ctx, "r", nil) },
+		"CreateBot": func() error { return s.CreateBot(ctx, &BotRow{Name: "b", Profile: "claude"}) },
+		"GetBot": func() error {
+			_, err := s.GetBot(ctx, "b")
+			return err
+		},
+		"ListBots": func() error {
+			_, err := s.ListBots(ctx, true)
+			return err
+		},
+		"UpdateBot":     func() error { return s.UpdateBot(ctx, &BotRow{ID: "b"}) },
+		"SetBotStatus":  func() error { return s.SetBotStatus(ctx, "b", BotPaused, BotActive) },
+		"DeleteBot":     func() error { return s.DeleteBot(ctx, "b") },
 		"PutRemoteHost": func() error { return s.PutRemoteHost(ctx, &RemoteHostRow{Alias: "a"}) },
 		"GetRemoteHost": func() error {
 			_, err := s.GetRemoteHost(ctx, "a")

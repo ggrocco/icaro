@@ -679,13 +679,14 @@ func TestAssistantCheck(t *testing.T) {
 }
 
 func TestAgentOptions(t *testing.T) {
-	cfg := &config.Config{Profiles: map[string]config.ProfileConfig{"rev": {Agent: "claude"}, "dev": {Agent: "codex"}}}
+	cfg := &config.Config{Profiles: map[string]config.ProfileConfig{"rev": {Agent: "claude", Inject: map[string]string{"anthropic": "k"}}, "dev": {Agent: "codex"}}}
 	if o := AgentOptions(cfg); o.Profiles == nil || len(o.Profiles) != 0 {
 		t.Fatalf("%+v", o)
 	}
 	cfg.Workflows.AgentProfiles = []string{"dev", "rev"}
 	o := AgentOptions(cfg)
-	if len(o.Profiles) != 2 || o.Profiles[0] != (workflow.AgentProfile{Name: "dev", Agent: "codex"}) || o.Profiles[1].Agent != "claude" {
+	if len(o.Profiles) != 2 || o.Profiles[0] != (workflow.AgentProfile{Name: "dev", Agent: "codex"}) ||
+		o.Profiles[1] != (workflow.AgentProfile{Name: "rev", Agent: "claude", Inject: true}) {
 		t.Fatalf("%+v", o.Profiles)
 	}
 }

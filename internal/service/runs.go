@@ -103,8 +103,9 @@ type AgentStepInfo struct {
 }
 
 // AgentUsageInfo is an agent step's token usage over its attempts.
-// CostUSD is the CLI's own figure, an estimate, set only for inject
-// (API-key) profiles.
+// CostUSD is the CLI's own figure, an estimate, set only while the step's
+// profile injects an API key: a subscription login reports a figure too,
+// but nothing is billed for it (ADR 0022).
 type AgentUsageInfo struct {
 	Input      int64    `json:"input"`
 	Output     int64    `json:"output"`
@@ -120,10 +121,6 @@ const maxPromptShown = 64 << 10
 func (s *Service) agentInfo(st *store.StepRun, spec *workflow.AgentSpec) *AgentStepInfo {
 	a := &AgentStepInfo{Profile: st.Profile, ImageDigest: st.ImageDigest, Memory: true,
 		Usage: AgentUsageInfo{Input: st.Usage.Input, Output: st.Usage.Output, CacheRead: st.Usage.CacheRead, CacheWrite: st.Usage.CacheWrite}}
-	if st.Usage.CostMicro > 0 {
-		c := float64(st.Usage.CostMicro) / 1e6
-		a.Usage.CostUSD = &c
-	}
 	if spec != nil {
 		a.Params, a.Memory = spec.Params, spec.MemoryOn()
 		if a.Profile == "" {
@@ -137,6 +134,12 @@ func (s *Service) agentInfo(st *store.StepRun, spec *workflow.AgentSpec) *AgentS
 	for _, p := range s.agents.Profiles {
 		if p.Name == a.Profile {
 			a.CLI = p.Agent
+			// Claude Code reports a cost on subscription logins too; only
+			// a profile that injects an API key is billed for it.
+			if p.Inject && st.Usage.CostMicro > 0 {
+				c := float64(st.Usage.CostMicro) / 1e6
+				a.Usage.CostUSD = &c
+			}
 		}
 	}
 	if st.LogPath != "" {
