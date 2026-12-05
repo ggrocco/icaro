@@ -140,3 +140,39 @@ func TestUpdateSessionIf(t *testing.T) {
 		}
 	})
 }
+
+// A bot has at most one session row, found by its bot id; the bot id is
+// fixed at creation.
+func TestBotSessions(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		a := &SessionRow{Kind: "bot", Profile: "claude", BotID: "b_1", Status: "queued"}
+		if err := s.CreateSession(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateSession(ctx, &SessionRow{Kind: "bot", Profile: "claude", BotID: "b_1", Status: "queued"}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("a second session of one bot: %v", err)
+		}
+		for _, r := range []*SessionRow{
+			{Kind: "bot", Profile: "claude", BotID: "b_2", Status: "queued"},
+			{Kind: "agent", Profile: "claude", Status: "queued"},
+			{Kind: "agent", Profile: "claude", Status: "queued"}, // many rows without a bot
+		} {
+			if err := s.CreateSession(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := s.ListSessions(ctx, SessionFilter{BotID: "b_1"})
+		if err != nil || len(got) != 1 || got[0].ID != a.ID || got[0].BotID != "b_1" || got[0].WorktreePath != "" {
+			t.Fatalf("%+v %v", got, err)
+		}
+		a.BotID = "b_other"
+		a.Status = "running"
+		if err := s.UpdateSession(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.GetSession(ctx, a.ID); got.BotID != "b_1" || got.Status != "running" {
+			t.Fatalf("the bot id never changes: %+v", got)
+		}
+	})
+}

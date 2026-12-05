@@ -135,11 +135,11 @@ A bot is a persistent agent identity (ADR 0051): a name, standing instructions, 
 bots.profiles that it runs under. Bots are off until the operator lists at least one profile there.
 Only people manage bots; no agent tool can create, change or delete one.
 
-Subcommands: `archive` `create` `edit` `ls` `pause` `resume` `rm` `show`
+Subcommands: `archive` `create` `edit` `ls` `pause` `reset-login` `resume` `rm` `show`
 
 ## `icaro bot archive`
 
-Stop a bot for good and make it read-only; its history is kept
+Stop a bot and its container for good and make it read-only; its history is kept
 
 ```text
 icaro bot archive NAME
@@ -163,7 +163,9 @@ icaro bot create NAME --profile P [--display-name TEXT] [--description TEXT] [--
 
 ## `icaro bot edit`
 
-Change a bot's profile, display name, description or instructions (its name never changes)
+Change a bot's profile, display name, description or instructions. Its name never changes.
+A new profile stops the bot's container at once, ending a running turn; new instructions apply
+at the container's next start.
 
 ```text
 icaro bot edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
@@ -194,10 +196,25 @@ Aliases: list
 
 ## `icaro bot pause`
 
-Stop a bot claiming work; its queue is kept
+Stop a bot claiming work; running turns finish and its queue is kept
 
 ```text
 icaro bot pause NAME
+```
+
+## `icaro bot reset-login`
+
+A bot's home layer keeps the token refreshes its agent CLI writes. When the bot reports that its
+login expired, sign the profile in again (icaro login PROFILE), then reset the bot's login: its
+container is stopped and the agent's credential files are removed from its layer, so its next
+start uses the profile's login. Its transcripts and workspace stay.
+
+```text
+icaro bot reset-login NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
 ```
 
 ## `icaro bot resume`
@@ -210,7 +227,7 @@ icaro bot resume NAME
 
 ## `icaro bot rm`
 
-Delete a bot
+Delete a bot with its container, home layer, transcripts and workspace
 
 ```text
 icaro bot rm NAME [flags]
@@ -1117,7 +1134,7 @@ icaro session list [flags]
 ```
 
 ```text
-      --kind string      agent | run
+      --kind string      agent | run | step | assist | bot
       --project string   filter by project name
       --status string    filter by status
 ```

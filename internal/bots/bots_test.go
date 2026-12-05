@@ -262,3 +262,103 @@ func TestStoreRacesAndFailures(t *testing.T) {
 		t.Fatalf("a closed store fails the create: %v", err)
 	}
 }
+
+// fakeSessions records what the manager asks of the session spine.
+type fakeSessions struct {
+	calls   []string
+	err     error
+	changed []string
+}
+
+func (f *fakeSessions) StopBot(_ context.Context, id string) error {
+	f.calls = append(f.calls, "stop "+id)
+	return f.err
+}
+
+func (f *fakeSessions) RemoveBot(_ context.Context, id string) error {
+	f.calls = append(f.calls, "remove "+id)
+	return f.err
+}
+
+func (f *fakeSessions) ResetBotLogin(_ context.Context, id string) ([]string, error) {
+	f.calls = append(f.calls, "reset "+id)
+	return f.changed, f.err
+}
+
+// Archiving and a new profile stop the bot's container, pausing lets its
+// turns finish, removing removes its files, and reset-login resets its
+// layer.
+func TestBotSessions(t *testing.T) {
+	ctx := context.Background()
+	m, _ := newManager(t, "claude", "codex")
+	fs := &fakeSessions{}
+	m.SetSessions(fs)
+	b, err := m.Create(ctx, "me", CreateRequest{Name: "ops", Profile: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Update(ctx, "ops", UpdateRequest{Instructions: ptr("new"), Profile: ptr("claude")}); err != nil || len(fs.calls) != 0 {
+		t.Fatalf("instructions apply at the next start: %v %v", fs.calls, err)
+	}
+	if _, err := m.Update(ctx, "ops", UpdateRequest{Profile: ptr("codex")}); err != nil || strings.Join(fs.calls, ",") != "stop "+b.ID {
+		t.Fatalf("a new profile stops the container: %v %v", fs.calls, err)
+	}
+	if _, err := m.Pause(ctx, "ops"); err != nil || len(fs.calls) != 1 {
+		t.Fatalf("pausing lets running turns finish: %v %v", fs.calls, err)
+	}
+	fs.changed = []string{".claude/.credentials.json"}
+	if got, err := m.ResetLogin(ctx, "ops"); err != nil || len(got.Changed) != 1 || fs.calls[1] != "reset "+b.ID {
+		t.Fatalf("%v %v %v", got, fs.calls, err)
+	}
+	fs.changed = nil
+	if got, err := m.ResetLogin(ctx, "ops"); err != nil || got.Changed == nil || len(got.Changed) != 0 {
+		t.Fatalf("nothing changed is an empty list: %v %v", got, err)
+	}
+	if _, err := m.Archive(ctx, "ops"); err != nil || fs.calls[3] != "stop "+b.ID {
+		t.Fatalf("archiving stops the container: %v %v", fs.calls, err)
+	}
+	if _, err := m.ResetLogin(ctx, "ops"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an archived bot is read-only: %v", err)
+	}
+	if _, err := m.ResetLogin(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+
+	// The spine fails: the bot stays, so the call can be tried again.
+	fs.err = errors.New("docker is down")
+	if err := m.Remove(ctx, "ops"); err == nil || !strings.Contains(err.Error(), "docker is down") {
+		t.Fatal(err)
+	}
+	if _, err := m.Get(ctx, "ops"); err != nil {
+		t.Fatal("a failed removal keeps the bot", err)
+	}
+	if _, err := m.Archive(ctx, "ops"); err == nil {
+		t.Fatal("archive with a container that cannot stop")
+	}
+	c, _ := m.Create(ctx, "me", CreateRequest{Name: "web", Profile: "claude"})
+	if _, err := m.Update(ctx, c.Name, UpdateRequest{Profile: ptr("codex")}); err == nil {
+		t.Fatal("a profile move with a container that cannot stop")
+	}
+	if _, err := m.ResetLogin(ctx, c.Name); err == nil {
+		t.Fatal("reset-login that fails")
+	}
+	fs.err = nil
+	if err := m.Remove(ctx, "ops"); err != nil || fs.calls[len(fs.calls)-1] != "remove "+b.ID {
+		t.Fatalf("%v %v", fs.calls, err)
+	}
+	if _, err := m.Get(ctx, "ops"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+
+	// Without the spine, there is nothing to stop or reset.
+	bare, _ := newManager(t, "claude")
+	if _, err := bare.Create(ctx, "me", CreateRequest{Name: "x", Profile: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := bare.ResetLogin(ctx, "x"); err != nil || len(got.Changed) != 0 {
+		t.Fatal(got, err)
+	}
+	if _, err := bare.Archive(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+}
