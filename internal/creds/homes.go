@@ -14,6 +14,7 @@ package creds
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 
 	"icaro/internal/container"
 	"icaro/internal/paths"
+	"icaro/internal/safefile"
 )
 
 // Modes.
@@ -138,15 +140,30 @@ func (h *Homes) writable(profile, sessionID string) string {
 	return filepath.Join(dir, "home")
 }
 
+// maxHomeFileSize caps a home file Ícaro reads to configure an agent.
+// Claude Code keeps every project's history in .claude.json, so it is
+// generous.
+const maxHomeFileSize = 64 << 20
+
 // Read returns a home file as the session sees it (its layer, then the seed).
+//
+// Both layers are written by the agent's own CLI (the seed by `icaro
+// login`), and a session layer persists across restarts, so a file is
+// read on the host through safefile: a symlink out of its layer, a FIFO, a
+// device or an oversized file is an error, never followed, waited on or
+// read through.
 func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
-	for _, base := range []string{h.writable(profile, sessionID), h.SeedDir(profile)} {
-		b, err := os.ReadFile(filepath.Join(base, rel))
+	layers := []struct{ name, dir string }{
+		{"session home", h.writable(profile, sessionID)},
+		{"profile seed", h.SeedDir(profile)},
+	}
+	for _, l := range layers {
+		b, err := safefile.ReadFileIn(l.dir, rel, maxHomeFileSize)
 		if err == nil {
 			return b, true, nil
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, false, err
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, false, fmt.Errorf("%s: %w", l.name, err)
 		}
 	}
 	return nil, false, nil
@@ -154,15 +171,44 @@ func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
 
 // Write writes a file into the session's layer only; the seed is never
 // touched by a session. Call it after Prepare.
+//
+// It never writes through what the agent left at rel: the data goes to a
+// new file inside the layer, opened through an os.Root, which is then
+// renamed over rel, replacing a symlink or FIFO there rather than
+// following it. A directory on the way that leads out of the layer is
+// refused.
 func (h *Homes) Write(profile, sessionID, rel string, data []byte) error {
 	if strings.Contains(rel, "..") || filepath.IsAbs(rel) {
 		return fmt.Errorf("invalid home path %q", rel)
 	}
-	p := filepath.Join(h.writable(profile, sessionID), rel)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := writeIn(h.writable(profile, sessionID), rel, data); err != nil {
+		return fmt.Errorf("session home: %w", err)
+	}
+	return nil
+}
+
+func writeIn(dir, rel string, data []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o600)
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+		return err
+	}
+	tmp := rel + ".icaro-" + rand.Text()
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = root.Rename(tmp, rel)
+	}
+	if err != nil {
+		_ = root.Remove(tmp)
+	}
+	return err
 }
 
 // Release removes a session's layer (and overlay volume).
