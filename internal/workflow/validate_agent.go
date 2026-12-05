@@ -14,6 +14,10 @@ import (
 type AgentProfile struct {
 	Name  string `json:"name"`
 	Agent string `json:"agent"`
+	// Inject is set when the profile injects a provider API key
+	// (profiles.<name>.inject): only then is its CLI's cost figure an
+	// estimate of a bill (ADR 0022).
+	Inject bool `json:"-"`
 }
 
 // AgentOptions is what validation knows about agent steps. Profiles are in

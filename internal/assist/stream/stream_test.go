@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,10 +42,12 @@ func TestFixtures(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, _ := json.MarshalIndent(struct {
-				Events   []Event `json:"events"`
-				Dropped  int     `json:"dropped"`
-				Terminal Kind    `json:"terminal"`
-			}{evs, sum.Dropped, terminalKind(sum)}, "", "  ")
+				Events       []Event `json:"events"`
+				Dropped      int     `json:"dropped"`
+				Terminal     Kind    `json:"terminal"`
+				Usage        *Usage  `json:"usage,omitempty"`
+				PartialUsage bool    `json:"partial_usage,omitempty"`
+			}{evs, sum.Dropped, terminalKind(sum), sum.Usage, sum.PartialUsage}, "", "  ")
 			got = append(got, '\n')
 			golden := strings.TrimSuffix(f, ".jsonl") + ".golden"
 			if *update {
@@ -276,7 +279,7 @@ func FuzzParse(f *testing.F) {
 		for _, agent := range []string{"claude", "codex"} {
 			p, _ := New(agent)
 			n := 0
-			_, err := Read(bytes.NewReader(in), p, func(e Event) {
+			sum, err := Read(bytes.NewReader(in), p, func(e Event) {
 				n++
 				if len(e.Args) > 0 && !json.Valid(e.Args) {
 					t.Fatalf("%s: invalid args %q", agent, e.Args)
@@ -289,6 +292,56 @@ func FuzzParse(f *testing.F) {
 			if err != nil || n > MaxEvents+1 {
 				t.Fatalf("%s: err %v, %d events", agent, err, n)
 			}
+			if u := sum.Usage; u != nil && sum.PartialUsage && (u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0) {
+				t.Fatalf("%s: negative message usage %+v", agent, u)
+			}
 		}
 	})
+}
+
+// TestUsageWithoutResult is the regression test for killed attempts
+// losing their usage: usage came only from the final result event, so a
+// turn that timed out or was killed recorded 0 tokens. The tokens of the
+// messages it streamed are kept; the result's totals win when present.
+func TestUsageWithoutResult(t *testing.T) {
+	killed, err := os.ReadFile("testdata/claude/modeled/step-killed.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// msg_1 spans two lines (one per content block) and counts once.
+	_, sum := readAll(t, "claude", string(killed))
+	if sum.Terminal != nil || sum.Usage == nil || !sum.PartialUsage ||
+		*sum.Usage != (Usage{Input: 20, Output: 65, CacheRead: 19500, CacheWrite: 1800}) {
+		t.Fatalf("killed turn: usage %+v partial %v terminal %+v", sum.Usage, sum.PartialUsage, sum.Terminal)
+	}
+
+	// The CLI's own totals are authoritative when the turn finishes.
+	done := string(killed) + `{"type":"result","subtype":"success","result":"ok","total_cost_usd":0.5,"usage":{"input_tokens":30,"output_tokens":70,"cache_read_input_tokens":19000,"cache_creation_input_tokens":1900}}`
+	_, sum = readAll(t, "claude", done)
+	if sum.Usage == nil || sum.PartialUsage || *sum.Usage != (Usage{Input: 30, Output: 70, CacheRead: 19000, CacheWrite: 1900, CostUSD: 0.5}) {
+		t.Fatalf("finished turn: usage %+v partial %v", sum.Usage, sum.PartialUsage)
+	}
+
+	// A message's counts can grow across its lines; negative counts from
+	// the (untrusted) stream are ignored and sums saturate.
+	in := strings.Join([]string{
+		`{"type":"assistant","message":{"id":"a","usage":{"input_tokens":5,"output_tokens":1}}}`,
+		`{"type":"assistant","message":{"id":"a","usage":{"input_tokens":5,"output_tokens":9}}}`,
+		`{"type":"assistant","message":{"id":"b","usage":{"input_tokens":-7,"output_tokens":9223372036854775807}}}`,
+		`{"type":"assistant","message":{"usage":{"input_tokens":1}}}`,
+		`{"type":"assistant","message":{"usage":{"input_tokens":1}}}`,
+	}, "\n")
+	_, sum = readAll(t, "claude", in)
+	if sum.Usage == nil || sum.Usage.Input != 7 || sum.Usage.Output != math.MaxInt64 {
+		t.Fatalf("grown/negative/saturated: %+v", sum.Usage)
+	}
+
+	// Messages without usage, and Codex (whose stream reports usage only
+	// when the turn completes), leave a cut turn's usage unknown.
+	if _, sum = readAll(t, "claude", `{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"hi"}]}}`); sum.Usage != nil {
+		t.Fatalf("no usage fields: %+v", sum.Usage)
+	}
+	if _, sum = readAll(t, "codex", `{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"hi"}}`); sum.Usage != nil {
+		t.Fatalf("codex: %+v", sum.Usage)
+	}
 }

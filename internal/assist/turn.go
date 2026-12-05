@@ -133,8 +133,6 @@ func (s *Service) execTurn(ctx context.Context, a *actor, msgID, sid string, age
 			}
 		case stream.KindSession:
 			out.conversation = ev.ConversationID
-		case stream.KindUsage:
-			out.usage = ev.Usage
 		}
 		a.append(entry{Type: EntryEvent, MessageID: msgID, Event: &ev})
 	})
@@ -154,6 +152,8 @@ func (s *Service) execTurn(ctx context.Context, a *actor, msgID, sid string, age
 		}
 	}
 	out.text = b.String()
+	// The CLI's totals, or what a killed or cut turn's messages reported.
+	out.usage = sum.Usage
 	switch {
 	case ctx.Err() != nil:
 		out.status, out.err = store.TurnCancelled, "cancelled"

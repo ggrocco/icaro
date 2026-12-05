@@ -77,7 +77,7 @@ Run logs, integration manifests and memory can contain text written by someone e
 
 ## Usage and cost
 
-Each reply shows the tokens the CLI reported. A subscription reply shows tokens only. An API-key profile also shows the CLI's cost figure, labelled an estimate. The assistant's transcripts sit in the profile home, so `icaro usage` counts them too.
+Each reply shows the tokens the CLI reported. A subscription reply shows tokens only. An API-key profile also shows the CLI's cost figure, labelled an estimate. A reply cancelled, timed out or killed before the CLI's totals keeps the tokens its messages reported (Claude Code; Codex reports none until a turn completes). `icaro usage` and the **Usage** page count the replies as the `assistant` provider, one row per chat and day, and skip the chat session's own transcripts so nothing is counted twice.
 
 ## Memory
 

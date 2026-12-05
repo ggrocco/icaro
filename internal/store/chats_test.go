@@ -289,3 +289,43 @@ func TestChatsClosedStore(t *testing.T) {
 		t.Error("fail")
 	}
 }
+
+func TestListChatUsage(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		c := &Chat{Profile: "claude", Agent: "claude", Workflow: "triage"}
+		if err := s.CreateChat(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		before := Now()
+		u := &ChatMessage{ChatID: c.ID, Role: RoleUser, Text: "hi", Status: TurnDone}
+		a := &ChatMessage{ChatID: c.ID, Role: RoleAssistant, Status: TurnQueued}
+		idle := &ChatMessage{ChatID: c.ID, Role: RoleAssistant, Status: TurnQueued}
+		for _, m := range []*ChatMessage{u, a, idle} {
+			if err := s.AddChatMessage(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.Status, a.InputTokens, a.OutputTokens, a.CacheRead, a.CacheWrite, a.CostMicro = TurnError, 5, 6, 7, 8, 9
+		if ok, err := s.UpdateChatMessageIf(ctx, a, TurnQueued); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		// Only assistant turns with tokens, created at or after since.
+		got, err := s.ListChatUsage(ctx, before)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%+v %v", got, err)
+		}
+		g := got[0]
+		if g.ChatID != c.ID || g.Profile != "claude" || g.Workflow != "triage" || g.CreatedAt.Unix() != a.CreatedAt.Unix() ||
+			g.Input != 5 || g.Output != 6 || g.CacheRead != 7 || g.CacheWrite != 8 || g.CostMicro != 9 {
+			t.Fatalf("%+v", g)
+		}
+		if got, _ := s.ListChatUsage(ctx, time.Now().Add(time.Hour)); len(got) != 0 {
+			t.Fatalf("since: %+v", got)
+		}
+		_ = s.Close()
+		if _, err := s.ListChatUsage(ctx, before); err == nil {
+			t.Fatal("closed store")
+		}
+	})
+}

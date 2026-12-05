@@ -169,8 +169,24 @@ func TestInProjectsAndProfileRoots(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "stray"), nil, 0o600)
 	_ = os.Mkdir(filepath.Join(dir, "codex"), 0o700)
-	if got := ProfileRoots(dir); len(got) != 1 || got[0].Label != "profile:codex" {
+	if got := ProfileRoots(dir); len(got) != 1 || got[0].Label != "profile:codex" || !got[0].ProfileHome {
 		t.Fatalf("only directories are profiles: %+v", got)
+	}
+	home := Root{Dir: "/h/claude", ProfileHome: true}
+	for p, want := range map[string]string{
+		"/h/claude/sessions/01ABC":                "01ABC",
+		"/h/claude/sessions/01ABC/upper":          "",
+		"/h/claude/sessions":                      "",
+		"/h/claude/seed/sessions/01ABC":           "",
+		"relative/sessions/01ABC":                 "",
+		"/h/claude/sessions/01ABC/upper/.claude/": "",
+	} {
+		if id, ok := sessionLayer(home, p); id != want || ok != (want != "") {
+			t.Errorf("%s: %q %v", p, id, ok)
+		}
+	}
+	if _, ok := sessionLayer(Root{Dir: "/h/.claude"}, "/h/.claude/sessions/01ABC"); ok {
+		t.Error("only a profile home has session layers")
 	}
 }
 

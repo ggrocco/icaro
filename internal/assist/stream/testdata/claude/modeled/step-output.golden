@@ -35,5 +35,9 @@
     }
   ],
   "dropped": 0,
-  "terminal": "done"
+  "terminal": "done",
+  "usage": {
+    "input": 1800,
+    "output": 95
+  }
 }
