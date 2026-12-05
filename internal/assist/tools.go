@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"icaro/internal/mcp"
+	"icaro/internal/service"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -149,13 +150,16 @@ func (s *Service) registerTools(srv *mcp.Server) {
 			if err != nil {
 				return nil, fmt.Errorf("workflow %q is not saved; the person must save it before it can run", in.Name)
 			}
-			return s.gatedRun(ctx, c, w.Name, w.Version, in.Trigger)
+			return s.gatedRun(ctx, c, w, in.Trigger)
 		},
 	})
 }
 
-// gatedRun waits for a person to decide, then starts the run.
-func (s *Service) gatedRun(ctx context.Context, c *store.Chat, name string, version int, trigger map[string]any) (*mcp.ToolResult, error) {
+// gatedRun waits for a person to decide, then starts exactly what the
+// card showed: the version of w it names, pinned by number and digest,
+// under the approval's idempotency key, so it starts at most once.
+func (s *Service) gatedRun(ctx context.Context, c *store.Chat, w *service.WorkflowInfo, trigger map[string]any) (*mcp.ToolResult, error) {
+	name, version, digest := w.Name, w.Version, service.SpecDigest(w.YAML)
 	req, _ := json.Marshal(map[string]any{"workflow": name, "version": version, "trigger": trigger})
 	ap := &store.ChatApproval{ChatID: c.ID, Tool: ToolRun, Request: s.redactor(ctx).RedactString(string(req)), ExpiresAt: s.o.Now().Add(s.o.Config.Assistant.ApprovalTimeout)}
 	ch := make(chan string, 1)
@@ -179,9 +183,9 @@ func (s *Service) gatedRun(ctx context.Context, c *store.Chat, name string, vers
 	case <-timer.C:
 	case <-ctx.Done():
 	}
+	bg := context.WithoutCancel(ctx)
 	if decision == "" {
 		// Expire it, unless a decision won the race.
-		bg := context.WithoutCancel(ctx)
 		if got, err := s.o.Store.DecideChatApproval(bg, id, DecisionExpired, "", ""); err == nil {
 			info := approvalInfo(got)
 			a.append(entry{Type: EntryApproval, Approval: &info})
@@ -200,20 +204,89 @@ func (s *Service) gatedRun(ctx context.Context, c *store.Chat, name string, vers
 	default:
 		return mcp.JSONResult(map[string]any{"status": "expired", "note": "Nobody approved the run in time. Ask the person whether they want to run it."}), nil
 	}
-	got, _ := s.o.Store.GetChatApproval(context.WithoutCancel(ctx), id)
-	decider := "someone"
-	if got != nil && got.Actor != "" {
-		decider = got.Actor
-	}
-	run, err := s.o.Workflows.StartRun(context.WithoutCancel(ctx), name, trigger, decider+" via assistant "+c.ID)
+	got, err := s.o.Store.GetChatApproval(bg, id)
 	if err != nil {
 		return nil, fmt.Errorf("the run was approved but did not start: %w", err)
 	}
-	_ = s.o.Store.SetChatApprovalResult(context.WithoutCancel(ctx), id, run.ID)
-	if got != nil {
-		got.Result = run.ID
-		info := approvalInfo(got)
-		a.append(entry{Type: EntryApproval, Approval: &info})
+	decider := got.Actor
+	if decider == "" {
+		decider = "someone"
 	}
+	run, err := s.o.Workflows.StartManualRun(bg, service.ManualRun{
+		Workflow: name, Version: version, Digest: digest, Trigger: trigger,
+		Actor: decider + " via assistant " + c.ID, IdempotencyKey: approvalKey(id),
+	})
+	if err != nil {
+		s.failApproval(bg, got, s.redactor(bg).RedactString(fmt.Sprintf("The approved run of %s v%d did not start: %v.", name, version, err)))
+		return nil, fmt.Errorf("the run was approved but did not start: %w", err)
+	}
+	_ = s.o.Store.SetChatApprovalResult(bg, id, run.ID)
+	got.Result = run.ID
+	info = approvalInfo(got)
+	a.append(entry{Type: EntryApproval, Approval: &info})
 	return mcp.JSONResult(map[string]any{"status": "started", "run_id": run.ID, "workflow": run.Workflow, "version": run.Version}), nil
+}
+
+// approvalKey is the idempotency key of the run an approval starts.
+func approvalKey(approvalID string) string { return "chat-approval:" + approvalID }
+
+// failApproval records why an approved call produced nothing and says so
+// in its chat.
+func (s *Service) failApproval(ctx context.Context, ap *store.ChatApproval, reason string) {
+	if err := s.o.Store.FailChatApproval(ctx, ap.ID, reason); err != nil {
+		s.o.Log.Warn("assistant: record a failed approval", "approval", ap.ID, "err", err)
+		return
+	}
+	ap.Error = reason
+	s.noteApproval(ap, reason)
+}
+
+// noteApproval logs a decided call's outcome, and a note the chat shows.
+func (s *Service) noteApproval(ap *store.ChatApproval, note string) {
+	info := approvalInfo(ap)
+	a := s.actor(ap.ChatID)
+	a.append(entry{Type: EntryApproval, Approval: &info})
+	a.append(entry{Type: EntryStatus, Note: note})
+}
+
+// settleApproved settles the approved runs a restart caught between the
+// decision and the outcome (ADR 0035). One that started under its
+// approval's idempotency key gets that run as its result. Any other is
+// failed with a reason, not started now: the tool call that would report
+// it is gone, the stored trigger is redacted, and a run should not start
+// long after the person clicked without them seeing it.
+func (s *Service) settleApproved(ctx context.Context) (int, error) {
+	aps, err := s.o.Store.ListUnsettledChatApprovals(ctx, ToolRun)
+	if err != nil {
+		return 0, err
+	}
+	for _, ap := range aps {
+		what := runLabel(ap.Request)
+		run, err := s.o.Store.GetRunByIdempotencyKey(ctx, approvalKey(ap.ID))
+		switch {
+		case err == nil:
+			if err := s.o.Store.SetChatApprovalResult(ctx, ap.ID, run.ID); err != nil {
+				return 0, err
+			}
+			ap.Result = run.ID
+			s.noteApproval(ap, fmt.Sprintf("The approved run of %s started as run %s before the daemon restarted.", what, run.ID))
+		case errors.Is(err, store.ErrNotFound):
+			s.failApproval(ctx, ap, fmt.Sprintf("The approved run of %s did not start: the daemon restarted first, and nothing ran. Ask the assistant again to run it.", what))
+		default:
+			return 0, err
+		}
+	}
+	return len(aps), nil
+}
+
+// runLabel names the workflow and version of a run_workflow request.
+func runLabel(request string) string {
+	var r struct {
+		Workflow string `json:"workflow"`
+		Version  int    `json:"version"`
+	}
+	if json.Unmarshal([]byte(request), &r) != nil || r.Workflow == "" {
+		return "the workflow"
+	}
+	return fmt.Sprintf("%s v%d", r.Workflow, r.Version)
 }
