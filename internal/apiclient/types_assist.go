@@ -14,6 +14,7 @@ type ChatApproval struct {
 	Decision  string          `json:"decision,omitempty"`
 	Actor     string          `json:"actor,omitempty"`
 	Result    string          `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
 	ExpiresAt time.Time       `json:"expires_at"`
 	DecidedAt *time.Time      `json:"decided_at,omitempty"`
