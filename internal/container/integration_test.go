@@ -130,13 +130,16 @@ func TestEgressConfinement(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := "it" + strings.ToLower(time.Now().Format("150405"))
-	// Two web servers on the default bridge: one allowed, one not. Their
-	// bridge addresses are private, so the allowed one is listed with
-	// private: (ADR 0057); a plain entry for it is refused further down.
+	// Two web servers on the default bridge, on ports 80 and 8080: one
+	// allowed, one not. Their bridge addresses are private, so the allowed
+	// one is listed with private: (ADR 0057); a plain entry for it is
+	// refused further down. An entry without a port allows only port 80 for
+	// plain HTTP (ADR 0058).
 	var ips []string
 	for _, name := range []string{"allowed", "denied"} {
 		cname := "icaro-it-" + profile + "-" + name
-		if out, err := run(t, "run", "-d", "--name", cname, testImage, "sh", "-c", "mkdir -p /www && echo "+name+" > /www/index.html && httpd -f -p 80 -h /www"); err != nil {
+		if out, err := run(t, "run", "-d", "--name", cname, testImage, "sh", "-c",
+			"mkdir -p /www && echo "+name+" > /www/index.html && httpd -p 8080 -h /www && httpd -f -p 80 -h /www"); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
 		t.Cleanup(func() { _, _ = run(t, "rm", "-f", cname) })
@@ -188,18 +191,27 @@ func TestEgressConfinement(t *testing.T) {
 	if err == nil {
 		t.Fatalf("direct route out must not exist: %q", out)
 	}
+	out, err = client("wget -q -T 5 -O - http://" + ips[0] + ":8080/")
+	if err == nil || !strings.Contains(out, "403") || strings.Contains(out, "allowed\n") {
+		t.Fatalf("a port the entry does not name must be refused with 403: %v %q", err, out)
+	}
 
 	// Listed without private:, the same private address is refused by the
-	// proxy's address guard (ADR 0057), not reached. The changed allowlist
-	// replaces the proxy, so client uses the new attachment (on a gVisor
-	// profile its /etc/hosts entry carries the new proxy's address).
-	if att, err = eg.Ensure(ctx, profile, []string{ips[0]}); err != nil {
+	// proxy's address guard (ADR 0057), not reached; a private:host:port
+	// entry reaches that port. The changed allowlist replaces the proxy, so
+	// client uses the new attachment (on a gVisor profile its /etc/hosts
+	// entry carries the new proxy's address).
+	if att, err = eg.Ensure(ctx, profile, []string{ips[0], "private:" + ips[0] + ":8080"}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Second)
 	out, err = client("wget -q -T 5 -O - http://" + ips[0] + "/")
 	if err == nil || !strings.Contains(out, "403") || strings.Contains(out, "allowed\n") {
 		t.Fatalf("a private address listed without private: must be refused with 403: %v %q", err, out)
+	}
+	out, err = client("wget -q -T 5 -O - http://" + ips[0] + ":8080/")
+	if err != nil || !strings.Contains(out, "allowed") {
+		t.Fatalf("a private:host:port entry must reach that port: %v %q", err, out)
 	}
 }
 

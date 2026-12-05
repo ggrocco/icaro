@@ -647,10 +647,21 @@ func TestAssistantCheck(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	p := cfg.Profiles["claude"]
-	p.Egress = []string{"claude.ai"}
-	cfg.Profiles["claude"] = p
-	if r := run(); r.Severity != doctor.Warning || !strings.Contains(r.Detail, "does not reach api.anthropic.com") {
-		t.Fatalf("%+v", r)
+	// The provider is reached over CONNECT on 443, by any entry that
+	// allows that (ADR 0058), and not by one on another port.
+	for _, egress := range [][]string{{"claude.ai"}, {"api.anthropic.com:8443"}, {"not a host", "claude.ai"}} {
+		p.Egress = egress
+		cfg.Profiles["claude"] = p
+		if r := run(); r.Severity != doctor.Warning || !strings.Contains(r.Detail, "does not reach api.anthropic.com") {
+			t.Fatalf("%v: %+v", egress, r)
+		}
+	}
+	for _, egress := range [][]string{{"*.anthropic.com"}, {"private:api.anthropic.com"}, {"API.anthropic.com:443"}} {
+		p.Egress = egress
+		cfg.Profiles["claude"] = p
+		if r := run(); r.Severity != doctor.OK {
+			t.Fatalf("%v reaches the provider: %+v", egress, r)
+		}
 	}
 	p.Inject = map[string]string{"anthropic": "key"}
 	cfg.Profiles["claude"] = p
