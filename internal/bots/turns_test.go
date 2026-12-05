@@ -33,10 +33,10 @@ func fixture(t *testing.T, agent, name string) string {
 type fakeTurnSessions struct {
 	cancelErr error
 	ensure    func() (*session.Session, error)
-	gets    chan *session.Session
-	run     func(ctx context.Context, req session.TurnRequest, out io.Writer) (session.TurnResult, error)
-	reqs    chan session.TurnRequest
-	cancels chan string
+	gets      chan *session.Session
+	run       func(ctx context.Context, req session.TurnRequest, out io.Writer) (session.TurnResult, error)
+	reqs      chan session.TurnRequest
+	cancels   chan string
 }
 
 func newFakeTurnSessions() *fakeTurnSessions {
