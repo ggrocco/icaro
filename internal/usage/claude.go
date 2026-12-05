@@ -52,6 +52,11 @@ type ccLine struct {
 			OutputTokens        int64 `json:"output_tokens"`
 			CacheCreationTokens int64 `json:"cache_creation_input_tokens"`
 			CacheReadTokens     int64 `json:"cache_read_input_tokens"`
+			// CacheCreation splits the cache writes by duration; it is
+			// absent from older transcripts.
+			CacheCreation *struct {
+				OneHour int64 `json:"ephemeral_1h_input_tokens"`
+			} `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 }
@@ -131,7 +136,11 @@ func (c *ClaudeCode) collectRoot(ctx context.Context, root Root, since time.Time
 			r.CacheReadTokens += u.CacheReadTokens
 			r.Messages++
 			if price, ok := PriceFor(k.model); ok {
-				cost[k] += price.Cost(u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens)
+				t := Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheCreationTokens}
+				if u.CacheCreation != nil {
+					t.CacheWrite1h = u.CacheCreation.OneHour
+				}
+				cost[k] += price.Cost(t)
 			}
 		})
 	})
