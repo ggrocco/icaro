@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -263,4 +264,43 @@ func redactMeta(v any, key string, known []string) any {
 		return s
 	}
 	return v
+}
+
+// knownValues are the secret values ingest strips from what it reads:
+// at least logs.MinSecretLen bytes, without duplicates, longest first so
+// a value inside another is not left half-replaced.
+type knownValues []string
+
+func newKnownValues(known []string) knownValues {
+	seen := map[string]bool{}
+	var k knownValues
+	for _, v := range known {
+		if len(v) >= logs.MinSecretLen && !seen[v] {
+			seen[v] = true
+			k = append(k, v)
+		}
+	}
+	sort.SliceStable(k, func(i, j int) bool { return len(k[i]) > len(k[j]) })
+	return k
+}
+
+// strip replaces every known value in b with logs.Redacted followed by
+// the newlines the value held, so line numbers after it do not move. It
+// returns b itself when b holds none.
+func (k knownValues) strip(b []byte) []byte {
+	for _, v := range k {
+		if bytes.Contains(b, []byte(v)) {
+			b = bytes.ReplaceAll(b, []byte(v), []byte(logs.Redacted+strings.Repeat("\n", strings.Count(v, "\n"))))
+		}
+	}
+	return b
+}
+
+func (k knownValues) stripString(s string) string {
+	for _, v := range k {
+		if strings.Contains(s, v) {
+			s = strings.ReplaceAll(s, v, logs.Redacted+strings.Repeat("\n", strings.Count(v, "\n")))
+		}
+	}
+	return s
 }

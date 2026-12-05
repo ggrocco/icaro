@@ -98,7 +98,9 @@ Ids are derived from the content's identity, so re-ingesting unchanged files is 
 Everything ingest stores is served to agents over MCP, so it keeps secrets out:
 
 - it skips dotfiles (`.env`, `.npmrc`, …; a few tool configs such as `.gitignore` and `.editorconfig` are kept), files git ignores (it asks `git ls-files --cached --others --exclude-standard`; outside a git repository only the other rules apply; files tracked in checked-out submodules are included, untracked files inside a submodule are not), and files named like key material or credentials (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_*` keys, `credentials.json`, `secrets.yaml`, …). The report counts them as `excluded`;
-- it redacts what it stores of the rest: well-known token formats (the same patterns as the log redactor, including Stripe keys and PEM private keys), the value of any `NAME=value` whose name says it is a secret (`STRIPE_SECRET_KEY=…`, `export GH_TOKEN=…`), and, outside code, config entries such as `password:` or `api_key =`.
+- it redacts what it stores of the rest: the values of Ícaro's stored secrets and vault entries, in files and commit messages alike; well-known token formats (the same patterns as the log redactor, including Stripe keys and PEM private keys); the value of any `NAME=value` whose name says it is a secret (`STRIPE_SECRET_KEY=…`, `export GH_TOKEN=…`); and, outside code, config entries such as `password:` or `api_key =`.
+- redaction follows the secret store: when you add a secret that a file or commit holds, the next ingest re-indexes that file or commit without it (and indexes it again if you remove the secret). Other files stay unchanged.
+- if the secret store cannot be read, ingest fails rather than store unchecked content.
 
 ## Importers (prototype)
 
