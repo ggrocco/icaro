@@ -86,6 +86,13 @@ func (l Layout) Previews() string { return filepath.Join(l.Root, "previews") }
 // Assist holds the workflow assistant's per-chat scratch directories.
 func (l Layout) Assist() string { return filepath.Join(l.Root, "assist") }
 
+// Bots holds every bot's persistent state (ADR 0051).
+func (l Layout) Bots() string { return filepath.Join(l.Root, "bots") }
+
+// Bot is one bot's directory: its home layer, workspace, browser profile
+// and downloads.
+func (l Layout) Bot(id string) string { return filepath.Join(l.Bots(), id) }
+
 // Models holds local models the memory distiller runs (ADR 0036).
 func (l Layout) Models() string { return filepath.Join(l.Root, "models") }
 
@@ -94,7 +101,7 @@ func (l Layout) Skills() string { return filepath.Join(l.Root, "skills") }
 
 // PrivateDirs are created with 0700.
 func (l Layout) PrivateDirs() []string {
-	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Models()}
+	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Bots(), l.Models()}
 }
 
 // Ensure creates the private directories and tightens their mode.

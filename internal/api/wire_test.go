@@ -55,6 +55,7 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.ChatUsage{}, assist.Usage{}},
 		{apiclient.CreateBotRequest{}, bots.CreateRequest{}},
 		{apiclient.UpdateBotRequest{}, bots.UpdateRequest{}},
+		{apiclient.BotLoginReset{}, bots.LoginReset{}},
 		{apiclient.CreateChatRequest{}, assist.CreateRequest{}},
 		{apiclient.CreateSessionRequest{}, session.CreateRequest{}},
 		{apiclient.CredentialInfo{}, integration.CredentialInfo{}},

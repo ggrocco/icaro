@@ -60,6 +60,14 @@ type BotsConfig struct {
 	// bots are off until the operator lists one, and a bot can name no
 	// other profile.
 	Profiles []string `yaml:"profiles"`
+	// MaxActive caps bot containers running at once: a constant, 2 by
+	// default, not derived from RAM, since bots idle most of the time. A
+	// bot over the cap waits as queued. Bots take no session or workflow
+	// slots, and those take no bot slots.
+	MaxActive int `yaml:"max_active"`
+	// IdleTimeout stops a bot's container after this long without a turn;
+	// the next delivery starts it again.
+	IdleTimeout time.Duration `yaml:"idle_timeout"`
 }
 
 // VaultConfig tunes the vault (ADR 0049).
@@ -428,6 +436,8 @@ func Defaults() map[string]any {
 		"assistant.turn_timeout":      "10m",
 		"assistant.approval_timeout":  "5m",
 		"assistant.memory_budget":     2000,
+		"bots.max_active":             2,
+		"bots.idle_timeout":           "15m",
 		"memory.distill.enabled":      true,
 		"memory.distill.model":        "auto",
 		"memory.distill.cpus":         2.0,
@@ -559,6 +569,18 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf("workflows.profile %q is not a profile", c.Workflows.Profile))
 	}
 	errs = append(errs, validateAgentProfiles("bots.profiles", "bots", c.Profiles, c.Bots.Profiles)...)
+	for _, p := range c.Bots.Profiles {
+		if c.Profiles[p].HasDesktop() {
+			// A bot's browser is its computer, in another container (ADR 0053).
+			errs = append(errs, fmt.Errorf("bots.profiles: profile %q has a desktop; a bot profile has none (a bot's browser is its computer)", p))
+		}
+	}
+	if c.Bots.MaxActive < 1 {
+		errs = append(errs, errors.New("bots.max_active must be >= 1"))
+	}
+	if c.Bots.IdleTimeout <= 0 {
+		errs = append(errs, errors.New("bots.idle_timeout must be > 0"))
+	}
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {
 		prof, ok := c.Profiles[p]

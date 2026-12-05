@@ -69,6 +69,12 @@ func TestBots(t *testing.T) {
 	if _, err := s.Move(ctx, "billing", "explode"); !errors.As(err, &br) {
 		t.Fatalf("an unknown action is a bad request: %v", err)
 	}
+	if r, err := s.ResetLogin(ctx, "billing"); err != nil || r.Changed == nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := s.ResetLogin(ctx, "support"); !errors.As(err, &cf) {
+		t.Fatalf("an archived bot is read-only: %v", err)
+	}
 	live, err := s.List(ctx, false)
 	if err != nil || len(live) != 1 || live[0].Name != "billing" {
 		t.Fatalf("%+v %v", live, err)

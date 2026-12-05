@@ -16,6 +16,7 @@ type (
 	Bot           = bots.Bot
 	CreateRequest = bots.CreateRequest
 	UpdateRequest = bots.UpdateRequest
+	LoginReset    = bots.LoginReset
 )
 
 // Bots is what the service needs of bots.Manager.
@@ -28,6 +29,7 @@ type Bots interface {
 	Resume(ctx context.Context, ref string) (*bots.Bot, error)
 	Archive(ctx context.Context, ref string) (*bots.Bot, error)
 	Remove(ctx context.Context, ref string) error
+	ResetLogin(ctx context.Context, ref string) (*bots.LoginReset, error)
 }
 
 // Actions are the status moves Move accepts.
@@ -87,9 +89,15 @@ func (s *Service) Move(ctx context.Context, ref, action string) (*Bot, error) {
 	return b, mapErr(err)
 }
 
-// Remove deletes a bot.
+// Remove deletes a bot with its files.
 func (s *Service) Remove(ctx context.Context, ref string) error {
 	return mapErr(s.b.Remove(ctx, ref))
+}
+
+// ResetLogin removes the agent's login from a bot's home layer.
+func (s *Service) ResetLogin(ctx context.Context, ref string) (*LoginReset, error) {
+	r, err := s.b.ResetLogin(ctx, ref)
+	return r, mapErr(err)
 }
 
 func mapErr(err error) error {

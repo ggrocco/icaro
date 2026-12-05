@@ -105,6 +105,8 @@ type Manager struct {
 	mcp      *registry
 	starting *owned[chan struct{}] // session id -> closed when its start goroutine returns
 	logins   *owned[time.Time]     // profile -> end of the login lease (see BeginLogin)
+	botTurns *owned[*botActivity]  // bot session id -> its turns and idle clock
+	botHolds *owned[int]           // bot id -> holds that keep it from starting
 }
 
 // New builds a Manager; call Run to process starts.
@@ -128,6 +130,7 @@ func New(o Options) *Manager {
 		policy:  container.MountPolicy{Allow: o.Config.Mounts.Allow, Home: home},
 		startCh: make(chan chan struct{}), wake: make(chan struct{}, 1), gitLock: make(chan struct{}, 1),
 		mcp: newRegistry(), starting: newOwned[chan struct{}](), logins: newOwned[time.Time](),
+		botTurns: newOwned[*botActivity](), botHolds: newOwned[int](),
 	}
 }
 
@@ -197,6 +200,7 @@ func (m *Manager) nudge() {
 func (m *Manager) fill(ctx context.Context) {
 	m.fillKind(ctx, KindAgent, m.MaxActive())
 	m.fillKind(ctx, KindAssist, m.AssistMaxActive())
+	m.fillKind(ctx, KindBot, m.BotMaxActive())
 }
 
 // AssistMaxActive is the cap on running assist sessions.
@@ -220,6 +224,9 @@ func (m *Manager) fillKind(ctx context.Context, kind string, limit int) {
 		}
 		if m.loginHeld(row.Profile) {
 			continue // the login is rewriting this profile's seed; start it after
+		}
+		if row.Kind == KindBot && m.botHeld(row.BotID) {
+			continue // its home layer is being reset; start it after
 		}
 		// Register the start before claiming the session, so a Stop that
 		// wins the session after the claim always finds a start to wait for.
@@ -469,17 +476,40 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		m.chownForContainer(m.mcpTokenFile(row.ID))
 	}
 
+	workspace := row.WorktreePath
+	var bot *store.BotRow
+	if row.Kind == KindBot {
+		if bot, err = m.o.Store.GetBot(ctx, row.BotID); err != nil {
+			return fmt.Errorf("bot: %w", err)
+		}
+		if workspace, err = m.botWorkspace(row.BotID); err != nil {
+			return err
+		}
+	}
+
 	build := func() (string, error) {
-		home, err := m.o.Homes.Prepare(ctx, row.Profile, row.ID)
+		var home container.HomeMount
+		var files creds.HomeFiles
+		layerDir := filepath.Join(m.layout.Home(row.Profile), "sessions", row.ID)
+		withMCP, preamble := m.o.Memory != nil, cfg.Memory.Preamble
+		switch row.Kind {
+		case KindBot:
+			// The bot's own layer, kept across stops (ADR 0051). Its MCP
+			// tools come with ADR 0052's bot tools.
+			home, err = m.o.Homes.PrepareBot(ctx, row.Profile, row.BotID)
+			files, layerDir = m.o.Homes.BotFiles(row.Profile, row.BotID), m.o.Homes.BotHome(row.BotID)
+			withMCP, preamble = false, botPreamble(bot)
+		default:
+			home, err = m.o.Homes.Prepare(ctx, row.Profile, row.ID)
+			files = m.o.Homes.SessionFiles(row.Profile, row.ID)
+			if row.Kind == KindAssist {
+				withMCP, preamble = m.o.Assist != nil, m.o.AssistPreamble
+			}
+		}
 		if err != nil {
 			return "", err
 		}
-		withMCP, preamble := m.o.Memory != nil, cfg.Memory.Preamble
-		if row.Kind == KindAssist {
-			withMCP, preamble = m.o.Assist != nil, m.o.AssistPreamble
-		}
-		files := m.o.Homes.SessionFiles(row.Profile, row.ID)
-		if prof.HasDesktop() && row.Kind != KindAssist {
+		if prof.HasDesktop() && row.Kind != KindAssist && row.Kind != KindBot {
 			if preamble != "" {
 				preamble += "\n\n"
 			}
@@ -498,7 +528,7 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		if err := agent.ConfigureCommand(files, mcpCommand, preamble); err != nil {
 			return "", fmt.Errorf("configure %s: %w", agent.Name, err)
 		}
-		m.chownForContainer(filepath.Join(m.layout.Home(row.Profile), "sessions", row.ID))
+		m.chownForContainer(layerDir)
 		projName, gitDir := "", ""
 		if proj != nil {
 			projName = proj.Name
@@ -509,11 +539,11 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		spec, ns := container.AgentSpec{
 			Name:  "icaro-session-" + strings.ToLower(row.ID),
 			Image: image, User: m.User(),
-			Env: append([]string{"ICARO_SESSION=" + row.ID, "ICARO_PROJECT=" + projName, "ICARO_PROFILE=" + row.Profile, "ICARO_BRANCH=" + row.Branch}, providerEnv...),
+			Env: append([]string{"ICARO_SESSION=" + row.ID, "ICARO_PROJECT=" + projName, "ICARO_PROFILE=" + row.Profile, "ICARO_BRANCH=" + row.Branch, "ICARO_BOT=" + botName(bot)}, providerEnv...),
 			Labels: map[string]string{
 				container.LabelSession: row.ID, container.LabelKind: row.Kind, container.LabelProfile: row.Profile,
 			},
-			Workspace: row.WorktreePath, GitDir: gitDir, Home: home, IcaroDir: icaroDir,
+			Workspace: workspace, GitDir: gitDir, Home: home, IcaroDir: icaroDir,
 			Extra:   extra,
 			Limits:  sandbox.Limits{MemoryBytes: cfg.Limits.MemoryMB << 20, NanoCPUs: int64(cfg.Limits.CPUs * 1e9), Pids: cfg.Limits.Pids, NoFile: cfg.Limits.NoFile},
 			Runtime: prof.Runtime, Egress: att, Desktop: desktopOf(prof),
@@ -543,7 +573,12 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 	if err != nil && m.o.Homes.OverlayEnabled() && strings.Contains(err.Error(), "overlay") && m.o.Homes.Mode != creds.ModeOverlay {
 		// Spike S2 fallback: this engine cannot overlay host paths.
 		m.o.Log.Warn("overlay homes unavailable; falling back to per-session copies", "err", err)
-		_ = m.o.Homes.Release(ctx, row.Profile, row.ID)
+		if row.Kind == KindBot {
+			// Keep the bot's layer: the next PrepareBot folds it into a copy.
+			_ = m.o.Homes.RemoveBotVolume(ctx, row.BotID)
+		} else {
+			_ = m.o.Homes.Release(ctx, row.Profile, row.ID)
+		}
 		m.o.Homes.DisableOverlay()
 		cid, err = build()
 	}
@@ -561,6 +596,9 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 	row.LastHeartbeat = &now
 	ok, err := m.o.Store.UpdateSessionIf(ctx, row, StatusCreating)
 	if err == nil && ok {
+		if row.Kind == KindBot {
+			m.touchBot(row.ID)
+		}
 		return nil
 	}
 	// Stopped or removed meanwhile (or the row cannot be written): no
@@ -796,6 +834,9 @@ func (m *Manager) Start(ctx context.Context, id string) (*Session, error) {
 	if !interactive(row.Kind) {
 		return nil, invalid("run sessions are started by their workflow run")
 	}
+	if row.Kind == KindBot {
+		return m.EnsureBot(ctx, row.BotID) // only an active bot starts
+	}
 	if row.Status == StatusRunning || row.Status == StatusQueued || row.Status == StatusCreating {
 		return toSession(row), nil
 	}
@@ -840,6 +881,13 @@ func (m *Manager) Remove(ctx context.Context, id string, keepWorktree bool) erro
 		return err
 	} else if s.Status != StatusStopped {
 		return invalid("session %s was started again while it was being removed", id)
+	}
+	if row.Kind == KindBot {
+		// The bot's home layer and workspace are the bot's, not the
+		// session's: they go with the bot (RemoveBot).
+		m.botTurns.do(func(a map[string]*botActivity) { delete(a, id) })
+		_ = os.RemoveAll(m.icaroDir(id))
+		return m.o.Store.DeleteSession(ctx, id)
 	}
 	if err := m.o.Homes.Release(ctx, row.Profile, row.ID); err != nil {
 		return err
@@ -913,11 +961,18 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 		if row.Status == StatusCreating && reason == "" && interactive(row.Kind) {
 			reason = "daemon stopped while the session was being created"
 		}
+		if reason != "" && row.Kind == KindBot {
+			m.retireBot(ctx, row, reason)
+			continue
+		}
 		if reason != "" {
 			if err := m.orphan(ctx, row, reason); err != nil {
 				return err
 			}
 			continue
+		}
+		if row.Kind == KindBot {
+			m.touchBot(row.ID) // its idle clock starts again
 		}
 		if preview == previewGone {
 			// Drop the stale reference; the session itself is fine.
@@ -992,7 +1047,11 @@ func (m *Manager) orphan(ctx context.Context, row *store.SessionRow, reason stri
 
 // liveness returns "" when the session's facets exist, else why not.
 func (m *Manager) liveness(ctx context.Context, row *store.SessionRow) string {
-	if row.WorktreePath != "" {
+	if ws := m.botWorkspaceDir(row.BotID); row.Kind == KindBot {
+		if _, err := os.Stat(ws); err != nil {
+			return "workspace " + ws + " is gone"
+		}
+	} else if row.WorktreePath != "" {
 		if _, err := os.Stat(row.WorktreePath); err != nil {
 			return "worktree " + row.WorktreePath + " is gone"
 		}
@@ -1022,7 +1081,7 @@ func (m *Manager) liveness(ctx context.Context, row *store.SessionRow) string {
 // probe marks running agent sessions whose container died as orphaned.
 func (m *Manager) probe(ctx context.Context) {
 	var rows []*store.SessionRow
-	for _, kind := range []string{KindAgent, KindAssist} {
+	for _, kind := range []string{KindAgent, KindAssist, KindBot} {
 		r, err := m.o.Store.ListSessions(ctx, store.SessionFilter{Kind: kind, Statuses: []string{StatusRunning}})
 		if err != nil {
 			return
@@ -1030,9 +1089,18 @@ func (m *Manager) probe(ctx context.Context) {
 		rows = append(rows, r...)
 	}
 	for _, row := range rows {
-		if reason := m.liveness(ctx, row); reason != "" {
+		reason := m.liveness(ctx, row)
+		switch {
+		case reason != "" && row.Kind == KindBot:
+			m.retireBot(ctx, row, reason)
+			continue
+		case reason != "":
 			_ = m.orphan(ctx, row, reason)
 			continue
+		case row.Kind == KindBot:
+			if done := m.claimIdle(row.ID, m.BotIdleTimeout()); done != nil {
+				go m.idleStop(context.WithoutCancel(ctx), row.ID, done)
+			}
 		}
 		_ = m.o.Store.HeartbeatSession(ctx, row.ID)
 	}
@@ -1091,7 +1159,7 @@ func toSession(r *store.SessionRow) *Session {
 	}
 	return &Session{
 		ID: r.ID, Kind: r.Kind, ProjectID: r.ProjectID, Profile: r.Profile, Branch: r.Branch, WorktreePath: r.WorktreePath,
-		ContainerID: r.ContainerID, PreviewInstanceID: r.PreviewInstanceID, RunID: r.RunID, Status: r.Status, Error: r.Error,
+		ContainerID: r.ContainerID, PreviewInstanceID: r.PreviewInstanceID, RunID: r.RunID, BotID: r.BotID, Status: r.Status, Error: r.Error,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, LastHeartbeat: r.LastHeartbeat,
 	}
 }
