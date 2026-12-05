@@ -45,7 +45,16 @@ type Agent struct {
 	// step is the unattended workflow step mode (ADR 0037); nil when the
 	// agent cannot run steps.
 	step *StepSpec
+	// credentials are the files (relative to the home) the CLI keeps its
+	// login in; `icaro bot reset-login` removes them from a bot's layer
+	// (ADR 0051). Modeled on each CLI's documented layout; spike S16 pins
+	// them per CLI version.
+	credentials []string
 }
+
+// Credentials lists the files the agent keeps its login in, relative to
+// the home.
+func (a Agent) Credentials() []string { return append([]string(nil), a.credentials...) }
 
 // ChatTurn is one headless assistant turn. The user's message goes in on
 // stdin, never on the command line; the system prompt is the preamble
@@ -134,14 +143,17 @@ type HomeFiles interface {
 
 // Agents is the catalog, keyed by profiles' `agent` field.
 var Agents = map[string]Agent{
-	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, addMCP: addMCPClaude, notes: ".claude/CLAUDE.md", chat: chatClaude, step: stepClaude},
-	"codex":  {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, addMCP: addMCPCodex, notes: ".codex/AGENTS.md", chat: chatCodex, step: stepCodex},
+	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, addMCP: addMCPClaude, notes: ".claude/CLAUDE.md", chat: chatClaude, step: stepClaude,
+		credentials: []string{".claude/.credentials.json"}},
+	"codex": {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, addMCP: addMCPCodex, notes: ".codex/AGENTS.md", chat: chatCodex, step: stepCodex,
+		credentials: []string{".codex/auth.json"}},
 	// Gemini CLI (ADR 0048): interactive sessions only; it has no
 	// headless chat or step mode in Ícaro yet. NO_BROWSER makes its login
 	// print a URL and read the code back, since the container has no
 	// browser to open.
-	"gemini": {Name: "gemini", Run: []string{"gemini"}, Login: []string{"env", "NO_BROWSER=true", "gemini"}, addMCP: addMCPGemini, notes: ".gemini/GEMINI.md"},
-	"":       {Name: "shell", Run: nil, Login: nil},
+	"gemini": {Name: "gemini", Run: []string{"gemini"}, Login: []string{"env", "NO_BROWSER=true", "gemini"}, addMCP: addMCPGemini, notes: ".gemini/GEMINI.md",
+		credentials: []string{".gemini/oauth_creds.json", ".gemini/google_accounts.json"}},
+	"": {Name: "shell", Run: nil, Login: nil},
 }
 
 // LookupAgent returns the agent for a profile's agent field.

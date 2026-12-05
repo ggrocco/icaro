@@ -199,6 +199,7 @@ func TestEndpoints(t *testing.T) {
 		}, "PATCH", "/api/v1/bots/billing", `{"description":"Invoices"}`},
 		{"MoveBot", func(ctx context.Context, c *Client) error { _, err := c.MoveBot(ctx, "billing", BotPause); return err }, "POST", "/api/v1/bots/billing/pause", ""},
 		{"DeleteBot", func(ctx context.Context, c *Client) error { return c.DeleteBot(ctx, "billing") }, "DELETE", "/api/v1/bots/billing", ""},
+		{"ResetBotLogin", func(ctx context.Context, c *Client) error { _, err := c.ResetBotLogin(ctx, "billing"); return err }, "POST", "/api/v1/bots/billing/reset-login", ""},
 		{"SetVault", func(ctx context.Context, c *Client) error {
 			return c.SetVault(ctx, "a b", VaultEntry{Kind: "login", Fields: map[string]string{"password": "p"}})
 		}, "PUT", "/api/v1/vault/a%20b", `{"kind":"login","fields":{"password":"p"}}`},

@@ -92,10 +92,23 @@ type Store interface {
 	DeleteBot(ctx context.Context, id string) error
 }
 
+// Sessions is what the manager needs of the session spine, which runs
+// bots' containers and owns their home layers and workspaces (ADR 0051).
+type Sessions interface {
+	// StopBot stops a bot's container; its home layer and workspace stay.
+	StopBot(ctx context.Context, botID string) error
+	// RemoveBot removes a bot's session, home layer and workspace.
+	RemoveBot(ctx context.Context, botID string) error
+	// ResetBotLogin stops a bot and removes its agent's login from its
+	// home layer, returning the files it changed.
+	ResetBotLogin(ctx context.Context, botID string) ([]string, error)
+}
+
 // Manager applies the rules for bots.
 type Manager struct {
 	st       Store
 	profiles []string
+	sessions Sessions
 }
 
 // New returns a manager over st. profiles are the profiles bots may run
@@ -103,6 +116,10 @@ type Manager struct {
 func New(st Store, profiles []string) *Manager {
 	return &Manager{st: st, profiles: slices.Clone(profiles)}
 }
+
+// SetSessions attaches the session spine. Without it a bot has no
+// container to stop and no directory to remove.
+func (m *Manager) SetSessions(s Sessions) { m.sessions = s }
 
 // Profiles returns the profiles bots may run under.
 func (m *Manager) Profiles() []string { return slices.Clone(m.profiles) }
@@ -163,6 +180,7 @@ func (m *Manager) Update(ctx context.Context, ref string, req UpdateRequest) (*B
 	if req.Description != nil {
 		row.Description = strings.TrimSpace(*req.Description)
 	}
+	moved := req.Profile != nil && *req.Profile != row.Profile
 	if req.Profile != nil {
 		row.Profile = *req.Profile
 	}
@@ -174,6 +192,13 @@ func (m *Manager) Update(ctx context.Context, ref string, req UpdateRequest) (*B
 	}
 	if err := m.st.UpdateBot(ctx, row); err != nil {
 		return nil, m.storeErr(err, row.Name)
+	}
+	// A new profile is a new boundary: it applies now, not at the
+	// container's next idle stop. New instructions apply at the next start.
+	if moved {
+		if err := m.stop(ctx, row); err != nil {
+			return nil, err
+		}
 	}
 	return toBot(row), nil
 }
@@ -191,18 +216,75 @@ func (m *Manager) Resume(ctx context.Context, ref string) (*Bot, error) {
 }
 
 // Archive stops a bot for good and makes it read-only; its history stays.
-// Archiving an archived bot is a no-op.
+// Archiving an archived bot is a no-op, and stops its container if one
+// was left running.
 func (m *Manager) Archive(ctx context.Context, ref string) (*Bot, error) {
-	return m.move(ctx, ref, StatusArchived, StatusActive, StatusPaused)
+	b, err := m.move(ctx, ref, StatusArchived, StatusActive, StatusPaused)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.stop(ctx, &store.BotRow{ID: b.ID, Name: b.Name}); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
-// Remove deletes a bot.
+// Remove deletes a bot with its container, home layer and workspace.
+// When those cannot be removed the bot stays, so the removal can be
+// tried again.
 func (m *Manager) Remove(ctx context.Context, ref string) error {
 	row, err := m.get(ctx, ref)
 	if err != nil {
 		return err
 	}
+	if m.sessions != nil {
+		if err := m.sessions.RemoveBot(ctx, row.ID); err != nil {
+			return fmt.Errorf("bot %q: remove its files: %w", row.Name, err)
+		}
+	}
 	return m.storeErr(m.st.DeleteBot(ctx, row.ID), row.Name)
+}
+
+// LoginReset is what ResetLogin changed in a bot's home layer.
+type LoginReset struct {
+	// Changed lists the credential files removed or replaced, relative to
+	// the bot's home.
+	Changed []string `json:"changed"`
+}
+
+// ResetLogin removes the agent's login from a bot's home layer, so the
+// profile's current login (`icaro login <profile>`) applies at the bot's
+// next start; its transcripts stay. The bot's container is stopped first.
+// An archived bot is read-only.
+func (m *Manager) ResetLogin(ctx context.Context, ref string) (*LoginReset, error) {
+	row, err := m.get(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if row.Status == StatusArchived {
+		return nil, fmt.Errorf("%w: bot %q is archived and read-only", ErrConflict, row.Name)
+	}
+	out := &LoginReset{Changed: []string{}}
+	if m.sessions == nil {
+		return out, nil
+	}
+	changed, err := m.sessions.ResetBotLogin(ctx, row.ID)
+	if err != nil {
+		return nil, fmt.Errorf("bot %q: reset its login: %w", row.Name, err)
+	}
+	out.Changed = append(out.Changed, changed...)
+	return out, nil
+}
+
+// stop stops a bot's container, if the spine is attached.
+func (m *Manager) stop(ctx context.Context, row *store.BotRow) error {
+	if m.sessions == nil {
+		return nil
+	}
+	if err := m.sessions.StopBot(ctx, row.ID); err != nil {
+		return fmt.Errorf("bot %q: stop its container: %w", row.Name, err)
+	}
+	return nil
 }
 
 // move changes a bot's status to to, from one of from, with a

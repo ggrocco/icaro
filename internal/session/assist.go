@@ -110,16 +110,23 @@ const stderrTail = 4 << 10
 // ErrNoExec reports a manager without an Execer.
 var ErrNoExec = errors.New("this daemon cannot run commands in containers")
 
-// RunTurn runs one turn in a running assist session, streaming the
+// RunTurn runs one turn in a running assist or bot session, streaming the
 // command's stdout to out. Cancelling ctx stops reading; call CancelTurn
 // to stop the process.
 func (m *Manager) RunTurn(ctx context.Context, sessionID string, req TurnRequest, out io.Writer) (TurnResult, error) {
-	row, err := m.assistRow(ctx, sessionID)
+	row, err := m.turnRow(ctx, sessionID)
 	if err != nil {
 		return TurnResult{}, err
 	}
 	if len(req.Cmd) == 0 {
 		return TurnResult{}, invalid("a turn needs a command")
+	}
+	if row.Kind == KindBot {
+		// A running turn keeps the bot from its idle stop.
+		if !m.beginBotTurn(row.ID) {
+			return TurnResult{}, ErrBotStopping
+		}
+		defer m.endBotTurn(row.ID)
 	}
 	var errBuf tail
 	code, err := m.o.Execer.Exec(ctx, row.ContainerID, docker.ExecOptions{
@@ -130,9 +137,10 @@ func (m *Manager) RunTurn(ctx context.Context, sessionID string, req TurnRequest
 	return TurnResult{ExitCode: code, Stderr: errBuf.String()}, err
 }
 
-// CancelTurn signals the turn running in an assist session, if any.
+// CancelTurn signals the turn running in an assist or bot session, if
+// any.
 func (m *Manager) CancelTurn(ctx context.Context, sessionID string) error {
-	row, err := m.assistRow(ctx, sessionID)
+	row, err := m.turnRow(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -144,7 +152,9 @@ func (m *Manager) CancelTurn(ctx context.Context, sessionID string) error {
 	return err
 }
 
-func (m *Manager) assistRow(ctx context.Context, sessionID string) (*store.SessionRow, error) {
+// turnRow is a running session that takes headless turns: an
+// assistant's or a bot's.
+func (m *Manager) turnRow(ctx context.Context, sessionID string) (*store.SessionRow, error) {
 	if m.o.Execer == nil {
 		return nil, ErrNoExec
 	}
@@ -155,8 +165,8 @@ func (m *Manager) assistRow(ctx context.Context, sessionID string) (*store.Sessi
 	if err != nil {
 		return nil, err
 	}
-	if row.Kind != KindAssist {
-		return nil, invalid("session %s is not an assistant session", sessionID)
+	if row.Kind != KindAssist && row.Kind != KindBot {
+		return nil, invalid("session %s is not an assistant or bot session", sessionID)
 	}
 	if row.Status != StatusRunning || row.ContainerID == "" {
 		return nil, invalid("session %s is %s, not running", sessionID, row.Status)

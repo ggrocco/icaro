@@ -36,3 +36,9 @@ type UpdateBotRequest struct {
 	Profile      *string `json:"profile,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
 }
+
+// BotLoginReset is what a login reset changed in a bot's home layer.
+// It mirrors the JSON of bots.LoginReset.
+type BotLoginReset struct {
+	Changed []string `json:"changed"`
+}

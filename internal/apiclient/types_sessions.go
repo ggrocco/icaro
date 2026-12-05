@@ -63,6 +63,7 @@ type Session struct {
 	ContainerID       string     `json:"container_id,omitempty"`
 	PreviewInstanceID string     `json:"preview_instance_id,omitempty"`
 	RunID             string     `json:"run_id,omitempty"`
+	BotID             string     `json:"bot_id,omitempty"`
 	Status            string     `json:"status"`
 	Error             string     `json:"error,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`

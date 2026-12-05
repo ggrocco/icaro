@@ -54,3 +54,10 @@ func (c *Client) MoveBot(ctx context.Context, name, action string) (*Bot, error)
 func (c *Client) DeleteBot(ctx context.Context, name string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/v1/bots/"+url.PathEscape(name), nil, nil)
 }
+
+// ResetBotLogin removes the agent's login from a bot's home layer, so the
+// profile's current login applies at its next start.
+func (c *Client) ResetBotLogin(ctx context.Context, name string) (*BotLoginReset, error) {
+	var out BotLoginReset
+	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/bots/"+url.PathEscape(name)+"/reset-login", nil, &out)
+}

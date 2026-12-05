@@ -16,7 +16,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -99,29 +98,40 @@ func (h *Homes) Prepare(ctx context.Context, profile, sessionID string) (contain
 	if err != nil {
 		return container.HomeMount{}, err
 	}
-	dir := h.sessionDir(profile, sessionID)
-	if h.mode() == ModeOverlay {
-		upper, work := filepath.Join(dir, "upper"), filepath.Join(dir, "work")
-		for _, d := range []string{upper, work} {
-			if err := os.MkdirAll(d, 0o700); err != nil {
-				return container.HomeMount{}, err
-			}
-		}
-		name := VolumeName(sessionID)
-		opts := map[string]string{
-			"type":   "overlay",
-			"device": "overlay",
-			"o":      fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", seed, upper, work),
-		}
-		if err := h.Volumes.CreateVolumeOpts(ctx, name, "local", opts, map[string]string{LabelHome: profile}); err != nil {
-			return container.HomeMount{}, fmt.Errorf("home overlay volume: %w", err)
-		}
-		return container.HomeMount{Volume: name}, nil
-	}
-	home := filepath.Join(dir, "home")
+	return h.prepareLayer(ctx, h.sessionDir(profile, sessionID), seed, VolumeName(sessionID), map[string]string{LabelHome: profile})
+}
+
+// prepareLayer makes the writable layer in dir over seed and returns its
+// mount: upper/ and work/ of an overlay volume named volume, or home/, a
+// copy of the seed. A layer keeps the form it was made in, except that an
+// overlay layer is folded into a copy once overlays are off.
+func (h *Homes) prepareLayer(ctx context.Context, dir, seed, volume string, labels map[string]string) (container.HomeMount, error) {
+	upper, work, home := filepath.Join(dir, "upper"), filepath.Join(dir, "work"), filepath.Join(dir, "home")
 	if _, err := os.Stat(home); errors.Is(err, os.ErrNotExist) {
+		if h.mode() == ModeOverlay {
+			for _, d := range []string{upper, work} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					return container.HomeMount{}, err
+				}
+			}
+			opts := map[string]string{
+				"type":   "overlay",
+				"device": "overlay",
+				"o":      fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", seed, upper, work),
+			}
+			if err := h.Volumes.CreateVolumeOpts(ctx, volume, "local", opts, labels); err != nil {
+				return container.HomeMount{}, fmt.Errorf("home overlay volume: %w", err)
+			}
+			return container.HomeMount{Volume: volume}, nil
+		}
 		if err := copyTree(seed, home); err != nil {
 			return container.HomeMount{}, fmt.Errorf("copy profile home: %w", err)
+		}
+		if err := foldUpper(upper, home); err != nil {
+			return container.HomeMount{}, fmt.Errorf("fold overlay layer into a copy: %w", err)
+		}
+		if err := os.RemoveAll(work); err != nil {
+			return container.HomeMount{}, err
 		}
 	} else if err != nil {
 		return container.HomeMount{}, err
@@ -131,7 +141,12 @@ func (h *Homes) Prepare(ctx context.Context, profile, sessionID string) (contain
 
 // writable is the session's writable layer on the host.
 func (h *Homes) writable(profile, sessionID string) string {
-	dir := h.sessionDir(profile, sessionID)
+	return layerOf(h.sessionDir(profile, sessionID))
+}
+
+// layerOf is the writable layer in a layer directory: upper/ of an
+// overlay, else home/, the copy.
+func layerOf(dir string) string {
 	if _, err := os.Stat(filepath.Join(dir, "upper")); err == nil {
 		return filepath.Join(dir, "upper")
 	}
@@ -140,7 +155,11 @@ func (h *Homes) writable(profile, sessionID string) string {
 
 // Read returns a home file as the session sees it (its layer, then the seed).
 func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
-	for _, base := range []string{h.writable(profile, sessionID), h.SeedDir(profile)} {
+	return readLayer(h.writable(profile, sessionID), h.SeedDir(profile), rel)
+}
+
+func readLayer(layer, seed, rel string) ([]byte, bool, error) {
+	for _, base := range []string{layer, seed} {
 		b, err := os.ReadFile(filepath.Join(base, rel))
 		if err == nil {
 			return b, true, nil
@@ -155,10 +174,14 @@ func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
 // Write writes a file into the session's layer only; the seed is never
 // touched by a session. Call it after Prepare.
 func (h *Homes) Write(profile, sessionID, rel string, data []byte) error {
+	return writeLayer(h.writable(profile, sessionID), rel, data)
+}
+
+func writeLayer(layer, rel string, data []byte) error {
 	if strings.Contains(rel, "..") || filepath.IsAbs(rel) {
 		return fmt.Errorf("invalid home path %q", rel)
 	}
-	p := filepath.Join(h.writable(profile, sessionID), rel)
+	p := filepath.Join(layer, rel)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
@@ -199,20 +222,7 @@ func copyTree(src, dst string) error {
 			}
 			return os.Symlink(link, target) //nolint:gosec // see copyTree
 		case info.Mode().IsRegular():
-			in, err := os.Open(p) //nolint:gosec // see copyTree: daemon-owned tree, no concurrent writer
-			if err != nil {
-				return err
-			}
-			defer func() { _ = in.Close() }()
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm()) //nolint:gosec // see copyTree
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, in); err != nil {
-				_ = out.Close()
-				return err
-			}
-			return out.Close()
+			return copyFile(p, target, info.Mode().Perm())
 		}
 		return nil // sockets, devices: skip
 	})
