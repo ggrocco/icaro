@@ -10,6 +10,7 @@ import (
 
 	"icaro/internal/authoring"
 	"icaro/internal/mcp"
+	"icaro/internal/service"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -278,5 +279,225 @@ func TestNoWriteTools(t *testing.T) {
 	w, _ := e.svc.GetWorkflow(e.ctx, "hello")
 	if w.Version != 1 || strings.Contains(w.YAML, "Pwned") {
 		t.Fatalf("the saved workflow changed: v%d", w.Version)
+	}
+}
+
+// helloV2 is hello with a third step, saved while a card waits.
+const helloV2 = helloYAML + `  - id: extra
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    needs: [shout]
+    command: echo extra
+`
+
+type toolRes struct {
+	out   map[string]any
+	isErr bool
+}
+
+// runAsync calls run_workflow as the session and returns its answer
+// once someone decides the card.
+func (e *env) runAsync(sid string, args map[string]any) <-chan toolRes {
+	ch := make(chan toolRes, 1)
+	go func() {
+		out, isErr := e.tool(sid, ToolRun, args)
+		ch <- toolRes{out, isErr}
+	}()
+	return ch
+}
+
+// pendingApproval waits for the chat's one pending card.
+func (e *env) pendingApproval(chatID string) ApprovalInfo {
+	e.t.Helper()
+	var ap ApprovalInfo
+	e.waitFor("an approval card", func() bool {
+		full, _ := e.s.GetChat(e.ctx, chatID)
+		if len(full.Approvals) == 1 {
+			ap = full.Approvals[0]
+			return true
+		}
+		return false
+	})
+	return ap
+}
+
+// The run an approval starts is the version its card showed, even when
+// the workflow is saved again while the card waits. (Regression: the run
+// took whatever version was current when the person clicked.)
+func TestGatedRunRunsTheApprovedVersion(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.svc.ApplyWorkflow(e.ctx, helloYAML, "local"); err != nil {
+		t.Fatal(err)
+	}
+	d, sid := e.chatWithSession("")
+	ch := e.runAsync(sid, map[string]any{"name": "hello", "trigger": map[string]any{"who": "chat"}})
+	ap := e.pendingApproval(d.ID)
+	var shown struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(ap.Request, &shown); err != nil || shown.Version != 1 {
+		t.Fatalf("the card shows %s", ap.Request)
+	}
+
+	// Someone saves a new version before the person approves.
+	if w, err := e.svc.ApplyWorkflow(e.ctx, helloV2, "bob"); err != nil || w.Version != 2 {
+		t.Fatal(w, err)
+	}
+	if _, err := e.s.Decide(e.ctx, d.ID, ap.ID, true, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r := <-ch
+	if r.isErr || r.out["status"] != "started" || r.out["version"] != float64(1) {
+		t.Fatalf("%+v", r)
+	}
+	run, err := e.svc.GetRun(e.ctx, r.out["run_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Version != shown.Version || len(run.Steps) != 2 {
+		t.Fatalf("approved v%d, ran v%d with %d steps", shown.Version, run.Version, len(run.Steps))
+	}
+	if a, _ := e.st.GetChatApproval(e.ctx, ap.ID); a.Result != run.ID || a.Error != "" {
+		t.Fatalf("%+v", a)
+	}
+	// The run was started under the approval's key: starting it again
+	// returns the same run.
+	again, err := e.svc.StartManualRun(e.ctx, service.ManualRun{Workflow: "hello", Trigger: map[string]any{"who": "chat"}, IdempotencyKey: approvalKey(ap.ID)})
+	if err != nil || again.ID != run.ID {
+		t.Fatalf("a second start: %+v %v", again, err)
+	}
+}
+
+// An approved run whose version is gone, or was replaced because the
+// workflow was deleted and saved again under its name, starts nothing:
+// the assistant is told why, and the approval and the chat record it.
+func TestGatedRunRefusesAReplacedVersion(t *testing.T) {
+	e := newEnv(t)
+	d, sid := e.chatWithSession("")
+	for _, tc := range []struct {
+		saves []string
+		want  string
+	}{
+		{[]string{helloYAML}, "deleted and saved again"},
+		{[]string{helloYAML, helloV2}, "version 2 of hello no longer exists"},
+	} {
+		_ = e.svc.DeleteWorkflow(e.ctx, "hello")
+		for _, y := range tc.saves {
+			if _, err := e.svc.ApplyWorkflow(e.ctx, y, "local"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ch := e.runAsync(sid, map[string]any{"name": "hello", "trigger": map[string]any{"who": "x"}})
+		ap := e.pendingApproval(d.ID)
+		if err := e.svc.DeleteWorkflow(e.ctx, "hello"); err != nil {
+			t.Fatal(err)
+		}
+		if w, err := e.svc.ApplyWorkflow(e.ctx, strings.Replace(helloYAML, "Greet whoever", "Replaced, greet whoever", 1), "mallory"); err != nil || w.Version != 1 {
+			t.Fatal(w, err)
+		}
+		if _, err := e.s.Decide(e.ctx, d.ID, ap.ID, true, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		r := <-ch
+		if !r.isErr || !strings.Contains(r.out["error"].(string), "did not start") || !strings.Contains(r.out["error"].(string), tc.want) {
+			t.Fatalf("%+v", r)
+		}
+		got, _ := e.st.GetChatApproval(e.ctx, ap.ID)
+		if got.Result != "" || !strings.Contains(got.Error, tc.want) {
+			t.Fatalf("%+v", got)
+		}
+		if runs, _ := e.svc.ListRunsFiltered(e.ctx, service.RunQuery{}); len(runs) != 0 {
+			t.Fatalf("a refused run started: %+v", runs[0])
+		}
+		if !slices.ContainsFunc(e.entries(d.ID), func(en entry) bool { return en.Type == EntryStatus && en.Note == got.Error }) {
+			t.Fatal("the chat does not say why the run did not start")
+		}
+	}
+}
+
+// A restart between a run's approval and its start (ADR 0035) settles
+// the approval: a run that started under its key becomes its result; any
+// other is failed with a reason and not started now.
+func TestRestartSettlesApprovedRuns(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.svc.ApplyWorkflow(e.ctx, helloYAML, "local"); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := e.s.CreateChat(e.ctx, CreateRequest{}, "local")
+	mk := func(req, decision string) *store.ChatApproval {
+		t.Helper()
+		ap := &store.ChatApproval{ChatID: d.ID, Tool: ToolRun, Request: req, ExpiresAt: time.Now().Add(time.Hour)}
+		if err := e.st.CreateChatApproval(e.ctx, ap); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.DecideChatApproval(e.ctx, ap.ID, decision, "alice", ""); err != nil {
+			t.Fatal(err)
+		}
+		return ap
+	}
+	started := mk(`{"workflow":"hello","version":1,"trigger":{"who":"x"}}`, DecisionApproved)
+	run, err := e.svc.StartManualRun(e.ctx, service.ManualRun{Workflow: "hello", Version: 1, Trigger: map[string]any{"who": "x"}, IdempotencyKey: approvalKey(started.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The stored trigger is redacted, which is one reason not to start it.
+	lost := mk(`{"workflow":"hello","version":1,"trigger":{"who":"[REDACTED]"}}`, DecisionApproved)
+	odd := mk(`{}`, DecisionApproved)
+	declined := mk(`{"workflow":"hello","version":1}`, DecisionDeclined)
+	done := mk(`{"workflow":"hello","version":1}`, DecisionApproved)
+	if err := e.st.SetChatApprovalResult(e.ctx, done.ID, "run-x"); err != nil {
+		t.Fatal(err)
+	}
+
+	restart := func() {
+		t.Helper()
+		s2 := New(Options{Store: e.st, Config: e.cfg, Sessions: e.sess, Workflows: e.svc, LogsDir: e.s.o.LogsDir, Log: e.s.o.Log})
+		ctx, cancel := context.WithCancel(e.ctx)
+		defer cancel()
+		go func() { _ = s2.Run(ctx) }()
+		<-s2.started
+	}
+	restart()
+	get := func(ap *store.ChatApproval) *store.ChatApproval {
+		got, err := e.st.GetChatApproval(e.ctx, ap.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := get(started); got.Result != run.ID || got.Error != "" {
+		t.Fatalf("started: %+v", got)
+	}
+	if got := get(lost); got.Result != "" || !strings.Contains(got.Error, "The approved run of hello v1 did not start: the daemon restarted first") {
+		t.Fatalf("lost: %+v", got)
+	}
+	if got := get(odd); !strings.Contains(got.Error, "The approved run of the workflow did not start") {
+		t.Fatalf("odd: %+v", got)
+	}
+	if got := get(declined); got.Result != "" || got.Error != "" {
+		t.Fatalf("declined: %+v", got)
+	}
+	if got := get(done); got.Result != "run-x" || got.Error != "" {
+		t.Fatalf("done: %+v", got)
+	}
+	if runs, _ := e.svc.ListRunsFiltered(e.ctx, service.RunQuery{}); len(runs) != 1 {
+		t.Fatalf("the restart started %d runs", len(runs)-1)
+	}
+	var notes []string
+	for _, en := range e.entries(d.ID) {
+		if en.Type == EntryStatus && en.Note != "" {
+			notes = append(notes, en.Note)
+		}
+	}
+	if len(notes) != 3 || !strings.Contains(notes[0], "started as run "+run.ID) {
+		t.Fatalf("notes: %q", notes)
+	}
+
+	// Settled once: the next restart has nothing to do.
+	restart()
+	if got := get(lost); !strings.Contains(got.Error, "restarted first") {
+		t.Fatalf("%+v", got)
+	}
+	if n := len(e.entries(d.ID)); n != 6 {
+		t.Fatalf("a second restart logged again: %d entries", n)
 	}
 }

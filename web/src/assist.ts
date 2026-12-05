@@ -49,7 +49,9 @@ export interface ChatApproval {
   request: { workflow?: string; version?: number; trigger?: Record<string, unknown> };
   decision?: "approved" | "declined" | "expired";
   actor?: string;
+  // result is the run an approved call started; error is why it started none.
   result?: string;
+  error?: string;
   created_at: string;
   expires_at: string;
   decided_at?: string;

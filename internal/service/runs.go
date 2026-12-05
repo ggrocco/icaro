@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -191,27 +193,9 @@ func (s *Service) EnqueueRun(ctx context.Context, req workflow.EnqueueRequest) (
 			return workflow.EnqueueResult{}, err
 		}
 	}
-	spec, err := decodeSpec(w.SpecJSON)
+	spec, version, _, err := s.specAt(ctx, w, req.Version)
 	if err != nil {
 		return workflow.EnqueueResult{}, err
-	}
-	version := w.Version
-	if req.Version != 0 && req.Version != w.Version {
-		v, err := s.store.GetWorkflowVersion(ctx, w.ID, req.Version)
-		if errors.Is(err, store.ErrNotFound) {
-			return workflow.EnqueueResult{}, ErrNotFound
-		}
-		if err != nil {
-			return workflow.EnqueueResult{}, err
-		}
-		old, issues, err := workflow.Parse([]byte(v.SpecYAML), workflow.Options{})
-		if err == nil && len(issues) > 0 {
-			err = issues
-		}
-		if err != nil || old == nil {
-			return workflow.EnqueueResult{}, badRequest("version %d of %s no longer parses: %v", req.Version, w.Name, err)
-		}
-		spec, version = old, req.Version
 	}
 	policy := spec.ConcurrencyPolicy()
 	steps, err := engine.StepInits(spec)
@@ -273,6 +257,38 @@ func (s *Service) EnqueueRun(ctx context.Context, req workflow.EnqueueRequest) (
 	return workflow.EnqueueResult{RunID: run.ID, Version: version}, nil
 }
 
+// specAt returns version of w (0: the current one) as a spec, with its
+// number and YAML. A version that is gone (its workflow was deleted and
+// saved again) or no longer parses is refused with a message saying so.
+func (s *Service) specAt(ctx context.Context, w *store.Workflow, version int) (*workflow.Spec, int, string, error) {
+	if version == 0 || version == w.Version {
+		spec, err := decodeSpec(w.SpecJSON)
+		return spec, w.Version, w.SpecYAML, err
+	}
+	v, err := s.store.GetWorkflowVersion(ctx, w.ID, version)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, 0, "", fmt.Errorf("%w: version %d of %s no longer exists (the workflow is at version %d)", ErrNotFound, version, w.Name, w.Version)
+	}
+	if err != nil {
+		return nil, 0, "", err
+	}
+	spec, issues, err := workflow.Parse([]byte(v.SpecYAML), workflow.Options{})
+	if err == nil && len(issues) > 0 {
+		err = issues
+	}
+	if err != nil || spec == nil {
+		return nil, 0, "", badRequest("version %d of %s no longer parses: %v", version, w.Name, err)
+	}
+	return spec, version, v.SpecYAML, nil
+}
+
+// SpecDigest is the SHA-256 (hex) of a workflow version's YAML, which
+// ManualRun.Digest pins.
+func SpecDigest(yaml string) string {
+	sum := sha256.Sum256([]byte(yaml))
+	return hex.EncodeToString(sum[:])
+}
+
 // callChild makes run the child of a call step (ADR 0038): it joins the
 // parent's tree one level down, the depth cap applies here and the
 // per-root budget in the store's transaction, and replace acts as queue
@@ -308,28 +324,64 @@ func (e *MissingTriggerFieldsError) Error() string {
 	return "missing trigger field(s): " + strings.Join(e.Fields, ", ")
 }
 
-// StartRun is a manual run: every trigger.* field the workflow requires
-// must be supplied (the CLI prompts for them).
+// StartRun is a manual run of the workflow's current version: every
+// trigger.* field it requires must be supplied (the CLI prompts for them).
 func (s *Service) StartRun(ctx context.Context, name string, trigger map[string]any, actor string) (*RunInfo, error) {
-	w, err := s.lookup(ctx, name)
+	return s.StartManualRun(ctx, ManualRun{Workflow: name, Trigger: trigger, Actor: actor})
+}
+
+// ManualRun is a request for a manual run.
+type ManualRun struct {
+	Workflow string
+	Trigger  map[string]any
+	Actor    string
+	// Version runs that version instead of the current one. Digest, when
+	// set, is that version's SpecDigest: the run is refused unless the
+	// version still holds that document, so a workflow deleted and saved
+	// again under the same name cannot stand in for the one asked for.
+	Version int
+	Digest  string
+	// IdempotencyKey makes a repeated request return the run the first
+	// one started, whatever changed since, instead of starting another.
+	IdempotencyKey string
+}
+
+// StartManualRun starts a manual run of the version req names (0: the
+// current one). Every trigger.* field that version requires must be
+// supplied.
+func (s *Service) StartManualRun(ctx context.Context, req ManualRun) (*RunInfo, error) {
+	if req.IdempotencyKey != "" {
+		if prev, err := s.store.GetRunByIdempotencyKey(ctx, req.IdempotencyKey); err == nil {
+			return s.GetRun(ctx, prev.ID)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	w, err := s.lookup(ctx, req.Workflow)
 	if err != nil {
 		return nil, err
 	}
-	spec, err := decodeSpec(w.SpecJSON)
+	spec, version, yaml, err := s.specAt(ctx, w, req.Version)
 	if err != nil {
 		return nil, err
 	}
-	req, _ := workflow.TriggerFields(spec)
+	if req.Digest != "" && SpecDigest(yaml) != req.Digest {
+		return nil, &Conflict{Msg: fmt.Sprintf("version %d of %s is not the document that was asked for: the workflow was deleted and saved again since; nothing was started", version, w.Name)}
+	}
+	fields, _ := workflow.TriggerFields(spec)
 	var missing []string
-	for _, f := range req {
-		if _, ok := trigger[f]; !ok {
+	for _, f := range fields {
+		if _, ok := req.Trigger[f]; !ok {
 			missing = append(missing, f)
 		}
 	}
 	if len(missing) > 0 {
 		return nil, &MissingTriggerFieldsError{Fields: missing}
 	}
-	res, err := s.EnqueueRun(ctx, workflow.EnqueueRequest{Workflow: name, TriggerKind: workflow.RunTriggerManual, Trigger: trigger, Actor: actor})
+	res, err := s.EnqueueRun(ctx, workflow.EnqueueRequest{
+		Workflow: w.Name, TriggerKind: workflow.RunTriggerManual, Trigger: req.Trigger, Actor: req.Actor,
+		Version: version, IdempotencyKey: req.IdempotencyKey,
+	})
 	if err != nil {
 		return nil, err
 	}

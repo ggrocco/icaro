@@ -54,6 +54,8 @@ The assistant reads what is in your editor (`get_draft`) and writes proposals (`
 
 The assistant can ask to start a manual run of a **saved** workflow. You get a card with the workflow, its version and the trigger payload. Nothing runs until you **Approve run**. **Decline**, or no answer within `assistant.approval_timeout`, tells the assistant no.
 
+Approving runs exactly the version on the card, even if someone saves a newer one while the card waits, and starts it once. If that version is gone, because the workflow was deleted (and maybe saved again under the same name), nothing runs and the chat says why. If the daemon restarts between your approval and the start, nothing runs after the restart; the chat says so, and you can ask the assistant again.
+
 ## What it can and cannot do
 
 | It can | It cannot |

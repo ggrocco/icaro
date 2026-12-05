@@ -73,13 +73,16 @@ type ChatDraft struct {
 
 // ChatApproval is a gated tool call waiting for a person.
 type ChatApproval struct {
-	ID        string
-	ChatID    string
-	Tool      string
-	Request   string // JSON
-	Decision  string // "" while pending: approved | declined | expired
-	Actor     string
+	ID       string
+	ChatID   string
+	Tool     string
+	Request  string // JSON
+	Decision string // "" while pending: approved | declined | expired
+	Actor    string
+	// Result is what an approved call produced (the run id); Error is why
+	// it produced nothing. An approved call settles with one of them.
 	Result    string
+	Error     string
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	DecidedAt *time.Time
@@ -360,13 +363,13 @@ func (s *Store) GetChatDraft(ctx context.Context, chatID string) (*ChatDraft, er
 	return &d, nil
 }
 
-const chatApprovalCols = `id, chat_id, tool, request, decision, actor, result, created_at, expires_at, decided_at`
+const chatApprovalCols = `id, chat_id, tool, request, decision, actor, result, error, created_at, expires_at, decided_at`
 
 func scanChatApproval(sc scanner) (*ChatApproval, error) {
 	var a ChatApproval
 	var created, expires string
 	var decided sql.NullString
-	err := sc.Scan(&a.ID, &a.ChatID, &a.Tool, &a.Request, &a.Decision, &a.Actor, &a.Result, &created, &expires, &decided)
+	err := sc.Scan(&a.ID, &a.ChatID, &a.Tool, &a.Request, &a.Decision, &a.Actor, &a.Result, &a.Error, &created, &expires, &decided)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -383,8 +386,8 @@ func (s *Store) CreateChatApproval(ctx context.Context, a *ChatApproval) error {
 		a.ID = NewID()
 	}
 	a.CreatedAt = Now()
-	_, err := s.exec(ctx, `INSERT INTO chat_approvals (`+chatApprovalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		a.ID, a.ChatID, a.Tool, a.Request, a.Decision, a.Actor, a.Result, ts(a.CreatedAt), ts(a.ExpiresAt), tsPtr(a.DecidedAt))
+	_, err := s.exec(ctx, `INSERT INTO chat_approvals (`+chatApprovalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.ChatID, a.Tool, a.Request, a.Decision, a.Actor, a.Result, a.Error, ts(a.CreatedAt), ts(a.ExpiresAt), tsPtr(a.DecidedAt))
 	return err
 }
 
@@ -400,7 +403,11 @@ func (s *Store) ListChatApprovals(ctx context.Context, chatID string, pendingOnl
 	if pendingOnly {
 		q += ` AND decision = ''`
 	}
-	rows, err := s.query(ctx, q+` ORDER BY created_at, id`, chatID)
+	return s.listChatApprovals(ctx, q+` ORDER BY created_at, id`, chatID)
+}
+
+func (s *Store) listChatApprovals(ctx context.Context, q string, args ...any) ([]*ChatApproval, error) {
+	rows, err := s.query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -481,4 +488,34 @@ func (s *Store) ListChatUsage(ctx context.Context, since time.Time) ([]*ChatUsag
 		out = append(out, &u)
 	}
 	return out, rows.Err()
+}
+
+// FailChatApproval records why an approved call produced nothing. It
+// sets the error only while the call has neither a result nor an error,
+// returning ErrConflict once it has one and ErrNotFound for an unknown
+// or unapproved id.
+func (s *Store) FailChatApproval(ctx context.Context, id, reason string) error {
+	res, err := s.exec(ctx, `UPDATE chat_approvals SET error = ? WHERE id = ? AND decision = 'approved' AND result = '' AND error = ''`, reason, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		a, err := s.GetChatApproval(ctx, id)
+		if err != nil {
+			return err
+		}
+		if a.Decision != "approved" {
+			return ErrNotFound
+		}
+		return ErrConflict
+	}
+	return nil
+}
+
+// ListUnsettledChatApprovals returns the approved calls of tool, in every
+// chat, that have neither a result nor an error, oldest first: those a
+// restart caught between the decision and its outcome.
+func (s *Store) ListUnsettledChatApprovals(ctx context.Context, tool string) ([]*ChatApproval, error) {
+	return s.listChatApprovals(ctx, `SELECT `+chatApprovalCols+` FROM chat_approvals
+		WHERE tool = ? AND decision = 'approved' AND result = '' AND error = '' ORDER BY created_at, id`, tool)
 }
