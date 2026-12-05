@@ -8,7 +8,8 @@ import (
 )
 
 // ByOrigin lists the live memories one origin wrote in the caller's
-// project, newest first.
+// project, newest first. It is for managing what an origin wrote, so it
+// keeps superseded memories (a person can still remove one).
 func (e *Engine) ByOrigin(ctx context.Context, scope Scope, origin string, limit int) ([]*Memory, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
@@ -16,7 +17,7 @@ func (e *Engine) ByOrigin(ctx context.Context, scope Scope, origin string, limit
 	if limit <= 0 || limit > 500 {
 		limit = 500
 	}
-	rows, err := e.db.ListMemories(ctx, store.MemoryFilter{ProjectID: scope.ProjectID, Origin: origin, Now: e.now(), Limit: limit})
+	rows, err := e.db.ListMemories(ctx, store.MemoryFilter{ProjectID: scope.ProjectID, Origin: origin, Now: e.now(), Limit: limit, IncludeSuperseded: true})
 	if err != nil {
 		return nil, err
 	}

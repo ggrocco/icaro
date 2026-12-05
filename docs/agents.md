@@ -198,7 +198,7 @@ There are **no destructive tools**: agents author and run, and deleting is left 
 
 ## Memory tools
 
-`memory_write` (decision, task, finding, handoff), `memory_query` (full-text search with filters) and `memory_provenance` work as described in [Shared memory](memory.md). Every result carries its source, timestamp and scope.
+`memory_write` (decision, task, finding, handoff), `memory_query` (full-text search with filters) and `memory_provenance` work as described in [Shared memory](memory.md). Every result carries its source, timestamp and scope. A write that holds a secret is refused ([Secrets](memory.md#secrets)), and a memory a newer one supersedes is left out of queries unless `include_superseded` is set.
 
 ## Without MCP
 

@@ -89,7 +89,8 @@ func (e *Engine) Import(ctx context.Context, scope Scope, format string, data []
 
 // Put writes items under origin, idempotently by key: an item whose
 // content did not change is left alone and a changed one is replaced
-// (ADR 0036 uses origin "distill:<chat>").
+// (ADR 0036 uses origin "distill:<chat>"). Secrets in items are redacted,
+// not refused: Put and Import are batch paths.
 func (e *Engine) Put(ctx context.Context, scope Scope, origin string, items []ImportItem) (*ImportReport, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
@@ -101,6 +102,10 @@ func (e *Engine) Put(ctx context.Context, scope Scope, origin string, items []Im
 }
 
 func (e *Engine) put(ctx context.Context, scope Scope, origin string, items []ImportItem, edges []ImportEdge) (*ImportReport, error) {
+	known, err := e.knownSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
 	existing, err := e.db.ListMemoryKeys(ctx, scope.ProjectID, origin)
 	if err != nil {
 		return nil, err
@@ -129,6 +134,9 @@ func (e *Engine) put(ctx context.Context, scope Scope, origin string, items []Im
 		if !validKind(it.Kind, AllKinds) {
 			it.Kind = KindFinding
 		}
+		// Redacted before hashing, so the hash is of what is stored and a
+		// new secret rewrites the rows that held it.
+		it = redactItem(it, known)
 		raw, _ := json.Marshal([]any{it, edgesFrom[it.Key]})
 		sum := sha256.Sum256(raw)
 		hash := hex.EncodeToString(sum[:])
@@ -147,11 +155,11 @@ func (e *Engine) put(ctx context.Context, scope Scope, origin string, items []Im
 			title = firstLine(it.Body)
 		}
 		if title == "" {
-			title = it.Key
+			title = redactText(it.Key, "", known...)
 		}
 		row := &store.MemoryRow{
 			ID: id, ProjectID: scope.ProjectID, Origin: origin, Kind: it.Kind, Title: truncateRunes(title, maxTitle), Body: snippet([]byte(it.Body), maxBody),
-			Source: orDefault(it.Source, origin+":"+it.Key), SourceLine: it.SourceLine, Link: "icaro://memory/" + id,
+			Source: redactText(orDefault(it.Source, origin+":"+it.Key), "", known...), SourceLine: it.SourceLine, Link: "icaro://memory/" + id,
 			ContentHash: hash, Metadata: string(meta), CreatedAt: created, UpdatedAt: now,
 		}
 		if it.Kind == KindHandoff {

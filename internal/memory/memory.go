@@ -118,6 +118,10 @@ type Memory struct {
 	UpdatedAt  time.Time      `json:"updated_at"`
 	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
 	Score      float64        `json:"score,omitempty"`
+	// SupersededBy lists the live memories that replace this one, oldest
+	// first. Provenance always fills it; a query does with
+	// IncludeSuperseded, since it hides superseded memories otherwise.
+	SupersededBy []string `json:"superseded_by,omitempty"`
 }
 
 // WriteRequest creates a memory.
@@ -130,7 +134,8 @@ type WriteRequest struct {
 	Link       string         `json:"link,omitempty"`
 	TTL        time.Duration  `json:"-"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
-	// Supersedes links this memory to an earlier one it replaces.
+	// Supersedes links this memory to an earlier one it replaces; while
+	// this one is live, queries leave the earlier one out.
 	Supersedes string `json:"supersedes,omitempty"`
 }
 
@@ -145,6 +150,9 @@ type Query struct {
 	SourcePrefix string     `json:"source_prefix,omitempty"`
 	Status       string     `json:"status,omitempty"`
 	Limit        int        `json:"limit,omitempty"`
+	// IncludeSuperseded also returns memories a live memory supersedes,
+	// each with SupersededBy set.
+	IncludeSuperseded bool `json:"include_superseded,omitempty"`
 }
 
 // Edge is an outgoing link of a memory.
@@ -169,6 +177,8 @@ type Engine struct {
 	version string
 	// sessionServer serves per-session sockets; built before serving.
 	sessionServer *mcp.Server
+	// secrets lists the values writes must not hold (optional).
+	secrets SecretValues
 }
 
 // New returns an engine.
@@ -198,6 +208,7 @@ func validKind(k string, kinds []string) bool {
 }
 
 // Write stores a decision, task, finding or handoff stamped with scope.
+// A request that holds a secret is refused with a *SecretError.
 func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Memory, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
@@ -220,6 +231,13 @@ func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Mem
 	}
 	if req.TTL < 0 {
 		return nil, fmt.Errorf("%w: ttl must be positive", ErrInvalid)
+	}
+	meta, err := encodeMeta(req.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.checkWrite(ctx, req, meta); err != nil {
+		return nil, err
 	}
 	if req.Supersedes != "" {
 		if _, err := e.db.GetMemory(ctx, scope.ProjectID, req.Supersedes); err != nil {
@@ -244,10 +262,6 @@ func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Mem
 	if req.TTL > 0 {
 		exp := now.Add(req.TTL)
 		row.ExpiresAt = &exp
-	}
-	meta, err := encodeMeta(req.Metadata)
-	if err != nil {
-		return nil, err
 	}
 	row.Metadata = meta
 	b := bundle(row)
@@ -357,7 +371,7 @@ func (e *Engine) filter(scope Scope, q Query) (store.MemoryFilter, error) {
 	}
 	return store.MemoryFilter{
 		ProjectID: scope.ProjectID, Kinds: q.Kinds, Branch: q.Branch, Agent: q.Agent, Since: q.Since,
-		SourcePrefix: q.SourcePrefix, Status: q.Status, Now: e.now(), Limit: limit,
+		SourcePrefix: q.SourcePrefix, Status: q.Status, Now: e.now(), Limit: limit, IncludeSuperseded: q.IncludeSuperseded,
 	}, nil
 }
 
@@ -373,7 +387,28 @@ const (
 
 // Query retrieves memories in scope. Results are ranked by BM25 when Text
 // is set, newest first otherwise. Bodies are trimmed to a snippet.
+// Memories a live memory supersedes are left out unless IncludeSuperseded
+// is set (ADR 0004).
 func (e *Engine) Query(ctx context.Context, scope Scope, q Query) ([]*Memory, error) {
+	out, err := e.query(ctx, scope, q)
+	if err != nil || !q.IncludeSuperseded || len(out) == 0 {
+		return out, err
+	}
+	ids := make([]string, len(out))
+	for i, m := range out {
+		ids[i] = m.ID
+	}
+	succ, err := e.db.MemorySuccessors(ctx, scope.ProjectID, ids, e.now())
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range out {
+		m.SupersededBy = succ[m.ID]
+	}
+	return out, nil
+}
+
+func (e *Engine) query(ctx context.Context, scope Scope, q Query) ([]*Memory, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
 	}
@@ -396,8 +431,9 @@ func (e *Engine) Query(ctx context.Context, scope Scope, q Query) ([]*Memory, er
 		}
 		return out, nil
 	}
-	// Statistics are project-wide, so idf does not depend on filters.
-	n, avgdl, err := e.db.MemoryCorpusStats(ctx, store.MemoryFilter{ProjectID: scope.ProjectID, Now: f.Now})
+	// Statistics are project-wide, so idf does not depend on filters
+	// (superseded memories included: their postings count in df too).
+	n, avgdl, err := e.db.MemoryCorpusStats(ctx, store.MemoryFilter{ProjectID: scope.ProjectID, Now: f.Now, IncludeSuperseded: true})
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +525,8 @@ func rank(hits []store.TermHit, df map[string]int, n int, avgdl float64) map[str
 	return scores
 }
 
-// Provenance returns a memory in full, with its edges.
+// Provenance returns a memory in full, with its outgoing edges and the
+// live memories that supersede it.
 func (e *Engine) Provenance(ctx context.Context, scope Scope, id string) (*Provenance, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
@@ -508,7 +545,12 @@ func (e *Engine) Provenance(ctx context.Context, scope Scope, id string) (*Prove
 	if err != nil {
 		return nil, err
 	}
+	succ, err := e.db.MemorySuccessors(ctx, scope.ProjectID, []string{id}, e.now())
+	if err != nil {
+		return nil, err
+	}
 	p := &Provenance{Memory: *toMemory(r, false), ContentHash: r.ContentHash, Edges: []Edge{}}
+	p.SupersededBy = succ[id]
 	for _, ed := range edges {
 		p.Edges = append(p.Edges, Edge{To: ed.ToRef, Kind: ed.Kind})
 	}
