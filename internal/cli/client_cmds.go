@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"icaro/internal/service"
-	"icaro/internal/workflow"
+	"icaro/internal/apiclient"
+	"icaro/internal/workflow/issue"
 )
 
 func readInputArg(path string) ([]byte, error) {
@@ -24,7 +24,7 @@ func readInputArg(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func printJSON(w io.Writer, v any) error {
+func PrintJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
@@ -34,10 +34,9 @@ func init() {
 	register(newWorkflowCmd)
 	register(newRunCmd)
 	register(newRunsCmd)
-	register(func(*rootOpts) *cobra.Command { return newSchemaCmd() })
 }
 
-func newWorkflowCmd(opts *rootOpts) *cobra.Command {
+func newWorkflowCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "workflow", Short: "Manage workflows"}
 	var asJSON bool
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -51,7 +50,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -60,7 +59,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), info)
+				return PrintJSON(cmd.OutOrStdout(), info)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "applied %s version %d\n", info.Name, info.Version)
 			printWarnings(cmd.OutOrStdout(), info.Warnings)
@@ -80,7 +79,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -90,7 +89,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 			}
 			switch {
 			case asJSON:
-				if err := printJSON(cmd.OutOrStdout(), res); err != nil {
+				if err := PrintJSON(cmd.OutOrStdout(), res); err != nil {
 					return err
 				}
 			case res.Valid:
@@ -114,7 +113,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 		Short: "Show a workflow (YAML by default)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -123,7 +122,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), info)
+				return PrintJSON(cmd.OutOrStdout(), info)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "# %s v%d (%s)\n", info.Name, info.Version, info.Status)
 			if len(info.Callers) > 0 {
@@ -140,7 +139,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List workflows, of this machine or of every signed-in host",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -151,7 +150,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 					return err
 				}
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), l)
+					return PrintJSON(cmd.OutOrStdout(), l)
 				}
 				return printHostWorkflows(cmd.OutOrStdout(), l)
 			}
@@ -160,7 +159,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), ws)
+				return PrintJSON(cmd.OutOrStdout(), ws)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tVERSION\tSTATUS\tSTEPS\tTRIGGERS\tUPDATED")
@@ -181,12 +180,12 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !delYes {
-				ok, err := confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete workflow "+args[0]+" and its triggers?")
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete workflow "+args[0]+" and its triggers?")
 				if err != nil || !ok {
 					return err
 				}
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -201,7 +200,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 			Short: strings.ToUpper(use[:1]) + use[1:] + " a workflow",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				c, err := opts.client(cmd.Context())
+				c, err := opts.Client(cmd.Context())
 				if err != nil {
 					return err
 				}
@@ -220,7 +219,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 		Short: "List versions, or print one version's YAML",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -241,7 +240,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), vs)
+				return PrintJSON(cmd.OutOrStdout(), vs)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "VERSION\tACTOR\tCREATED")
@@ -256,7 +255,7 @@ func newWorkflowCmd(opts *rootOpts) *cobra.Command {
 	return cmd
 }
 
-func newRunsCmd(opts *rootOpts) *cobra.Command {
+func newRunsCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "runs", Short: "Inspect runs"}
 	var asJSON bool
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -268,11 +267,11 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 		Short: "List runs",
 		Long:  "List runs, newest first. With --root, list one tree of runs started by call steps: the root and its descendants, oldest first and indented by depth.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			runs, err := c.ListRunsQuery(cmd.Context(), service.RunQuery{Workflow: wfName, Status: status, Root: root, Limit: limit})
+			runs, err := c.ListRunsQuery(cmd.Context(), apiclient.RunQuery{Workflow: wfName, Status: status, Root: root, Limit: limit})
 			if err != nil {
 				return err
 			}
@@ -280,7 +279,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 				runs = treeOrder(runs)
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), runs)
+				return PrintJSON(cmd.OutOrStdout(), runs)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tWORKFLOW\tSTATUS\tTRIGGER\tCREATED\tERROR")
@@ -304,7 +303,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 		Short: "Show a run and its steps",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -313,7 +312,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), run)
+				return PrintJSON(cmd.OutOrStdout(), run)
 			}
 			printRun(cmd.OutOrStdout(), run)
 			return nil
@@ -327,7 +326,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 		Short: "Print a step's log (default: every step, in plan order); --follow streams",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -377,7 +376,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 		Short: "Cancel a run",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -394,7 +393,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 		Short: "Run a run again: the same workflow version and trigger payload",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -403,7 +402,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), run)
+				return PrintJSON(cmd.OutOrStdout(), run)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "run %s (version %d, re-run of %s) is %s\n", run.ID, run.Version, run.RerunOf, run.Status)
 			return nil
@@ -419,7 +418,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 				if !approve && strings.TrimSpace(comment) == "" {
 					return errors.New("say why with --comment")
 				}
-				c, err := opts.client(cmd.Context())
+				c, err := opts.Client(cmd.Context())
 				if err != nil {
 					return err
 				}
@@ -428,7 +427,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 					return err
 				}
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), run)
+					return PrintJSON(cmd.OutOrStdout(), run)
 				}
 				verb := "approved"
 				if !approve {
@@ -466,7 +465,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 			if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
 				return fmt.Errorf("--payload must hold a JSON object of the event's fields: %v", err)
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -475,7 +474,7 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), run)
+				return PrintJSON(cmd.OutOrStdout(), run)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "step %s of run %s resolved\n", args[1], run.ID)
 			return nil
@@ -486,27 +485,16 @@ func newRunsCmd(opts *rootOpts) *cobra.Command {
 	return cmd
 }
 
-func newSchemaCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "schema",
-		Short: "Print the workflow JSON Schema",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := cmd.OutOrStdout().Write(workflow.SchemaJSON())
-			return err
-		},
-	}
-}
-
 // treeOrder puts a run tree in depth-first order: each run, then its
 // children oldest first (ADR 0038). Runs whose parent is not in the list
 // start a branch of their own.
-func treeOrder(runs []*service.RunInfo) []*service.RunInfo {
+func treeOrder(runs []*apiclient.Run) []*apiclient.Run {
 	in := map[string]bool{}
 	for _, r := range runs {
 		in[r.ID] = true
 	}
-	kids := map[string][]*service.RunInfo{}
-	var tops []*service.RunInfo
+	kids := map[string][]*apiclient.Run{}
+	var tops []*apiclient.Run
 	for _, r := range runs {
 		if r.ParentRunID != "" && in[r.ParentRunID] {
 			kids[r.ParentRunID] = append(kids[r.ParentRunID], r)
@@ -514,12 +502,12 @@ func treeOrder(runs []*service.RunInfo) []*service.RunInfo {
 			tops = append(tops, r)
 		}
 	}
-	byAge := func(rs []*service.RunInfo) {
+	byAge := func(rs []*apiclient.Run) {
 		sort.SliceStable(rs, func(i, j int) bool { return rs[i].CreatedAt < rs[j].CreatedAt })
 	}
-	out := make([]*service.RunInfo, 0, len(runs))
-	var walk func(rs []*service.RunInfo)
-	walk = func(rs []*service.RunInfo) {
+	out := make([]*apiclient.Run, 0, len(runs))
+	var walk func(rs []*apiclient.Run)
+	walk = func(rs []*apiclient.Run) {
 		byAge(rs)
 		for _, r := range rs {
 			out = append(out, r)
@@ -531,7 +519,7 @@ func treeOrder(runs []*service.RunInfo) []*service.RunInfo {
 }
 
 // printWarnings shows what validation found valid but worth a second look.
-func printWarnings(w io.Writer, ws workflow.Issues) {
+func printWarnings(w io.Writer, ws issue.Issues) {
 	for _, is := range ws {
 		fmt.Fprintln(w, "warning: "+is.String())
 	}

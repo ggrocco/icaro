@@ -52,6 +52,10 @@ profiles:
     agent: codex
     image: ghcr.io/ggrocco/icaro-agent-base:latest
     egress: [api.openai.com, auth.openai.com, chatgpt.com]
+  gemini:
+    agent: gemini
+    image: ghcr.io/ggrocco/icaro-agent-base:latest
+    egress: [generativelanguage.googleapis.com, cloudcode-pa.googleapis.com, oauth2.googleapis.com, accounts.google.com, www.googleapis.com]
   shell:
     image: ghcr.io/ggrocco/icaro-agent-base:latest
     egress: []
@@ -64,7 +68,7 @@ sessions:
 
 The `claude` allowlist leaves out `sentry.io`, Claude Code's error reporting: Sentry is a shared ingest service anyone can send data to, so allowing it gives a prompt-injected agent a way out. Claude Code works without it. To send its crash reports anyway, add `sentry.io` to the profile's `egress` list. Configs written by an older `icaro setup` may still list it; remove it there to close that path.
 
-`--profile NAME` on `session create`, `sh`, `claude` and `codex` picks another profile. `icaro setup` pulls each image and pins it by digest; `icaro doctor` reports a pinned image that is missing or changed, and `--fix` pulls it again by its digest. The agent base image is built from [`images/agent-base/Dockerfile`](../images/agent-base/Dockerfile) (`make image-agent`).
+`--profile NAME` on `session create`, `sh`, `claude`, `codex` and `gemini` picks another profile. Gemini CLI runs in interactive sessions only; the workflow assistant and `agent` steps support `claude` and `codex`. A profile can also have a desktop with Chrome: see [Browser sessions](browser.md). `icaro setup` pulls each image and pins it by digest; `icaro doctor` reports a pinned image that is missing or changed, and `--fix` pulls it again by its digest. The agent base image is built from [`images/agent-base/Dockerfile`](../images/agent-base/Dockerfile) (`make image-agent`).
 
 ## Profile homes and `icaro login`
 
@@ -118,6 +122,21 @@ What this protects against, and what it does not:
 
 Each profile's container joins an internal Docker network (`icaro-egress-<profile>`) with no route off the host. Its only way out is a per-profile proxy that allows the profile's `egress` hosts (exact names or `*.domain`) and denies everything else ([ADR 0012](../blueprint/docs/adr/0012-egress-proxy-and-home-layers.md)). An empty list (`egress: []`) means no network at all. The proxy enforces this by network topology, not by trusting the agent to honor proxy variables. If a network with that name already exists but is not internal, or was not created by Ícaro, the session refuses to start rather than reuse it; `icaro doctor` reports such networks and `--fix` removes the unused ones. Because the agent's credential lives inside its container (unless the profile uses [credential injection](#credential-injection-api-keys)), this allowlist is the main protection against a prompt-injected agent sending data elsewhere. Keep it short.
 
+The proxy also checks **where an allowed name points** ([ADR 0057](../blueprint/docs/adr/0057-egress-address-guard.md)). It resolves the name itself, skips every address that is private, loopback, link-local (including the cloud metadata address `169.254.169.254`) or otherwise reserved, and connects only to an address it checked. So a listed name, or a name under a listed `*.domain`, cannot be used to reach your machine, the Docker bridge or your LAN, even if its DNS says so.
+
+To let a profile reach something on a private address on purpose, such as a registry on your network, prefix its entry with `private:`:
+
+```yaml
+profiles:
+  claude:
+    egress:
+      - api.anthropic.com
+      - private:registry.lan          # a host on your LAN
+      - private:host.docker.internal  # a service on this machine
+```
+
+A host that is refused this way gets a 403 from the proxy that says to add `private:`, and `icaro doctor` warns about allowlist entries that resolve only to private addresses.
+
 On macOS, set `docker.helper_image` (for example to the agent base image), because the daemon cannot build the Linux proxy image from a macOS binary.
 
 ## Mounts
@@ -133,6 +152,18 @@ profiles:
 ```
 
 Mount sources are resolved through symlinks before they are checked. These are refused even if allowed ([ADR 0011](../blueprint/docs/adr/0011-mount-policy.md)): the host root, `/var/run`, `/proc`, `/sys`, `/dev`, `/etc`, any ancestor of `$HOME`, any credential directory (`~/.ssh`, `~/.aws`, `~/.config/gh`, …), any directory that contains one (so `~/.config`, `~/.local` and `~/Library` are refused, while `~/.config/nvim` is fine), container engine state directories (`~/.colima`, `~/.orbstack`, `~/.rd`, `~/.lima`, …), and a container engine socket or a directory holding one near its top. A refused mount fails the session and gives the reason.
+
+## Isolation levels
+
+Every session runs on the [container baseline](security.md#what-you-can-rely-on). A profile's `runtime` adds a second boundary under it:
+
+| Level | `runtime` | The boundary | Host requirements |
+| --- | --- | --- | --- |
+| Containers | empty (Docker's default, runc) | The host kernel, with seccomp and no capabilities | Any Docker engine |
+| gVisor | `runsc` | A user-space kernel between the container and yours | Linux, gVisor registered with Docker |
+| MicroVM | `io.containerd.kata.v2` | A guest kernel in a hardware-virtualized VM | Linux with KVM, Kata Containers 3.x |
+
+Docker Desktop on macOS and Windows offers only the first level. A [browser profile](browser.md) is the one that most needs a stronger level, because Chrome runs without its own sandbox there.
 
 ## Stronger isolation (gVisor)
 
@@ -156,6 +187,29 @@ On Linux, a profile can run its containers under [gVisor](https://gvisor.dev), a
 New sessions of the profile start under gVisor; a running session keeps its container until it is recreated. A workflow's image steps run on the runtime of `workflows.profile` (`workflow` by default). Ícaro's own helpers (the egress proxy, the preview proxy) and preview stacks stay on Docker's default runtime. `icaro doctor` reports a profile whose runtime Docker has not registered.
 
 System calls are slower under gVisor, so builds and tests in a session take longer. gVisor's own kernel runs as threads inside the container's process limit, so keep `limits.pids` at its default (512) or higher: with 64, a session with many mounts failed to start. Docker Desktop on macOS has no gVisor runtime.
+
+## MicroVMs (Kata Containers)
+
+On a Linux host with KVM, a profile can run each session in a [Kata Containers](https://katacontainers.io) microVM: the container gets its own guest kernel, so an exploit has to escape a hardware-virtualized VM as well as the container ([ADR 0048](../blueprint/docs/adr/0048-microvm-runtime.md)).
+
+1. Install Kata Containers 3.x and check the host. Docker starts Kata's containerd shim by name, so no `daemon.json` entry is needed:
+
+   ```sh
+   kata-runtime check
+   docker run --rm --runtime io.containerd.kata.v2 mirror.gcr.io/library/busybox:1.36 uname -r   # a guest kernel, not yours
+   ```
+
+2. Set the profile's runtime and restart the daemon:
+
+   ```yaml
+   profiles:
+     browser:
+       runtime: io.containerd.kata.v2   # or kata-qemu, kata-clh, kata-fc if registered under those names
+   ```
+
+A Kata guest reaches host directories over virtiofs, which carries files but cannot connect to a host Unix socket. A microVM session therefore reaches its memory and vault tools through its profile's egress proxy instead of `/icaro/mcp.sock`. The daemon writes a per-session token to `/icaro/mcp.token`, and the agent's MCP entry runs `icaro mcp --url http://icaro-egress:3129/mcp/ --token-file /icaro/mcp.token`. The token works only while the session runs, and only from the profile's internal network. The container also gets `ICARO_MICROVM=1`.
+
+`icaro doctor` checks that `/dev/kvm` exists and can be opened, and that `kata-runtime check` passes, for every profile on a microVM runtime. Without nested virtualization (Docker Desktop, most cloud VMs unless enabled), such a profile cannot start. Interactive sessions are covered; on a microVM profile, workflow `agent` steps and assistant sessions start without their MCP tools for now.
 
 ## Concurrency cap
 

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"icaro/internal/service"
-	"icaro/internal/workflow/events"
 )
 
 // sseKeepAlive is how often an idle stream sends a comment.
@@ -20,8 +19,8 @@ const sseBacklog = 256 << 10
 // handleRunEvents streams a run as Server-Sent Events (one stream per run):
 //
 //	event: snapshot   data: RunInfo            (first, and after each status change)
-//	event: step       data: events.Event       (step status changes)
-//	event: log        data: events.Event       (one line; with ?logs=1)
+//	event: step       data: service.Event       (step status changes)
+//	event: log        data: service.Event       (one line; with ?logs=1)
 //	event: resync     data: {}                 (the client fell behind; reconnect)
 //	event: end        data: RunInfo            (terminal; the stream closes)
 //
@@ -83,7 +82,7 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				off += int64(len(line))
-				if !send(events.TypeLog, events.Event{Type: events.TypeLog, RunID: id, Step: st.ID, Attempt: st.Attempt,
+				if !send(service.EventLog, service.Event{Type: service.EventLog, RunID: id, Step: st.ID, Attempt: st.Attempt,
 					Line: string(bytes.TrimRight(line, "\r\n")), Offset: off}) {
 					return
 				}
@@ -111,18 +110,18 @@ func (s *Server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			switch ev.Type {
-			case events.TypeLog:
+			case service.EventLog:
 				if !withLogs || ev.Offset <= seen[fmt.Sprintf("%s/%d", ev.Step, ev.Attempt)] {
 					continue
 				}
-				if !send(events.TypeLog, ev) {
+				if !send(service.EventLog, ev) {
 					return
 				}
-			case events.TypeStep:
-				if !send(events.TypeStep, ev) {
+			case service.EventStep:
+				if !send(service.EventStep, ev) {
 					return
 				}
-			case events.TypeRun:
+			case service.EventRun:
 				cur, err := s.svc.GetRun(r.Context(), id)
 				if err != nil {
 					return

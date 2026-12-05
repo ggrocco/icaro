@@ -1,0 +1,70 @@
+#!/bin/sh
+# icaro-desktop: the command of a session with a desktop (ADR 0050).
+#
+# Starts a virtual display, a window manager, a VNC server and Chrome, then
+# keeps the container alive like Ícaro's default keep-alive command. VNC and
+# Chrome's DevTools endpoint listen on the container's loopback only: the
+# agent reaches CDP at 127.0.0.1:9222, and people reach the screen only
+# through the daemon (`docker exec … icaro tcp-relay 127.0.0.1:5900`).
+#
+# Environment (set by Ícaro from the profile):
+#   ICARO_DESKTOP_RESOLUTION  WIDTHxHEIGHT, default 1920x1080
+#   ICARO_MICROVM             1 under a microVM runtime (ADR 0048)
+#   HTTPS_PROXY               the session's egress proxy, used by Chrome
+set -u
+
+res="${ICARO_DESKTOP_RESOLUTION:-1920x1080}"
+display=:99
+export DISPLAY="${display}"
+log="${TMPDIR:-/tmp}/icaro-desktop.log"
+profile="${HOME}/.config/icaro-chrome"
+mkdir -p "${profile}" "${HOME}/.cache"
+
+say() { printf '%s icaro-desktop: %s\n' "$(date -u +%FT%TZ)" "$*" >> "${log}"; }
+
+trap 'kill 0 2>/dev/null; exit 0' TERM INT
+
+Xvfb "${display}" -screen 0 "${res}x24" -nolisten tcp -nolisten unix -ac >> "${log}" 2>&1 &
+# -nolisten unix keeps the abstract socket only; wait for the display.
+i=0
+until xdpyinfo -display "${display}" >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "${i}" -gt 100 ]; then
+    say "the display did not start"
+    break
+  fi
+  sleep 0.1
+done
+
+openbox >> "${log}" 2>&1 &
+x11vnc -display "${display}" -localhost -rfbport 5900 -forever -shared -nopw -quiet -noxdamage >> "${log}" 2>&1 &
+
+if [ "${ICARO_MICROVM:-}" != "1" ]; then
+  say "warning: Chrome runs without its own sandbox and this session has no microVM, so the container is the browser's only boundary; use a microVM runtime for this profile (ADR 0048)"
+fi
+
+proxy=""
+if [ -n "${HTTPS_PROXY:-}" ]; then
+  proxy="--proxy-server=${HTTPS_PROXY}"
+fi
+
+# Chrome is restarted if it exits (a crash, or a person closing it).
+(
+  while :; do
+    # The sandbox needs namespaces the container baseline forbids.
+    # shellcheck disable=SC2086
+    icaro-browser --no-sandbox --no-first-run --no-default-browser-check \
+      --disable-background-networking --disable-component-update --disable-sync \
+      --password-store=basic --user-data-dir="${profile}" \
+      --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
+      --window-position=0,0 --window-size="$(echo "${res}" | tr x ,)" --start-maximized \
+      ${proxy} about:blank >> "${log}" 2>&1
+    say "the browser exited ($?); restarting"
+    sleep 2
+  done
+) &
+
+while :; do
+  sleep 3600 &
+  wait $!
+done

@@ -27,7 +27,7 @@ The memory engine is exposed to agents as an **MCP server** hosted by the daemon
 Memory is served to every session of a project, and those sessions reach different things: an interactive session, an agent step and a host CLI each have their own egress. Two gaps made memory a channel it should not be. A write stored whatever it was sent, so a token an agent read in a log or a `.env` value reached every other session. And `supersedes` only recorded an edge, so a replaced decision or handoff ranked like a current one.
 
 - **Writes are checked for secrets.** A write (`memory_write`, `POST /api/v1/memory`, `icaro memory write`) is refused when its title, body, source, link or metadata contains:
-  - the value of a secret in the secret store (the values the log redactor uses, 6 characters or more);
+  - the value of a secret in the secret store or of a vault entry ([ADR 0049](0049-vault.md)): the values the log redactor uses, 6 characters or more;
   - a well-known token format (the log redactor's patterns);
   - a credential assigned to a secret-named key (ingest's rules: `GH_TOKEN=…`, `password: …`).
 

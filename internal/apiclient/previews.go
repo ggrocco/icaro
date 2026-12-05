@@ -5,14 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-
-	"icaro/internal/preview"
-	"icaro/internal/store"
 )
 
 // Preview is the API view of a preview instance.
 type Preview struct {
-	store.PreviewInstance
+	PreviewInstance
 	Curl string `json:"curl,omitempty"`
 }
 
@@ -52,15 +49,15 @@ func (c *Client) PreviewRemove(ctx context.Context, path string) error {
 }
 
 // PreviewLint lints a worktree's compose file.
-func (c *Client) PreviewLint(ctx context.Context, path string) (*preview.LintResult, error) {
-	var out preview.LintResult
+func (c *Client) PreviewLint(ctx context.Context, path string) (*PreviewLint, error) {
+	var out PreviewLint
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/previews/lint", map[string]any{"path": path}, &out)
 	return &out, err
 }
 
 // PreviewAllow records an explicit override of lint findings.
-func (c *Client) PreviewAllow(ctx context.Context, path string, findings []string) (*preview.LintResult, error) {
-	var out preview.LintResult
+func (c *Client) PreviewAllow(ctx context.Context, path string, findings []string) (*PreviewLint, error) {
+	var out PreviewLint
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/previews/allow", map[string]any{"path": path, "findings": findings, "confirm": true}, &out)
 	return &out, err
 }

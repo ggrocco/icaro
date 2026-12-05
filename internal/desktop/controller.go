@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -244,10 +243,11 @@ func (c *Controller) Do(ctx context.Context, a Action) error {
 		}
 		c.UI.OpenBrowser(a.Arg)
 	case ActCancelRun:
-		return c.Daemon.Client.Do(ctx, http.MethodPost, "/api/v1/runs/"+url.PathEscape(a.Arg)+"/cancel", nil, nil)
+		_, err := c.Daemon.Client.CancelRun(ctx, a.Arg)
+		return err
 	case ActRunWorkflow:
-		var r runInfo
-		if err := c.Daemon.Client.Do(ctx, http.MethodPost, "/api/v1/workflows/"+url.PathEscape(a.Arg)+"/runs", map[string]any{"trigger": nil}, &r); err != nil {
+		r, err := c.Daemon.Client.Run(ctx, a.Arg, nil)
+		if err != nil {
 			return err
 		}
 		c.UI.Notify(Notification{ID: "run-started-" + r.ID, Title: "Started " + a.Arg, Body: "Run " + r.ID,
@@ -303,10 +303,8 @@ func (c *Controller) uiURL(ctx context.Context, route string) (string, error) {
 	if c.Daemon.Remote {
 		return strings.TrimRight(c.Daemon.Client.BaseURL, "/") + "/ui/" + frag, nil
 	}
-	var out struct {
-		URL string `json:"url"`
-	}
-	if err := c.Daemon.Client.Do(ctx, http.MethodPost, "/api/v1/ui/link", nil, &out); err != nil {
+	out, err := c.Daemon.Client.UILink(ctx)
+	if err != nil {
 		return "", err
 	}
 	return out.URL + frag, nil

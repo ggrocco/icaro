@@ -34,5 +34,5 @@ The CLI, by contrast, is already a thin client. With `daemon.url` and `daemon.to
 - Windows users get a supported way to drive Ícaro, and the docs can say exactly what works: workflows, runs, sessions (create, list, stop, remove), previews, memory, secrets, integrations, hosts and the MCP bridge.
 - Running an agent interactively (`icaro claude`, `icaro sh`) is not available from Windows. It is done inside WSL2 or on the daemon's host, because those commands exec through the Docker engine next to the daemon.
 - A daemon reached from Windows must listen on TCP (`icaro serve --listen`), which needs an API token on every request ([ADR 0023](0023-browser-access.md)). In WSL2 the listener stays on loopback, which Windows reaches through WSL's localhost forwarding.
-- The host-only list is one more thing to keep in step with the command tree: a new command that touches local state must be added to it.
+- The host-only list is one more thing to keep in step with the command tree: a new command that touches local state must be added to it. ([ADR 0044](0044-thin-cli.md) replaced the list with a `HostOnly` mark on each command registered in `internal/localcmd`.)
 - The client has not been run against a daemon from a Windows machine. CI covers the binary's own behavior, not a WSL2 round trip.

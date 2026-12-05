@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { ReactFlow, Background, Controls, Position, useNodesInitialized, useReactFlow, useStore, type Edge, type FitViewOptions, type Node } from "@xyflow/react";
+import { ReactFlow, Background, Controls, Position, useNodesInitialized, useReactFlow, useViewportStore, type Edge, type FitViewOptions, type Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { StepInfo } from "../api";
 import { layout, shortLabel, stepsFromSpec } from "../graph";
@@ -22,7 +22,7 @@ const fit: FitViewOptions = { maxZoom: 1, padding: 0.15 };
 function Refit({ topology }: { topology: string }) {
   const { fitView } = useReactFlow();
   const ready = useNodesInitialized();
-  const size = useStore((s) => `${s.width}x${s.height}`);
+  const size = useViewportStore((s) => `${s.width}x${s.height}`);
   useEffect(() => {
     if (!ready) return;
     const id = requestAnimationFrame(() => void fitView(fit));

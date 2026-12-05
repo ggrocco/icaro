@@ -14,12 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"icaro/internal/config"
-	"icaro/internal/container/docker"
+	"icaro/internal/apiclient"
 	"icaro/internal/daemon"
-	"icaro/internal/doctor"
-	"icaro/internal/integration"
-	"icaro/internal/store"
 )
 
 func init() {
@@ -27,9 +23,6 @@ func init() {
 	register(newCredentialCmd)
 	register(newDeliveriesCmd)
 	register(newSchedulesCmd)
-	extraDoctorChecks = append(extraDoctorChecks, func(_ context.Context, cfg *config.Config, st *store.Store, _ *docker.Engine) []doctor.Check {
-		return integration.DoctorChecks(cfg.Layout().Integrations(), st, cfg.Daemon.PublicURL)
-	})
 }
 
 func intgJSON(w io.Writer, v any) error {
@@ -38,29 +31,19 @@ func intgJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// confirmPrompt asks a yes/no question on the command's stdin.
-func intgConfirm(cmd *cobra.Command, question string) bool {
-	fmt.Fprintf(cmd.OutOrStdout(), "%s [y/N] ", question)
-	line, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return true
-	}
-	return false
-}
-
 // reloadIfRunning nudges a running daemon after a pack change; it never
 // starts one (the watcher would pick the change up anyway).
-func (o *rootOpts) reloadIfRunning(ctx context.Context, cfg *config.Config) {
-	if cfg.Daemon.URL == "" && daemon.Ping(ctx, cfg.Layout()) != nil {
+func (o *Options) ReloadIfRunning(ctx context.Context) {
+	cfg, err := o.ClientConfig()
+	if err != nil || (!cfg.Remote() && daemon.Ping(ctx, cfg.Layout()) != nil) {
 		return
 	}
-	if c, err := o.client(ctx); err == nil {
+	if c, err := o.Client(ctx); err == nil {
 		_, _ = c.ReloadIntegrations(ctx)
 	}
 }
 
-func newIntegrationCmd(opts *rootOpts) *cobra.Command {
+func newIntegrationCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "integration", Aliases: []string{"integrations"}, Short: "Manage integration manifests and packs (ADR 0007)"}
 	var asJSON bool
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -69,7 +52,7 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List loaded integrations",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -106,7 +89,7 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 		Short: "Show an integration's permissions, events and actions",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -149,7 +132,7 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 		Use:   "status",
 		Short: "Show packs, load errors and missing webhook secrets",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -173,99 +156,6 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 		},
 	}
 
-	var packName string
-	var yes bool
-	add := &cobra.Command{
-		Use:   "add GIT-URL",
-		Short: "Install a third-party pack after showing its complete permission summary",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.loadConfig()
-			if err != nil {
-				return err
-			}
-			if err := cfg.Layout().Ensure(); err != nil {
-				return err
-			}
-			packs := integration.NewPacks(cfg.Layout().Integrations(), nil)
-			staged, err := packs.Stage(cmd.Context(), args[0], packName)
-			if err != nil {
-				return err
-			}
-			fmt.Fprint(cmd.OutOrStdout(), staged.Summary.Format())
-			if len(staged.Summary.Integrations) == 0 {
-				_ = packs.Discard(staged)
-				return errors.New("the pack has no valid manifests")
-			}
-			if !yes && !intgConfirm(cmd, "Activate this pack?") {
-				_ = packs.Discard(staged)
-				return errors.New("not activated")
-			}
-			if err := packs.Activate(staged); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "installed pack %s\n", staged.Name)
-			opts.reloadIfRunning(cmd.Context(), cfg)
-			return nil
-		},
-	}
-	add.Flags().StringVar(&packName, "name", "", "pack name (default: derived from the URL)")
-	add.Flags().BoolVar(&yes, "yes", false, "activate without asking")
-
-	update := &cobra.Command{
-		Use:   "update PACK",
-		Short: "Pull a pack's latest commits and show its new permission summary",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.loadConfig()
-			if err != nil {
-				return err
-			}
-			sum, err := integration.NewPacks(cfg.Layout().Integrations(), nil).Update(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			fmt.Fprint(cmd.OutOrStdout(), sum.Format())
-			opts.reloadIfRunning(cmd.Context(), cfg)
-			return nil
-		},
-	}
-
-	push := &cobra.Command{
-		Use:   "push PACK",
-		Short: "Push a pack's commits (e.g. UI edits to the local pack) to its remote",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := opts.loadConfig()
-			if err != nil {
-				return err
-			}
-			return integration.NewPacks(cfg.Layout().Integrations(), nil).Push(cmd.Context(), args[0])
-		},
-	}
-
-	var removeYes bool
-	remove := &cobra.Command{
-		Use:   "remove PACK",
-		Short: "Delete an installed pack (requires --yes)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if !removeYes {
-				return errors.New("removing a pack deletes its directory; pass --yes to confirm")
-			}
-			cfg, err := opts.loadConfig()
-			if err != nil {
-				return err
-			}
-			if err := integration.NewPacks(cfg.Layout().Integrations(), nil).Remove(args[0]); err != nil {
-				return err
-			}
-			opts.reloadIfRunning(cmd.Context(), cfg)
-			return nil
-		},
-	}
-	remove.Flags().BoolVar(&removeYes, "yes", false, "confirm deletion")
-
 	var editFile string
 	edit := &cobra.Command{
 		Use:   "edit NAME -f FILE",
@@ -282,7 +172,7 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -306,7 +196,7 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 		Use:   "webhook-tokens",
 		Short: "List the generic webhook URL tokens (one per subscribed workflow)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -333,44 +223,11 @@ func newIntegrationCmd(opts *rootOpts) *cobra.Command {
 	}
 	tokens.Flags().StringVar(&rotate, "rotate", "", "issue a new token for this workflow")
 
-	schema := &cobra.Command{
-		Use:   "schema",
-		Short: "Print the integration manifest JSON Schema",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := cmd.OutOrStdout().Write(integration.SchemaJSON())
-			return err
-		},
-	}
-
-	validate := &cobra.Command{
-		Use:   "validate FILE",
-		Short: "Validate a manifest file offline",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			src, err := os.ReadFile(args[0])
-			if err != nil {
-				return err
-			}
-			m, issues, err := integration.Parse(src)
-			if err != nil {
-				return err
-			}
-			if len(issues) > 0 {
-				for _, is := range issues {
-					fmt.Fprintln(cmd.OutOrStdout(), is.String())
-				}
-				return fmt.Errorf("%d issue(s)", len(issues))
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "valid: %s\n", m.Name)
-			return nil
-		},
-	}
-
-	cmd.AddCommand(list, show, status, add, update, push, remove, edit, tokens, schema, validate)
+	cmd.AddCommand(list, show, status, edit, tokens)
 	return cmd
 }
 
-func printIntegrationProblems(w io.Writer, st *integration.Status) {
+func printIntegrationProblems(w io.Writer, st *apiclient.IntegrationStatus) {
 	for _, wr := range st.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", wr)
 	}
@@ -387,7 +244,7 @@ func printIntegrationProblems(w io.Writer, st *integration.Status) {
 	}
 }
 
-func newCredentialCmd(opts *rootOpts) *cobra.Command {
+func newCredentialCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "credential", Aliases: []string{"credentials"}, Short: "Manage host-bound integration credentials"}
 
 	var hosts []string
@@ -406,7 +263,7 @@ func newCredentialCmd(opts *rootOpts) *cobra.Command {
 				name = args[1]
 			}
 			ctx := cmd.Context()
-			c, err := opts.client(ctx)
+			c, err := opts.Client(ctx)
 			if err != nil {
 				return err
 			}
@@ -459,7 +316,7 @@ func newCredentialCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List integration credentials (names and host bindings, never values)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -485,7 +342,7 @@ func newCredentialCmd(opts *rootOpts) *cobra.Command {
 			if !rmYes {
 				return errors.New("pass --yes to delete the credential")
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -497,7 +354,7 @@ func newCredentialCmd(opts *rootOpts) *cobra.Command {
 	return cmd
 }
 
-func newDeliveriesCmd(opts *rootOpts) *cobra.Command {
+func newDeliveriesCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{Use: "deliveries", Aliases: []string{"delivery"}, Short: "Inspect and redeliver webhook deliveries"}
 	var asJSON bool
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -507,7 +364,7 @@ func newDeliveriesCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List recent deliveries",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -545,7 +402,7 @@ func newDeliveriesCmd(opts *rootOpts) *cobra.Command {
 		Short: "Show a delivery: headers, body, verification, matched workflows and runs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -562,7 +419,7 @@ func newDeliveriesCmd(opts *rootOpts) *cobra.Command {
 		Short: "Re-run the pipeline from a recorded, verified delivery",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -584,12 +441,12 @@ func newDeliveriesCmd(opts *rootOpts) *cobra.Command {
 	return cmd
 }
 
-func newSchedulesCmd(opts *rootOpts) *cobra.Command {
+func newSchedulesCmd(opts *Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "schedules",
 		Short: "List cron triggers with their persisted next fire times",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}

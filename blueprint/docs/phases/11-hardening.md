@@ -16,7 +16,7 @@
 
 - [x] SLOs met on the reference hardware. *(See [ADR 0024](../adr/0024-hardening-budget.md).)*
 - [x] No deadlock/race under `-race` where applicable. *(`go test -race -tags integration ./...` is clean; repeated `-count=3` runs found one real ordering bug, fixed.)*
-- [x] Doctor resolves every scenario in the [doctor checks](../03-security.md#icaro-doctor). *(`internal/cli/doctor_coverage_test.go` maps every row to a registered check. Rows whose remediation is a user action — DNS, a missing webhook secret, a dangerous compose file — report the exact command or field instead of changing anything.)*
+- [x] Doctor resolves every scenario in the [doctor checks](../03-security.md#icaro-doctor). *(`internal/localcmd/doctor_coverage_test.go` maps every row to a registered check. Rows whose remediation is a user action — DNS, a missing webhook secret, a dangerous compose file — report the exact command or field instead of changing anything.)*
 - [ ] The release candidate passes smoke tests on macOS/Linux. *(Linux: the E2E and chaos suites. macOS: not runnable here.)*
 
 ## Compatibility matrix
@@ -32,9 +32,9 @@
 | Go | 1.26.0 (`go.mod`); stable patch for govulncheck | |
 | Node.js | 22 | Web UI build and Playwright E2E |
 | Chromium (Playwright) | bundled with the runner image | E2E only |
-| SQLite | `modernc.org/sqlite` 1.60 (pure Go) | Default store |
+| SQLite | `modernc.org/sqlite` 1.64 (pure Go) | Default store |
 | PostgreSQL | 16 | Store tests run against both dialects |
-| Wails (tray app) | v3.0.0-beta.34 | [ADR 0027](../adr/0027-desktop-app.md); CI builds and tests the app on macOS and Linux; not yet run on a Mac |
+| Wails (tray app) | v3.1.0 | [ADR 0027](../adr/0027-desktop-app.md); CI builds and tests the app on macOS and Linux; not yet run on a Mac |
 
 ## Measured budget
 

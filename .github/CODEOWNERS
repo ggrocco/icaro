@@ -11,9 +11,11 @@
 /internal/crypto/ @ggrocco
 /internal/api/ @ggrocco
 /internal/integration/ @ggrocco
+/internal/netguard/ @ggrocco
 /internal/update/ @ggrocco
 /hack/sign/ @ggrocco
 /images/agent-base/ @ggrocco
+/images/agent-browser/ @ggrocco
 /install.sh @ggrocco
 /.goreleaser.yaml @ggrocco
 /.github/workflows/ @ggrocco

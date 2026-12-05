@@ -1,10 +1,10 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -12,42 +12,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"icaro/internal/apiclient"
-	"icaro/internal/config"
-	"icaro/internal/container/docker"
-	"icaro/internal/doctor"
-	"icaro/internal/memory"
-	"icaro/internal/store"
+	"icaro/internal/project"
 )
 
-func init() {
-	register(newMemoryCmd)
-	extraDoctorChecks = append(extraDoctorChecks, memoryDoctorChecks)
-}
-
-// memoryDoctorChecks reports memories whose TTL passed but that were not
-// purged (the daemon purges them every few minutes while running).
-func memoryDoctorChecks(_ context.Context, _ *config.Config, st *store.Store, _ *docker.Engine) []doctor.Check {
-	return []doctor.Check{doctor.Func("memory expiry", func(ctx context.Context) doctor.Result {
-		if n, err := st.PendingMigrations(ctx); err != nil || n > 0 {
-			return doctor.Result{Severity: doctor.Skipped, Detail: "database migrations pending"}
-		}
-		expired, err := st.ExpiredMemoryIDs(ctx, time.Now(), 10000)
-		if err != nil {
-			return doctor.Result{Severity: doctor.Error, Detail: err.Error()}
-		}
-		n := 0
-		for _, ids := range expired {
-			n += len(ids)
-		}
-		if n == 0 {
-			return doctor.Result{Severity: doctor.OK, Detail: "no expired memories pending purge"}
-		}
-		return doctor.Result{Severity: doctor.Warning, Detail: fmt.Sprintf("%d expired memories not yet purged", n), Fix: func(ctx context.Context) (string, error) {
-			purged, err := memory.New(st, nil, "").Expire(ctx)
-			return fmt.Sprintf("purged %d", purged), err
-		}}
-	})}
-}
+func init() { register(newMemoryCmd) }
 
 // projectFlags resolve the memory scope of a CLI command from a path.
 type projectFlags struct {
@@ -64,10 +32,10 @@ func (p *projectFlags) resolve() (string, error) {
 	if p.id != "" {
 		return p.id, nil
 	}
-	return memory.ProjectIDForPath(p.path)
+	return project.IDForPath(p.path)
 }
 
-func newMemoryCmd(opts *rootOpts) *cobra.Command {
+func newMemoryCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "memory",
 		Short: "Read and write shared project memory (fallback for agents without MCP)",
@@ -79,7 +47,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 	pf.add(cmd)
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
 
-	project := &cobra.Command{
+	projectCmd := &cobra.Command{
 		Use:   "project [PATH]",
 		Short: "Print the project id for a directory",
 		Args:  cobra.MaximumNArgs(1),
@@ -88,14 +56,14 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 			if len(args) == 1 {
 				p = args[0]
 			}
-			root, err := memory.ProjectRoot(p)
+			root, err := project.Root(p)
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), map[string]string{"project": memory.ProjectIDForRoot(root), "root": root})
+				return PrintJSON(cmd.OutOrStdout(), map[string]string{"project": project.IDForRoot(root), "root": root})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", memory.ProjectIDForRoot(root), root)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", project.IDForRoot(root), root)
 			return nil
 		},
 	}
@@ -117,19 +85,19 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 				}
 				body = string(b)
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			m, err := c.WriteMemory(cmd.Context(), memory.RESTWrite{
-				Project: pid, Branch: memory.GitBranch(pf.path), Worktree: memory.GitTopLevel(pf.path), Agent: agent, Origin: memory.OriginCLI,
+			m, err := c.WriteMemory(cmd.Context(), apiclient.WriteMemoryRequest{
+				Project: pid, Branch: project.Branch(pf.path), Worktree: project.TopLevel(pf.path), Agent: agent, Origin: apiclient.OriginCLI,
 				Kind: kind, Title: title, Body: body, Source: source, TTLSeconds: int64(ttl / time.Second), Supersedes: supersedes,
 			})
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), m)
+				return PrintJSON(cmd.OutOrStdout(), m)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s %s %q\n", m.ID, m.Kind, m.Title)
 			return nil
@@ -165,7 +133,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 				}
 				q.Since = &t
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -174,7 +142,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), res)
+				return PrintJSON(cmd.OutOrStdout(), res)
 			}
 			return printMemories(cmd.OutOrStdout(), res.Results)
 		},
@@ -197,7 +165,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -206,7 +174,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), p)
+				return PrintJSON(cmd.OutOrStdout(), p)
 			}
 			w := cmd.OutOrStdout()
 			fmt.Fprintf(w, "%s  %s  %s\n%s\n\n", p.ID, p.Kind, p.Title, p.Body)
@@ -237,7 +205,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -246,7 +214,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), res)
+				return PrintJSON(cmd.OutOrStdout(), res)
 			}
 			return printMemories(cmd.OutOrStdout(), res.Results)
 		},
@@ -262,16 +230,16 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			m, err := c.AcceptHandoff(cmd.Context(), memory.RESTAccept{Project: pid, Agent: hAgent}, args[0])
+			m, err := c.AcceptHandoff(cmd.Context(), apiclient.AcceptHandoffRequest{Project: pid, Agent: hAgent}, args[0])
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), m)
+				return PrintJSON(cmd.OutOrStdout(), m)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "accepted %s: %s\n\n%s\n", m.ID, m.Title, m.Body)
 			return nil
@@ -290,12 +258,12 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 			if len(args) == 1 {
 				dir = args[0]
 			}
-			abs, err := absPath(dir)
+			abs, err := filepath.Abs(dir)
 			if err != nil {
 				return err
 			}
-			req := memory.RESTIngest{Path: abs, Commits: commits, Project: pf.id}
-			c, err := opts.client(cmd.Context())
+			req := apiclient.IngestMemoryRequest{Path: abs, Commits: commits, Project: pf.id}
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -304,7 +272,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), res)
+				return PrintJSON(cmd.OutOrStdout(), res)
 			}
 			r := res.Report
 			fmt.Fprintf(cmd.OutOrStdout(), "%s: %d files, %d symbols, %d ADRs, %d commits indexed; %d unchanged, %d removed, %d skipped\n",
@@ -317,7 +285,7 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 	var format string
 	imp := &cobra.Command{
 		Use:   "import --format FORMAT FILE",
-		Short: "Import another tool's export (" + strings.Join(memory.ImportFormats(), ", ") + "; prototype adapters)",
+		Short: "Import another tool's export (" + strings.Join(apiclient.ImportFormats, ", ") + "; prototype adapters)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pid, err := pf.resolve()
@@ -328,25 +296,25 @@ func newMemoryCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := opts.client(cmd.Context())
+			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			rep, err := c.ImportMemory(cmd.Context(), memory.RESTImport{Project: pid, Format: format, Data: string(data)})
+			rep, err := c.ImportMemory(cmd.Context(), apiclient.ImportMemoryRequest{Project: pid, Format: format, Data: string(data)})
 			if err != nil {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd.OutOrStdout(), rep)
+				return PrintJSON(cmd.OutOrStdout(), rep)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "imported %d, unchanged %d, edges %d\n", rep.Imported, rep.Unchanged, rep.Edges)
 			return nil
 		},
 	}
-	imp.Flags().StringVar(&format, "format", "", "export format: "+strings.Join(memory.ImportFormats(), " | "))
+	imp.Flags().StringVar(&format, "format", "", "export format: "+strings.Join(apiclient.ImportFormats, " | "))
 	_ = imp.MarkFlagRequired("format")
 
-	cmd.AddCommand(project, write, query, show, handoff, ingest, imp, newMemoryModelCmd(opts, &asJSON))
+	cmd.AddCommand(projectCmd, write, query, show, handoff, ingest, imp)
 	return cmd
 }
 
@@ -368,7 +336,7 @@ func sourceWithLine(src string, line int) string {
 	return src
 }
 
-func printMemories(w io.Writer, ms []*memory.Memory) error {
+func printMemories(w io.Writer, ms []*apiclient.Memory) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tKIND\tTITLE\tSOURCE\tCREATED")
 	for _, m := range ms {

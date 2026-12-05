@@ -34,13 +34,13 @@ func TestWriteRefusesSecrets(t *testing.T) {
 			name, where, what, value string
 			req                      WriteRequest
 		}{
-			{"stored secret in body", "body line 2", "secret store", storedSecret,
+			{"stored secret in body", "body line 2", "stored secret or vault entry", storedSecret,
 				WriteRequest{Kind: KindFinding, Title: "DB login", Body: "connect with\npsql -W " + storedSecret}},
-			{"stored secret in title", "title", "secret store", storedSecret,
+			{"stored secret in title", "title", "stored secret or vault entry", storedSecret,
 				WriteRequest{Kind: KindDecision, Title: "password is " + storedSecret}},
-			{"stored secret in source", "source", "secret store", storedSecret,
+			{"stored secret in source", "source", "stored secret or vault entry", storedSecret,
 				WriteRequest{Kind: KindFinding, Title: "x", Source: "https://u:" + storedSecret + "@db.example"}},
-			{"stored secret in metadata", `metadata key "conn.dsn"`, "secret store", storedSecret,
+			{"stored secret in metadata", `metadata key "conn.dsn"`, "stored secret or vault entry", storedSecret,
 				WriteRequest{Kind: KindFinding, Title: "x", Metadata: map[string]any{"conn": map[string]any{"dsn": "postgres://app:" + storedSecret + "@db"}}}},
 			{"GitHub token in a log excerpt", "body line 3", "a GitHub token", ghToken,
 				WriteRequest{Kind: KindFinding, Title: "CI auth", Body: "the job log shows\n\n  remote: using " + ghToken}},

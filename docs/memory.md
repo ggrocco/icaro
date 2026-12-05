@@ -15,7 +15,7 @@
 Memory is shared with every session of the project, whatever that session's egress allowlist, so it must not hold credentials ([03-security](../blueprint/docs/03-security.md), [ADR 0004](../blueprint/docs/adr/0004-memory-mcp.md#amendment-secrets-and-supersession)).
 
 - A write (`memory_write`, `POST /api/v1/memory`, `icaro memory write`) is **refused** when its title, body, source or metadata contains:
-  - the value of a secret in Ícaro's secret store (6 characters or more);
+  - the value of a secret in Ícaro's secret store or of a vault entry (6 characters or more);
   - a well-known token format (GitHub, GitLab, Slack, OpenAI/Anthropic, Linear, Sentry, AWS access key ids, Stripe keys, `Bearer`/`Basic` values, PEM private keys);
   - a credential assigned to a secret-named key, such as `GH_TOKEN=…`, `export DB_PASSWORD="…"`, `password: …` or `"api_key": "…"`, or a metadata key named like one.
 

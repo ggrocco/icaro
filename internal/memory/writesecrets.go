@@ -21,8 +21,8 @@ import (
 // are the daemon's known secret values, the log redactor's token patterns
 // and ingest's secret-name rules (sensitive.go).
 
-// SecretValues lists the values of the daemon's secrets (the secret
-// store).
+// SecretValues lists the values of the daemon's secrets: the secret
+// store, whose Values also returns the vault's (ADR 0049).
 type SecretValues interface {
 	Values(ctx context.Context) ([]string, error)
 }
@@ -58,7 +58,7 @@ func (e *SecretError) Error() string {
 // the API).
 func (e *SecretError) Unwrap() []error { return []error{ErrSecret, ErrInvalid} }
 
-const whatKnown = "the value of a secret in the secret store"
+const whatKnown = "the value of a stored secret or vault entry"
 
 func (e *Engine) knownSecrets(ctx context.Context) ([]string, error) {
 	if e.secrets == nil {

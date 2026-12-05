@@ -23,8 +23,6 @@ func TestSessionCommandsWithoutDocker(t *testing.T) {
 	failCLI(t, "", "session", "get", "--json", "ses_nope")
 	failCLI(t, "", "session", "stop", "ses_nope")
 	failCLI(t, "", "session", "start", "ses_nope")
-	failCLI(t, "", "session", "attach", "ses_nope")
-	failCLI(t, "", "sh", "ses_nope", "--", "true")
 
 	// rm asks first; a "no" changes nothing and contacts no one.
 	if out, err := runCLI(t, "n\n", "session", "rm", "ses_nope", "--keep-worktree"); err != nil || !strings.Contains(out, "(keeping its worktree)") {
@@ -35,13 +33,13 @@ func TestSessionCommandsWithoutDocker(t *testing.T) {
 	}
 	failCLI(t, "", "session", "rm", "ses_nope", "--yes")
 
-	// create and the implicit create of `sh` fail fast instead of waiting
-	// for Docker, and leave no session behind.
+	// create fails fast instead of waiting for Docker, and leaves no
+	// session behind (`sh`'s implicit create: internal/localcmd).
 	repo := filepath.Join(t.TempDir(), "app")
 	gitIn(t, "", "init", "--quiet", repo)
 	gitIn(t, repo, "commit", "--quiet", "--allow-empty", "-m", "init")
 	t.Chdir(repo)
-	for _, args := range [][]string{{"session", "create", "fix"}, {"sh", "--", "true"}} {
+	for _, args := range [][]string{{"session", "create", "fix"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		start := time.Now()
 		out, err := runCLICtx(ctx, args...)

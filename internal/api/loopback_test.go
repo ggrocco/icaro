@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"icaro/internal/apiclient"
 )
 
 // newTrustedUI serves the UI handler with daemon.ui_trust_loopback on, as
@@ -108,6 +110,21 @@ func TestTrustedLinkHasNoToken(t *testing.T) {
 	code, body := doReq(t, c, "POST", "http://icaro/api/v1/ui/link", nil, nil)
 	if code != 200 || !strings.Contains(body, `"url": "http://127.0.0.1:8787/ui/"`) || strings.Contains(body, "token=") || !strings.Contains(body, `"trusted": true`) {
 		t.Fatalf("link = %d %s", code, body)
+	}
+	// The client's UILink decodes the same reply.
+	l, err := apiclient.NewWithHTTP("http://icaro", "", c).UILink(context.Background())
+	if err != nil || !l.Trusted || l.URL != "http://127.0.0.1:8787/ui/" || l.BaseURL != "http://127.0.0.1:8787" || l.Expires != 0 {
+		t.Fatalf("UILink = %+v %v", l, err)
+	}
+}
+
+func TestUILinkWithToken(t *testing.T) {
+	e := newUIEnv(t)
+	s := New(e.svc, quietLog())
+	s.RegisterUI(UIOptions{Assets: fstest.MapFS{}, Open: func() (string, error) { return "http://127.0.0.1:8787", nil }})
+	l, err := apiclient.NewWithHTTP("http://icaro", "", serveUnix(t, s.Handler())).UILink(context.Background())
+	if err != nil || l.Trusted || !strings.HasPrefix(l.URL, "http://127.0.0.1:8787/ui/?token=") || l.Expires <= 0 {
+		t.Fatalf("UILink = %+v %v", l, err)
 	}
 }
 

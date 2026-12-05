@@ -7,6 +7,7 @@ import (
 	"icaro/internal/api"
 	"icaro/internal/mcp"
 	"icaro/internal/memory"
+	"icaro/internal/service/memorysvc"
 )
 
 // HostInstructions are sent to host CLIs that connect to /mcp.
@@ -25,7 +26,7 @@ func init() {
 		// register into a.MCP from a later wirer.
 		a.MCP = mcp.NewServer("icaro", version, HostInstructions)
 		memory.RegisterTools(a.MCP, a.Memory)
-		api.RegisterMemory(a.API, a.Memory, a.MCP)
+		api.RegisterMemory(a.API, memorysvc.New(a.Memory), a.MCP)
 		a.Add(a.Memory)
 		if a.Sessions != nil {
 			// Each agent session gets its own memory MCP socket, scoped to
