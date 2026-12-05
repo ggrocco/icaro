@@ -12,7 +12,8 @@ const windows = [
 ];
 
 // Usage is the web view of `icaro usage`: token counts from the Claude
-// Code transcripts in the profile homes, with source and confidence on
+// Code transcripts in the profile homes and from the agent steps and
+// assistant chats the daemon recorded, with source and confidence on
 // every row and costs shown only as estimates (ADR 0022).
 export function Usage({ since }: { since?: string }) {
   const win = since && windows.some(([k]) => k === since) ? since : "7d";
@@ -25,8 +26,9 @@ export function Usage({ since }: { since?: string }) {
         title="Usage"
         subtitle={
           <>
-            Token counts parsed from the Claude Code transcripts in your profile homes. Costs are list-price <strong>estimates</strong>, never
-            billed amounts; models without a price show none.
+            Token counts from the Claude Code transcripts in your profile homes, plus what workflow agent steps and assistant chats recorded.
+            Costs are <strong>estimates</strong>, never billed amounts: list prices for transcripts, and the CLI's own figure for steps and
+            chats on profiles with <code>inject</code>. Rows without a price show none.
             {data && (
               <>
                 {" "}

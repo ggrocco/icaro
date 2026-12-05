@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"k1"}
+{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Reading the code."}],"usage":{"input_tokens":12,"cache_creation_input_tokens":1500,"cache_read_input_tokens":9000,"output_tokens":40}}}
+{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"main.go"}}],"usage":{"input_tokens":12,"cache_creation_input_tokens":1500,"cache_read_input_tokens":9000,"output_tokens":40}}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"package main"}]}}
+{"type":"assistant","message":{"id":"msg_2","model":"claude-sonnet-4-6","content":[{"type":"text","text":"Now the tests."}],"usage":{"input_tokens":8,"cache_creation_input_tokens":300,"cache_read_input_tokens":10500,"output_tokens":25}}}

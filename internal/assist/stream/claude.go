@@ -2,6 +2,7 @@ package stream
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 )
 
@@ -14,6 +15,13 @@ type claude struct {
 	partial bool
 	// tools maps a tool_use id to its tool, for results.
 	tools map[string][2]string
+	// msgs is the usage of each assistant message, by message id: a
+	// message's content blocks arrive as lines that repeat it. unkeyed
+	// sums messages without an id (or past the cap). They are the turn's
+	// usage when it ends before its result (messageUsage).
+	msgs     map[string]Usage
+	unkeyed  Usage
+	sawUsage bool
 }
 
 type claudeLine struct {
@@ -104,6 +112,7 @@ func blocks(raw json.RawMessage) ([]claudeBlock, bool) {
 }
 
 func (c *claude) assistant(raw json.RawMessage) []Event {
+	c.noteUsage(raw)
 	bs, ok := blocks(raw)
 	if !ok {
 		return nil
@@ -128,6 +137,59 @@ func (c *claude) assistant(raw json.RawMessage) []Event {
 		}
 	}
 	return out
+}
+
+// noteUsage records an assistant message's usage. Counts can grow over a
+// message's lines, so each field keeps its largest value; negative counts
+// from the untrusted stream are ignored.
+func (c *claude) noteUsage(raw json.RawMessage) {
+	var msg struct {
+		ID    string       `json:"id"`
+		Usage *claudeUsage `json:"usage"`
+	}
+	if json.Unmarshal(raw, &msg) != nil || msg.Usage == nil {
+		return
+	}
+	c.sawUsage = true
+	u := Usage{Input: max(msg.Usage.Input, 0), Output: max(msg.Usage.Output, 0),
+		CacheRead: max(msg.Usage.CacheRead, 0), CacheWrite: max(msg.Usage.CacheWrite, 0)}
+	id := field(msg.ID)
+	prev, seen := c.msgs[id]
+	if id == "" || (!seen && len(c.msgs) >= MaxEvents) {
+		c.unkeyed = addUsage(c.unkeyed, u)
+		return
+	}
+	if c.msgs == nil {
+		c.msgs = map[string]Usage{}
+	}
+	c.msgs[id] = Usage{Input: max(prev.Input, u.Input), Output: max(prev.Output, u.Output),
+		CacheRead: max(prev.CacheRead, u.CacheRead), CacheWrite: max(prev.CacheWrite, u.CacheWrite)}
+}
+
+// messageUsage implements messageUsage: the sum over the messages seen,
+// nil if none carried usage.
+func (c *claude) messageUsage() *Usage {
+	if !c.sawUsage {
+		return nil
+	}
+	total := c.unkeyed
+	for _, u := range c.msgs {
+		total = addUsage(total, u)
+	}
+	return &total
+}
+
+// addUsage adds non-negative token counts, saturating instead of
+// overflowing.
+func addUsage(a, b Usage) Usage {
+	add := func(x, y int64) int64 {
+		if x > math.MaxInt64-y {
+			return math.MaxInt64
+		}
+		return x + y
+	}
+	return Usage{Input: add(a.Input, b.Input), Output: add(a.Output, b.Output),
+		CacheRead: add(a.CacheRead, b.CacheRead), CacheWrite: add(a.CacheWrite, b.CacheWrite)}
 }
 
 func (c *claude) user(raw json.RawMessage) []Event {

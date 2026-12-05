@@ -131,7 +131,8 @@ type StepRun struct {
 }
 
 // StepUsage is an agent step's token count; CostMicro is the CLI's own
-// estimate in millionths of a dollar (inject profiles only).
+// estimate in millionths of a dollar. It is stored for every profile but
+// shown only for profiles that inject an API key (ADR 0022).
 type StepUsage struct {
 	Input, Output, CacheRead, CacheWrite, CostMicro int64
 }

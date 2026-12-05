@@ -328,6 +328,20 @@ type AssistantConfig struct {
 	MemoryBudget int `yaml:"memory_budget"`
 }
 
+// InjectProfiles returns the profiles that inject a provider API key
+// (profiles.<name>.inject). Only their agents' own cost figures are shown
+// as estimates of a bill; a subscription login reports one too, but
+// nothing is billed for it (ADR 0022).
+func (c *Config) InjectProfiles() map[string]bool {
+	out := map[string]bool{}
+	for name, p := range c.Profiles {
+		if len(p.Inject) > 0 {
+			out[name] = true
+		}
+	}
+	return out
+}
+
 // AssistantProfile returns the profile the assistant runs under, or ""
 // when no profile has an agent with a headless chat mode.
 func (c *Config) AssistantProfile() string {

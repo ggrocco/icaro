@@ -12,7 +12,7 @@ import (
 
 func TestAgentStepOnRun(t *testing.T) {
 	svc, _ := newService(t)
-	svc.agents = &workflow.AgentOptions{Profiles: []workflow.AgentProfile{{Name: "reviewer", Agent: "claude"}}}
+	svc.agents = &workflow.AgentOptions{Profiles: []workflow.AgentProfile{{Name: "reviewer", Agent: "claude", Inject: true}}}
 	ctx := context.Background()
 	y := `version: 1
 name: review
@@ -67,5 +67,51 @@ steps:
 	spec, _, _ := svc.ValidateWorkflow(ctx, strings.Replace(y, "[{type: manual}]", "[{integration: github, event: issues.opened}]", 1))
 	if ws := svc.Warnings(ctx, spec); len(ws) != 0 {
 		t.Fatal("no trigger reference, no warning")
+	}
+}
+
+// TestAgentStepCostOnlyForInjectProfiles is the regression test for
+// subscription steps showing money: Claude Code reports total_cost_usd on
+// a subscription login too, so the engine stores a figure for every
+// profile, but only a profile that injects an API key is billed for it.
+// The run view shows it for those alone, as the assistant does.
+func TestAgentStepCostOnlyForInjectProfiles(t *testing.T) {
+	svc, _ := newService(t)
+	svc.agents = &workflow.AgentOptions{Profiles: []workflow.AgentProfile{
+		{Name: "sub", Agent: "claude"}, {Name: "api", Agent: "claude", Inject: true},
+	}}
+	ctx := context.Background()
+	y := `version: 1
+name: costs
+triggers: [{type: manual}]
+steps:
+  - id: sub
+    agent: {profile: sub, prompt: x}
+  - id: api
+    agent: {profile: api, prompt: x}
+`
+	if _, err := svc.ApplyWorkflow(ctx, y, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.StartRun(ctx, "costs", nil, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"sub", "api"} {
+		row, _ := svc.store.GetStepRun(ctx, run.ID, id)
+		row.Profile, row.Usage.Input, row.Usage.Output, row.Usage.CostMicro = id, 10, 3, 2500
+		if err := svc.store.UpdateStepRun(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := svc.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := info.Steps[0].Agent.Usage; u.Input != 10 || u.CostUSD != nil {
+		t.Fatalf("a subscription step shows tokens and no cost: %+v", u)
+	}
+	if u := info.Steps[1].Agent.Usage; u.CostUSD == nil || *u.CostUSD != 0.0025 {
+		t.Fatalf("an inject step shows the CLI's estimate: %+v", u)
 	}
 }

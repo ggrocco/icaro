@@ -362,6 +362,10 @@ func TestAssistantConfig(t *testing.T) {
 	if got := cfg.AssistantProfile(); got != "pinned" {
 		t.Fatalf("explicit %q", got)
 	}
+	cfg.Profiles = map[string]ProfileConfig{"sub": {Agent: "claude"}, "api": {Agent: "claude", Inject: map[string]string{"anthropic": "k"}}}
+	if got := cfg.InjectProfiles(); len(got) != 1 || !got["api"] {
+		t.Fatalf("inject profiles %v", got)
+	}
 
 	cfg, _ = Load("")
 	cfg.Assistant = AssistantConfig{Profile: "ghost"}

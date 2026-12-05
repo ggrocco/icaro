@@ -1,0 +1,39 @@
+{
+  "events": [
+    {
+      "kind": "session",
+      "conversation_id": "k1"
+    },
+    {
+      "kind": "text",
+      "text": "Reading the code."
+    },
+    {
+      "kind": "tool_call",
+      "tool_id": "toolu_1",
+      "tool": "Read",
+      "args": {
+        "file_path": "main.go"
+      }
+    },
+    {
+      "kind": "tool_result",
+      "tool_id": "toolu_1",
+      "tool": "Read",
+      "result": "package main"
+    },
+    {
+      "kind": "text",
+      "text": "Now the tests."
+    }
+  ],
+  "dropped": 0,
+  "terminal": "",
+  "usage": {
+    "input": 20,
+    "output": 65,
+    "cache_read": 19500,
+    "cache_write": 1800
+  },
+  "partial_usage": true
+}

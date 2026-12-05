@@ -501,3 +501,22 @@ func TestHelpers(t *testing.T) {
 	}
 	_ = json.Valid
 }
+
+// TestKilledTurnKeepsUsage: a turn killed before the CLI's result keeps
+// the tokens its messages reported, like an agent step, with no cost.
+func TestKilledTurnKeepsUsage(t *testing.T) {
+	e := newEnv(t)
+	d, _ := e.s.CreateChat(e.ctx, CreateRequest{}, "local")
+	e.sess.push(func(ctx context.Context, req session.TurnRequest, out io.Writer) (session.TurnResult, error) {
+		_, _ = fixture(t, "claude", "step-killed")(ctx, req, out)
+		return session.TurnResult{ExitCode: 137}, nil
+	})
+	m, err := e.s.Send(e.ctx, d.ID, "go", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.waitMessage(d.ID, m[1].ID)
+	if got.Status != store.TurnError || got.Usage == nil || *got.Usage != (Usage{Input: 20, Output: 65, CacheRead: 19500, CacheWrite: 1800}) || got.CostUSD != nil {
+		t.Fatalf("%+v usage %+v", got, got.Usage)
+	}
+}
