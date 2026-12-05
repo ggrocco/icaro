@@ -67,6 +67,7 @@ type App struct {
 	Assist   *assist.Service // the workflow assistant (ADR 0035)
 	Vault    *vault.Service  // passwords and tokens for agents (ADR 0049)
 	Bots     *bots.Manager   // persistent agent identities (ADR 0051)
+	BotTurns *bots.Turns     // one headless CLI turn in a bot's container (ADR 0051)
 	// Workflows holds the workflow engine and the collaborators earlier
 	// wirers provide to it (see internal/app/workflows.go).
 	Workflows WorkflowWiring

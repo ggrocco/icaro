@@ -168,7 +168,8 @@ func TestNewWiresEveryArea(t *testing.T) {
 
 	if a.Store == nil || a.Key == nil || a.Docker == nil || a.Secrets == nil || a.Sessions == nil ||
 		a.Egress == nil || a.Images == nil || a.Homes == nil || a.Service == nil || a.API == nil ||
-		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Vault == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil {
+		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Vault == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil ||
+		a.Bots == nil || a.BotTurns == nil {
 		t.Fatalf("an area is not wired: %+v", a)
 	}
 	if a.KeyInfo.Backend == "" {

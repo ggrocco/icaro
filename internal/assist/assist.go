@@ -37,7 +37,7 @@ type Sessions interface {
 	Stop(ctx context.Context, id string) (*session.Session, error)
 	Remove(ctx context.Context, id string, keepWorktree bool) error
 	RunTurn(ctx context.Context, id string, req session.TurnRequest, out io.Writer) (session.TurnResult, error)
-	CancelTurn(ctx context.Context, id string) error
+	CancelTurn(ctx context.Context, id, turnID string) error
 }
 
 // Workflows is the part of the service layer the chat's tools use.
@@ -152,7 +152,7 @@ func (s *Service) killLeftovers(ctx context.Context) {
 			continue
 		}
 		if sess, err := s.o.Sessions.Get(ctx, c.SessionID); err == nil && sess.Status == session.StatusRunning {
-			_ = s.o.Sessions.CancelTurn(ctx, c.SessionID)
+			_ = s.o.Sessions.CancelTurn(ctx, c.SessionID, "") // every turn: the daemon lost them
 		}
 	}
 }

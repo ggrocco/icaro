@@ -214,7 +214,7 @@ func TestBotSessionsDocker(t *testing.T) {
 	}
 	mk := func() *Manager {
 		return New(Options{Store: st, Config: cfg, Engine: eng, Egress: egress, Homes: homes,
-			Images: &container.Images{Engine: eng, Pins: st}, Log: log, UID: uid, GID: uid})
+			Images: &container.Images{Engine: eng, Pins: st}, Log: log, UID: uid, GID: uid, Execer: eng})
 	}
 	m := mk()
 	runCtx, stop := context.WithCancel(ctx)
@@ -292,5 +292,56 @@ func TestBotSessionsDocker(t *testing.T) {
 	}
 	if out := run(s, "cat /home/icaro/mine"); out != "ann\n" {
 		t.Fatalf("after restart: %q", out)
+	}
+
+	// Turns run in /workspace with their message on stdin, several at
+	// once; a cancel stops the turn it names and leaves the others. The
+	// pid files live in the container's tmpfs /tmp under the read-only
+	// root. (busybox's setsid cannot wait, so this exercises the launcher
+	// without process groups; the agent images have util-linux's.)
+	var out strings.Builder
+	if _, err := m.RunTurn(ctx, s.ID, TurnRequest{ID: "T1", Cmd: []string{"sh", "-c", "pwd; cat"}, Stdin: []byte("hi")}, &out); err != nil || out.String() != "/workspace\nhi" {
+		t.Fatalf("turn: %v %q", err, out.String())
+	}
+	type ended struct {
+		id  string
+		res TurnResult
+		err error
+	}
+	ends := make(chan ended, 2)
+	for _, id := range []string{"long", "other"} {
+		go func() {
+			res, err := m.RunTurn(ctx, s.ID, TurnRequest{ID: id, Cmd: []string{"sleep", "300"}}, io.Discard)
+			ends <- ended{id, res, err}
+		}()
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for run(s, "ls /tmp/icaro-turn-long.pid /tmp/icaro-turn-other.pid 2>/dev/null | wc -l") != "2\n" {
+		if time.Now().After(deadline) {
+			t.Fatal("the turns did not start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := m.CancelTurn(ctx, s.ID, "long"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-ends:
+		if e.id != "long" || e.res.ExitCode == 0 {
+			t.Fatalf("%+v", e)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the cancelled turn kept running")
+	}
+	// Without a process group the finished T1 cannot remove its pid file;
+	// the cancel removed long's.
+	if got := run(s, "ls /tmp/icaro-turn-*.pid"); strings.Contains(got, "long") || !strings.Contains(got, "other") {
+		t.Fatalf("pid files: %q", got)
+	}
+	if err := m.CancelTurn(ctx, s.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-ends; e.id != "other" {
+		t.Fatalf("%+v", e)
 	}
 }

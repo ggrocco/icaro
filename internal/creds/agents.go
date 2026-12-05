@@ -45,6 +45,9 @@ type Agent struct {
 	// step is the unattended workflow step mode (ADR 0037); nil when the
 	// agent cannot run steps.
 	step *StepSpec
+	// bot builds one bot turn (ADR 0051); nil when the agent cannot run
+	// bots.
+	bot func(t ChatTurn) []string
 	// credentials are the files (relative to the home) the CLI keeps its
 	// login in; `icaro bot reset-login` removes them from a bot's layer
 	// (ADR 0051). Modeled on each CLI's documented layout; spike S16 pins
@@ -143,9 +146,9 @@ type HomeFiles interface {
 
 // Agents is the catalog, keyed by profiles' `agent` field.
 var Agents = map[string]Agent{
-	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, addMCP: addMCPClaude, notes: ".claude/CLAUDE.md", chat: chatClaude, step: stepClaude,
+	"claude": {Name: "claude", Run: []string{"claude"}, Login: []string{"claude"}, addMCP: addMCPClaude, notes: ".claude/CLAUDE.md", chat: chatClaude, step: stepClaude, bot: botClaude,
 		credentials: []string{".claude/.credentials.json"}},
-	"codex": {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, addMCP: addMCPCodex, notes: ".codex/AGENTS.md", chat: chatCodex, step: stepCodex,
+	"codex": {Name: "codex", Run: []string{"codex"}, Login: []string{"codex", "login"}, addMCP: addMCPCodex, notes: ".codex/AGENTS.md", chat: chatCodex, step: stepCodex, bot: botCodex,
 		credentials: []string{".codex/auth.json"}},
 	// Gemini CLI (ADR 0048): interactive sessions only; it has no
 	// headless chat or step mode in Ícaro yet. NO_BROWSER makes its login

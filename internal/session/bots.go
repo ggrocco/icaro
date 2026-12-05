@@ -40,6 +40,18 @@ var botIDRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 // agent and assistant caps.
 func (m *Manager) BotMaxActive() int { return max(m.o.Config.Bots.MaxActive, 1) }
 
+// DefaultBotMaxThreads applies when bots.max_threads is not set.
+const DefaultBotMaxThreads = 2
+
+// BotMaxThreads is how many turns one bot runs at once, each in its own
+// thread (ADR 0052).
+func (m *Manager) BotMaxThreads() int {
+	if n := m.o.Config.Bots.MaxThreads; n > 0 {
+		return n
+	}
+	return DefaultBotMaxThreads
+}
+
 // BotIdleTimeout is how long a bot's container idles before it stops.
 func (m *Manager) BotIdleTimeout() time.Duration {
 	if d := m.o.Config.Bots.IdleTimeout; d > 0 {
@@ -128,8 +140,8 @@ func (m *Manager) runnableBot(ctx context.Context, botID string) (*store.BotRow,
 	case prof.HasDesktop():
 		return nil, "", invalid("bot %s: profile %q has a desktop; a bot's browser is its computer", bot.Name, bot.Profile)
 	}
-	if agent, err := creds.LookupAgent(prof.Agent); err != nil || !agent.CanChat() {
-		return nil, "", invalid("bot %s: profile %q cannot run bot turns: %v", bot.Name, bot.Profile, creds.ErrNoChat)
+	if agent, err := creds.LookupAgent(prof.Agent); err != nil || !agent.CanBot() {
+		return nil, "", invalid("bot %s: profile %q cannot run bot turns: %v", bot.Name, bot.Profile, creds.ErrNoBot)
 	}
 	return bot, bot.Profile, nil
 }
@@ -362,19 +374,25 @@ func (m *Manager) touchBot(id string) {
 	})
 }
 
-// beginBotTurn counts a turn in, unless an idle stop claimed the session.
-func (m *Manager) beginBotTurn(id string) bool {
-	ok := false
+// beginBotTurn counts a turn in, unless an idle stop claimed the session
+// or bots.max_threads turns run already.
+func (m *Manager) beginBotTurn(id string) error {
+	limit := m.BotMaxThreads()
+	var err error
 	m.botTurns.do(func(a map[string]*botActivity) {
 		if a[id] == nil {
 			a[id] = &botActivity{last: time.Now()}
 		}
-		if a[id].stopping == nil {
-			a[id].turns++
-			ok = true
+		switch act := a[id]; {
+		case act.stopping != nil:
+			err = ErrBotStopping
+		case act.turns >= limit:
+			err = &ErrBusy{Msg: fmt.Sprintf("the bot runs %d turns already (bots.max_threads)", act.turns)}
+		default:
+			act.turns++
 		}
 	})
-	return ok
+	return err
 }
 
 // endBotTurn counts a turn out and restarts the idle clock.

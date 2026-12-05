@@ -34,10 +34,12 @@
   - The `bots.max_active` cap is claimed by compare-and-set.
 
   *(Done: migration 00024 adds `sessions.bot_id` with a unique partial index, so a bot has one session row; `session.EnsureBot` creates or requeues it and the run loop claims it under `bots.max_active`. The idle stop is claimed in the probe tick and refuses new turns while it runs. A bot container that fails its liveness check, or cannot be re-attached at startup, is stopped instead of orphaned, keeping its home and workspace. Pausing lets running turns finish; archiving or a new profile stops the container; deleting removes the session, home and workspace. An integration test checks two bots' isolation from inside their containers and that their files survive a stop and a daemon restart.)*
-- [ ] **Turns.**
+- [x] **Turns.**
   - One headless `docker exec` per delivery, resuming the conversation id of the delivery's thread. Up to `bots.max_threads` turns run at once, each in its own thread. The stream is parsed, capped and redacted as written.
   - Cancel stops the CLI's process group.
   - The next turn is told how the previous delivery ended.
+
+  *(Done: `bots.Turns` runs one turn. It ensures the bot's container, waiting behind `bots.max_active`, then runs the agent catalog's new bot mode, which is unattended like a step and resumes like a chat. It writes the redacted events to `~/.icaro/logs/bots/<bot>/<turn>.jsonl` and returns the outcome: reply, conversation id, usage, and `auth_required`, `rate_limited` or `timeout`. `bots.turn_timeout` (1 hour) bounds a turn. In the session spine, each turn has its own pid file in the container's `/tmp` and runs under `setsid`. `CancelTurn` stops one turn's process group, or every turn of the session, and signals a pid only while its environment names the turn. `bots.max_threads` caps a bot's concurrent turns. The prompt note on the previous delivery is `bots.Prompt`. The inbox calls all of this and stores threads, conversation ids and outcomes.)*
 - [ ] **Inbox and threads.**
   - The tables `bot_threads`, `bot_messages` and `bot_deliveries`, with origins and lineage. Every bot has a `main` thread; `task` threads are opened by a person, by delegation (one per chain and caller) or by a `bot` step (new, or by `thread:` key), and close after `bots.thread_idle_close`.
   - Deliveries move through their statuses by compare-and-set claims, one running per thread and at most `bots.max_threads` per bot.

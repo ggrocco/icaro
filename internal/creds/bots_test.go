@@ -362,3 +362,29 @@ func TestAgentCredentials(t *testing.T) {
 		t.Fatal(allCredentials())
 	}
 }
+
+func TestBotCommand(t *testing.T) {
+	cl, cx, gm := Agents["claude"], Agents["codex"], Agents["gemini"]
+	if !cl.CanBot() || !cx.CanBot() || gm.CanBot() {
+		t.Fatal("bot modes")
+	}
+	if _, err := gm.BotCommand(ChatTurn{}); !errors.Is(err, ErrNoBot) {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		a    Agent
+		turn ChatTurn
+		want string
+	}{
+		{cl, ChatTurn{NewID: "n"}, "claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions --session-id n"},
+		{cl, ChatTurn{ConversationID: "c", NewID: "n"}, "claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions --resume c"},
+		{cl, ChatTurn{}, "claude -p --output-format stream-json --verbose --include-partial-messages --permission-mode bypassPermissions"},
+		{cx, ChatTurn{}, `codex exec --json --skip-git-repo-check --sandbox danger-full-access -c approval_policy="never" -`},
+		{cx, ChatTurn{ConversationID: "c"}, `codex exec resume c --json --skip-git-repo-check --sandbox danger-full-access -c approval_policy="never" -`},
+	} {
+		got, err := c.a.BotCommand(c.turn)
+		if err != nil || strings.Join(got, " ") != c.want {
+			t.Errorf("%s %+v: %v %q", c.a.Name, c.turn, err, strings.Join(got, " "))
+		}
+	}
+}
