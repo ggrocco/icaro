@@ -7,7 +7,7 @@ No. Workflows orchestrate agent sessions and small automation around them. `act`
 No. Each profile has its own home under `~/.icaro/home/<profile>`, seeded once with `icaro login <profile>`. Your real `~/.claude` and other credential directories are never mounted.
 
 **The agent can't reach a site it needs.**
-That is the egress allowlist working. Add the host to the profile's `egress` list in `~/.icaro/config/icaro.yaml` (exact name or `*.domain`) and restart the session. Keep the list short: it is the main boundary around the agent's credential.
+That is the egress allowlist working. Add the host to the profile's `egress` list in `~/.icaro/config/icaro.yaml` (exact name or `*.domain`) and restart the session. A port other than 443 (HTTPS) or 80 (HTTP) needs `host:port`, and a host on a private network needs a `private:` prefix; the proxy's `403` says which ([Sessions: Egress allowlist](sessions.md#egress-allowlist)). Keep the list short: it is the main boundary around the agent's credential.
 
 **A second `icaro serve` exits with code 3.**
 One daemon per user ([ADR 0001](../blueprint/docs/adr/0001-single-daemon.md)). The CLI starts it on demand, so you rarely need `serve` at all. If the daemon crashed, `icaro doctor --fix` removes the stale PID and socket.
