@@ -36,6 +36,10 @@ func runChild(mode string) int {
 	switch mode {
 	case "exit":
 		return 1
+	case "refuse":
+		// As `icaro serve` does when it rejects its configuration.
+		_, _ = os.Stderr.WriteString("starting\n\nError: daemon.ui_listen \"0.0.0.0:8787\" must be a loopback address\n")
+		return 1
 	case "marker":
 		_ = os.WriteFile(os.Getenv(markerEnv), nil, 0o600)
 		return 0
@@ -101,6 +105,41 @@ func TestStartBackgroundChildExits(t *testing.T) {
 	err := StartBackground(context.Background(), l, nil, 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "daemon exited during startup") || !strings.Contains(err.Error(), l.DaemonLog()) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The error quotes what the daemon said before it exited, and only from
+// this start: an earlier run's log lines are not news.
+func TestStartBackgroundQuotesTheDaemon(t *testing.T) {
+	l := paths.New(shortTempDir(t))
+	if err := l.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.DaemonLog(), []byte("old run: stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	childMode(t, l, "refuse")
+	err := StartBackground(context.Background(), l, nil, 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "starting; Error: daemon.ui_listen") || strings.Contains(err.Error(), "stale") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	if lastLines(p, 0, 3) != "" {
+		t.Fatal("no file, nothing to quote")
+	}
+	big := strings.Repeat("x", 5000) + "\na\nb\nc\nd\n"
+	if err := os.WriteFile(p, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastLines(p, 0, 3); got != "b; c; d" {
+		t.Fatalf("got %q", got)
+	}
+	// A directory opens but does not read.
+	if lastLines(t.TempDir(), 0, 3) != "" {
+		t.Fatal("unreadable")
 	}
 }
 

@@ -969,3 +969,45 @@ func TestInvalidStoredWorkflowFailsRun(t *testing.T) {
 		t.Fatal(got.Error)
 	}
 }
+
+// listingSecrets is a resolver that also lists values that are not named
+// secrets, like the vault's (ADR 0049).
+type listingSecrets struct {
+	fakeSecrets
+	extra []string
+	err   error
+}
+
+func (s listingSecrets) Values(context.Context) ([]string, error) { return s.extra, s.err }
+
+// TestVaultValuesAreRedacted: a value an agent may have read from the
+// vault never reaches a step log, though no workflow can name it.
+func TestVaultValuesAreRedacted(t *testing.T) {
+	f := newFixture(t)
+	f.deps.Secrets = listingSecrets{fakeSecrets: fakeSecrets{}, extra: []string{"vault-password-123"}}
+	f.docker.OnStart = func(c *docker.FakeContainer) docker.Behavior {
+		return docker.Behavior{Stdout: "typed vault-password-123 into the form\n"}
+	}
+	run := f.enqueue("version: 1\nname: vault\nsteps:\n  - { id: use, image: img, outputs: { out: stdout } }\n", nil)
+	_, stop := f.start()
+	defer stop()
+	f.wait(run.ID, store.RunSucceeded)
+	b, _ := os.ReadFile(f.step(run.ID, "use").LogPath)
+	if strings.Contains(string(b), "vault-password") || !strings.Contains(string(b), "typed *** into") {
+		t.Fatalf("log not redacted: %q", b)
+	}
+	if out := f.outputs(run.ID, "use")["out"]; out != "typed *** into the form" {
+		t.Fatalf("capture not redacted: %v", out)
+	}
+}
+
+func TestVaultValuesUnavailableFailTheRun(t *testing.T) {
+	f := newFixture(t)
+	f.deps.Secrets = listingSecrets{fakeSecrets: fakeSecrets{}, err: errors.New("vault locked")}
+	run := f.enqueue("version: 1\nname: vault\nsteps:\n  - { id: use, image: img }\n", nil)
+	_, stop := f.start()
+	defer stop()
+	if got := f.wait(run.ID, store.RunFailed); !strings.Contains(got.Error, "list values to redact: vault locked") {
+		t.Fatalf("run error %q", got.Error)
+	}
+}

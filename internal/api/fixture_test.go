@@ -30,6 +30,11 @@ import (
 	"icaro/internal/preview"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
+	"icaro/internal/service/integrationsvc"
+	"icaro/internal/service/memorysvc"
+	"icaro/internal/service/previewsvc"
+	"icaro/internal/service/secretsvc"
+	"icaro/internal/service/sessionsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/workflow/events"
@@ -164,21 +169,21 @@ func newFull(t *testing.T) *full {
 		Homes: homes, Log: quiet, MaxActive: 4, UID: 1234, GID: 1234, Tick: time.Hour,
 	})
 	go func() { _ = mgr.Run(ctx) }()
-	srv.RegisterSessions(SessionDeps{Sessions: mgr, Secrets: sec, Egress: fakeEgress{}, Images: fakeImages{}, Homes: homes, Config: cfg})
+	srv.RegisterSessions(sessionsvc.New(sessionsvc.Deps{Sessions: mgr, Egress: fakeEgress{}, Images: fakeImages{}, Homes: homes, Config: cfg}), secretsvc.New(sec))
 
 	pm := preview.New(preview.Options{Layout: paths.New(t.TempDir()), HTTPPort: 18000, Debounce: time.Hour}, st, &stubCompose{running: map[string]int{}}, stubEngine{}, quiet)
 	go func() { _ = pm.Run(ctx) }()
-	RegisterPreviews(srv, pm)
+	RegisterPreviews(srv, previewsvc.New(pm))
 
 	eng := memory.New(st, quiet, "test")
 	host := mcp.NewServer("icaro", "test", "")
 	memory.RegisterTools(host, eng)
-	RegisterMemory(srv, eng, host)
+	RegisterMemory(srv, memorysvc.New(eng), host)
 
 	hub := integration.NewHub(integration.HubOptions{Dir: t.TempDir(), Store: st, Secrets: sec, Log: quiet})
 	hub.SetEnqueuer(&recEngine{})
 	hub.SetSpecSource(oneSpec{})
-	srv.IntegrationRoutes(hub, sec, stubSchedules{}, "")
+	srv.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: sec, Schedules: stubSchedules{}, PublicURL: ""}))
 
 	srv.RegisterUI(UIOptions{Assets: fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}})
 

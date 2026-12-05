@@ -13,6 +13,7 @@ import (
 	"icaro/internal/crypto"
 	"icaro/internal/hosts"
 	"icaro/internal/service"
+	"icaro/internal/service/hostsvc"
 	"icaro/internal/store"
 )
 
@@ -45,7 +46,7 @@ func newHostsEnv(t *testing.T) (*env, *apiclient.Client) {
 	e := newEnv(t)
 	key, _ := crypto.NewKey()
 	s := New(e.svc, quietLog())
-	RegisterHosts(s, hosts.New(hosts.Options{Store: e.st, Key: key, Local: e.svc.ListWorkflows, LocalLabel: "laptop", Log: quietLog()}))
+	RegisterHosts(s, hostsvc.New(hosts.New(hosts.Options{Store: e.st, Key: key, Local: e.svc.ListWorkflows, LocalLabel: "laptop", Log: quietLog()})))
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	mk := func(name, scope string) *apiclient.Client {
@@ -69,14 +70,14 @@ func TestHostRoutes(t *testing.T) {
 	lab := fakeRemoteDaemon(t, "tok-lab", "build", "lint")
 
 	// Signing in stores another daemon's token: admin only.
-	if _, err := writer.LoginHost(ctx, hosts.Login{Alias: "prod", URL: prod.URL, Token: "tok-prod"}); err == nil || !strings.Contains(err.Error(), "403") {
+	if _, err := writer.LoginHost(ctx, apiclient.HostLogin{Alias: "prod", URL: prod.URL, Token: "tok-prod"}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("write-scope login: %v", err)
 	}
-	h, err := e.admin.LoginHost(ctx, hosts.Login{Alias: "prod", Label: "Production", URL: prod.URL, Token: "tok-prod"})
+	h, err := e.admin.LoginHost(ctx, apiclient.HostLogin{Alias: "prod", Label: "Production", URL: prod.URL, Token: "tok-prod"})
 	if err != nil || h.Principal != "remote-user" || h.Scope != "read" || h.Label != "Production" {
 		t.Fatalf("login: %+v %v", h, err)
 	}
-	if _, err := e.admin.LoginHost(ctx, hosts.Login{Alias: "lab", Label: "Lab", URL: lab.URL, Token: "tok-lab"}); err != nil {
+	if _, err := e.admin.LoginHost(ctx, apiclient.HostLogin{Alias: "lab", Label: "Lab", URL: lab.URL, Token: "tok-lab"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -111,15 +112,15 @@ func TestHostRoutes(t *testing.T) {
 	}{
 		{func() error { _, err := e.reader.HostWorkflows(ctx, "nope"); return err }, `not found: no host "nope" is signed in (HTTP 404)`},
 		{func() error {
-			_, err := e.admin.LoginHost(ctx, hosts.Login{Alias: "Bad", URL: prod.URL, Token: "x"})
+			_, err := e.admin.LoginHost(ctx, apiclient.HostLogin{Alias: "Bad", URL: prod.URL, Token: "x"})
 			return err
 		}, "must match"},
 		{func() error {
-			_, err := e.admin.LoginHost(ctx, hosts.Login{Alias: "prod", URL: prod.URL, Token: "wrong"})
+			_, err := e.admin.LoginHost(ctx, apiclient.HostLogin{Alias: "prod", URL: prod.URL, Token: "wrong"})
 			return err
 		}, "refused the token: unauthorized (HTTP 400)"},
 		{func() error {
-			_, err := e.admin.LoginHost(ctx, hosts.Login{Alias: "gone", URL: "http://127.0.0.1:1", Token: "x"})
+			_, err := e.admin.LoginHost(ctx, apiclient.HostLogin{Alias: "gone", URL: "http://127.0.0.1:1", Token: "x"})
 			return err
 		}, "502"},
 		{func() error {
@@ -148,7 +149,7 @@ func TestHostRouteStoreFailure(t *testing.T) {
 	e := newEnv(t)
 	key, _ := crypto.NewKey()
 	reg := hosts.New(hosts.Options{Store: e.st, Key: key, Local: e.svc.ListWorkflows, Log: quietLog()})
-	h := &hostHandlers{s: New(e.svc, quietLog()), reg: reg}
+	h := &hostHandlers{s: New(e.svc, quietLog()), hs: hostsvc.New(reg)}
 	_ = e.st.Close()
 	for name, fn := range map[string]http.HandlerFunc{"list": h.list, "workflows": h.workflows} {
 		rec := httptest.NewRecorder()

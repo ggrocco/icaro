@@ -87,6 +87,35 @@ test("step cards collapse to one line, flag their issues, and open from the grap
   await expect(hello).toHaveAttribute("aria-expanded", "true");
 });
 
+test("a stored workflow's collapsed steps stay collapsed on the next visit", async ({ page }) => {
+  await login(page);
+  const yaml = [
+    "version: 1",
+    "name: e2e-fold",
+    "steps:",
+    "  - id: one",
+    "    image: mirror.gcr.io/library/alpine:3.24",
+    "    command: echo one",
+    "  - id: two",
+    "    image: mirror.gcr.io/library/alpine:3.24",
+    "    command: echo two",
+    "",
+  ].join("\n");
+  const created = await apiCall(page, "POST", "/api/v1/workflows", yaml);
+  expect([200, 201]).toContain(created.status);
+  await page.goto("/ui/#/workflows/e2e-fold/edit");
+  await page.getByRole("button", { name: /^Step two/ }).click();
+  await expect(page.getByLabel("Id", { exact: true })).toHaveCount(1);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Step two/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: /^Step one/ })).toHaveAttribute("aria-expanded", "true");
+  // Switching to YAML and back keeps it too.
+  await page.getByRole("tab", { name: "YAML" }).click();
+  await page.getByRole("tab", { name: "Form" }).click();
+  await expect(page.getByRole("button", { name: /^Step two/ })).toHaveAttribute("aria-expanded", "false");
+});
+
 test("cancel a running workflow", async ({ page }) => {
   await login(page);
   const yaml = [

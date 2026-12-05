@@ -47,8 +47,13 @@ func TestOpenResolvesLikeTheCLI(t *testing.T) {
 	if _, err := Open(Options{ConfigPath: writeConfig(t, "daemon: [")}); err == nil {
 		t.Fatal("a broken config is an error")
 	}
-	if _, err := Open(Options{ConfigPath: writeConfig(t, "workflows:\n  concurrency: 0\n")}); err == nil {
-		t.Fatal("an invalid config is an error")
+	if _, err := Open(Options{ConfigPath: writeConfig(t, "version: 99\n")}); err == nil || !strings.Contains(err.Error(), "version 99") {
+		t.Fatalf("an invalid client setting is an error: %v", err)
+	}
+	// The daemon's settings are the daemon's to check (ADR 0047): the app
+	// opens, and the daemon reports them when it starts.
+	if _, err := Open(Options{ConfigPath: writeConfig(t, "workflows:\n  concurrency: 0\n")}); err != nil {
+		t.Fatalf("a daemon setting does not stop the app: %v", err)
 	}
 }
 

@@ -53,7 +53,7 @@ func testPids() int64 {
 }
 
 // checkRuntime asserts that container id runs on testRuntime: Docker
-// recorded it, and under gVisor the container sees gVisor's kernel.
+// recorded it, and under gVisor or Kata the container sees its own kernel.
 func checkRuntime(t *testing.T, id string) {
 	t.Helper()
 	if testRuntime == "" {
@@ -62,6 +62,14 @@ func checkRuntime(t *testing.T, id string) {
 	out, err := run(t, "inspect", "-f", "{{.HostConfig.Runtime}}", id)
 	if err != nil || strings.TrimSpace(out) != testRuntime {
 		t.Fatalf("runtime %q, want %q: %v", strings.TrimSpace(out), testRuntime, err)
+	}
+	if IsMicroVM(testRuntime) {
+		// A Kata guest boots its own kernel: its release is not the host's.
+		host, _ := exec.Command("uname", "-r").Output()
+		out, _ := run(t, "exec", id, "uname", "-r")
+		if strings.TrimSpace(out) == strings.TrimSpace(string(host)) {
+			t.Fatalf("not running in a microVM: guest kernel %q is the host's", strings.TrimSpace(out))
+		}
 	}
 	if testRuntime == "runsc" {
 		// gVisor's sentry logs "Starting gVisor..." at boot and reports
@@ -122,7 +130,9 @@ func TestEgressConfinement(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := "it" + strings.ToLower(time.Now().Format("150405"))
-	// Two web servers on the default bridge: one allowed, one not.
+	// Two web servers on the default bridge: one allowed, one not. Their
+	// bridge addresses are private, so the allowed one is listed with
+	// private: (ADR 0057); a plain entry for it is refused further down.
 	var ips []string
 	for _, name := range []string{"allowed", "denied"} {
 		cname := "icaro-it-" + profile + "-" + name
@@ -137,7 +147,8 @@ func TestEgressConfinement(t *testing.T) {
 		ips = append(ips, strings.TrimSpace(out))
 	}
 	eg := &DockerEgress{Engine: eng, HelperBinary: staticIcaro(t)}
-	att, err := eg.Ensure(ctx, profile, []string{ips[0]})
+	allowed := []string{"private:" + ips[0]}
+	att, err := eg.Ensure(ctx, profile, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +160,7 @@ func TestEgressConfinement(t *testing.T) {
 		_ = eng.RemoveNetwork(ctx, NetworkName(profile))
 	})
 	// Ensure is idempotent and reuses the proxy.
-	if _, err := eg.Ensure(ctx, profile, []string{ips[0]}); err != nil {
+	if _, err := eg.Ensure(ctx, profile, allowed); err != nil {
 		t.Fatal(err)
 	}
 	if ids, _ := eng.ListByLabel(ctx, map[string]string{LabelEgress: profile}); len(ids) != 1 {
@@ -176,6 +187,19 @@ func TestEgressConfinement(t *testing.T) {
 	out, err = client("unset http_proxy HTTP_PROXY; wget -q -T 3 -O - http://" + ips[1] + "/")
 	if err == nil {
 		t.Fatalf("direct route out must not exist: %q", out)
+	}
+
+	// Listed without private:, the same private address is refused by the
+	// proxy's address guard (ADR 0057), not reached. The changed allowlist
+	// replaces the proxy, so client uses the new attachment (on a gVisor
+	// profile its /etc/hosts entry carries the new proxy's address).
+	if att, err = eg.Ensure(ctx, profile, []string{ips[0]}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	out, err = client("wget -q -T 5 -O - http://" + ips[0] + "/")
+	if err == nil || !strings.Contains(out, "403") || strings.Contains(out, "allowed\n") {
+		t.Fatalf("a private address listed without private: must be refused with 403: %v %q", err, out)
 	}
 }
 

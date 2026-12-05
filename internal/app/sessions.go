@@ -3,10 +3,10 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
-	"icaro/internal/api"
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
@@ -15,6 +15,8 @@ import (
 	"icaro/internal/doctor"
 	"icaro/internal/memory"
 	"icaro/internal/secrets"
+	"icaro/internal/service/secretsvc"
+	"icaro/internal/service/sessionsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -30,9 +32,9 @@ func init() {
 			Store: a.Store, Config: a.Cfg, Engine: a.Docker, Egress: a.Egress, Homes: a.Homes, Images: a.Images, Log: a.Log,
 			Execer: a.Docker, // assistant turns (ADR 0035)
 		})
-		a.API.RegisterSessions(api.SessionDeps{
-			Sessions: a.Sessions, Secrets: a.Secrets, Egress: a.Egress, Images: a.Images, Homes: a.Homes, Config: a.Cfg,
-		})
+		a.API.RegisterSessions(sessionsvc.New(sessionsvc.Deps{
+			Sessions: a.Sessions, Egress: a.Egress, Images: a.Images, Homes: a.Homes, Config: a.Cfg,
+		}), secretsvc.New(a.Secrets))
 		a.Add(&dockerGated{name: "sessions", docker: a.Docker, log: a.Log, run: a.Sessions.Run})
 		for _, c := range SessionChecks(a.Cfg, a.Store, a.Docker) {
 			a.AddCheck(c)
@@ -118,6 +120,7 @@ func SessionChecks(cfg *config.Config, st *store.Store, eng *docker.Engine) []do
 		}
 		return res
 	}))
+	checks = append(checks, container.EgressPrivateHostsCheck(profileEgress(cfg), net.DefaultResolver))
 	if eng != nil {
 		checks = append(checks, container.EgressNetworkCheck(eng), container.RuntimeCheck(eng, profileRuntimes(cfg)))
 		imgs := &container.Images{Engine: eng, Pins: st}
@@ -155,6 +158,15 @@ func fileExists(p string) bool {
 }
 
 // profileRuntimes maps each profile that sets an OCI runtime to it.
+// profileEgress maps each profile to its egress allowlist.
+func profileEgress(cfg *config.Config) map[string][]string {
+	out := make(map[string][]string, len(cfg.Profiles))
+	for name, p := range cfg.Profiles {
+		out[name] = p.Egress
+	}
+	return out
+}
+
 func profileRuntimes(cfg *config.Config) map[string]string {
 	out := map[string]string{}
 	for name, p := range cfg.Profiles {

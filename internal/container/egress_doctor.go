@@ -3,10 +3,15 @@ package container
 import (
 	"context"
 	"fmt"
+	"net"
+	"sort"
 	"strings"
+	"time"
 
 	"icaro/internal/container/docker"
+	"icaro/internal/container/egressproxy"
 	"icaro/internal/doctor"
+	"icaro/internal/netguard"
 )
 
 // NetworkEngine is what the egress network check needs (docker.Engine).
@@ -61,4 +66,60 @@ func EgressNetworkCheck(e NetworkEngine) doctor.Check {
 		}
 		return res
 	})
+}
+
+// privateLookupBudget bounds all the name lookups of one run of
+// EgressPrivateHostsCheck, so a slow resolver cannot stall doctor.
+const privateLookupBudget = 5 * time.Second
+
+// EgressPrivateHostsCheck reports allow-listed egress hosts that resolve,
+// from this machine, only to private, loopback, link-local or reserved
+// addresses. The egress proxy refuses them (ADR 0057) unless the entry is
+// written private:<host>, so a session that needs one fails with a 403.
+// Wildcard entries cannot be resolved and hosts that do not resolve are
+// not reported; the proxy resolves again on every connection.
+func EgressPrivateHostsCheck(profiles map[string][]string, res netguard.Resolver) doctor.Check {
+	return doctor.Func("egress private hosts", func(ctx context.Context) doctor.Result {
+		ctx, cancel := context.WithTimeout(ctx, privateLookupBudget)
+		defer cancel()
+		names := make([]string, 0, len(profiles))
+		for name := range profiles {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		var found []string
+		for _, name := range names {
+			for _, entry := range profiles[name] {
+				if strings.HasPrefix(entry, egressproxy.PrivatePrefix) || strings.HasPrefix(entry, "*.") {
+					continue
+				}
+				if onlyBlocked(ctx, res, entry) {
+					found = append(found, name+": "+entry)
+				}
+			}
+		}
+		if len(found) == 0 {
+			return doctor.Result{Severity: doctor.OK, Detail: "no allow-listed host resolves only to private addresses"}
+		}
+		return doctor.Result{Severity: doctor.Warning, Detail: "the egress proxy refuses these hosts because they resolve only to private, loopback, link-local or reserved addresses: " +
+			strings.Join(found, ", ") + "; if that is intended (a registry on your network), write the entry as " + egressproxy.PrivatePrefix + "<host> in the profile's egress list"}
+	})
+}
+
+// onlyBlocked reports whether host resolves, and every address it
+// resolves to is in a blocked range.
+func onlyBlocked(ctx context.Context, res netguard.Resolver, host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return netguard.IsBlocked(ip)
+	}
+	addrs, err := res.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		if !netguard.IsBlocked(a.IP) {
+			return false
+		}
+	}
+	return true
 }

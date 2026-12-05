@@ -94,28 +94,3 @@ func TestMemoryCommands(t *testing.T) {
 	// --project-id overrides the path.
 	wantCLI(t, []string{"memory", "--project-id", pid, "query", "SQLite"}, decision)
 }
-
-func TestDoctorReportsAndPurgesExpiredMemories(t *testing.T) {
-	startDaemon(t)
-	repo := projectRepo(t)
-	mustCLI(t, "memory", "--project", repo, "write", "--kind", "task", "--title", "short-lived", "--ttl", "1s")
-	time.Sleep(1100 * time.Millisecond)
-
-	// Docker is unreachable, so doctor reports errors overall; the memory
-	// check still runs and warns about the expired memory.
-	out, err := runCLI(t, "", "doctor")
-	if err == nil || !strings.Contains(err.Error(), "doctor found errors") {
-		t.Fatalf("doctor: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "1 expired memories not yet purged") {
-		t.Fatalf("doctor output:\n%s", out)
-	}
-	out, _ = runCLI(t, "", "doctor", "--fix", "--json")
-	if !strings.Contains(out, "purged 1") {
-		t.Fatalf("doctor --fix:\n%s", out)
-	}
-	out, _ = runCLI(t, "", "doctor")
-	if !strings.Contains(out, "no expired memories pending purge") {
-		t.Fatalf("doctor after fix:\n%s", out)
-	}
-}

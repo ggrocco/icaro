@@ -12,12 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"icaro/internal/hosts"
-	"icaro/internal/memory"
-	"icaro/internal/session"
-
-	"icaro/internal/service"
 )
 
 // recorded is what the fake server saw for the last request.
@@ -70,7 +64,7 @@ func TestEndpoints(t *testing.T) {
 		{"ListRuns all", func(ctx context.Context, c *Client) error { _, err := c.ListRuns(ctx, "", "", 0); return err }, "GET", "/api/v1/runs?", ""},
 		{"ListRuns filtered", func(ctx context.Context, c *Client) error { _, err := c.ListRuns(ctx, "w", "failed", 5); return err }, "GET", "/api/v1/runs?limit=5&status=failed&workflow=w", ""},
 		{"ListRuns tree", func(ctx context.Context, c *Client) error {
-			_, err := c.ListRunsQuery(ctx, service.RunQuery{Root: "r1"})
+			_, err := c.ListRunsQuery(ctx, RunQuery{Root: "r1"})
 			return err
 		}, "GET", "/api/v1/runs?root=r1", ""},
 		{"CancelRun", func(ctx context.Context, c *Client) error { _, err := c.CancelRun(ctx, "r1"); return err }, "POST", "/api/v1/runs/r1/cancel", ""},
@@ -103,9 +97,10 @@ func TestEndpoints(t *testing.T) {
 		{"Schedules", func(ctx context.Context, c *Client) error { _, err := c.Schedules(ctx); return err }, "GET", "/api/v1/schedules", ""},
 
 		{"Me", func(ctx context.Context, c *Client) error { _, err := c.Me(ctx); return err }, "GET", "/api/v1/ui/me", ""},
+		{"UILink", func(ctx context.Context, c *Client) error { _, err := c.UILink(ctx); return err }, "POST", "/api/v1/ui/link", ""},
 		{"ListHosts", func(ctx context.Context, c *Client) error { _, err := c.ListHosts(ctx); return err }, "GET", "/api/v1/hosts", ""},
 		{"LoginHost", func(ctx context.Context, c *Client) error {
-			_, err := c.LoginHost(ctx, hosts.Login{Alias: "prod", Label: "P", URL: "https://x", Token: "t"})
+			_, err := c.LoginHost(ctx, HostLogin{Alias: "prod", Label: "P", URL: "https://x", Token: "t"})
 			return err
 		}, "POST", "/api/v1/hosts", `{"alias":"prod","label":"P","token":"t","url":"https://x"}`},
 		{"LogoutHost", func(ctx context.Context, c *Client) error { return c.LogoutHost(ctx, "a b") }, "DELETE", "/api/v1/hosts/a%20b", ""},
@@ -113,7 +108,7 @@ func TestEndpoints(t *testing.T) {
 		{"HostWorkflows one", func(ctx context.Context, c *Client) error { _, err := c.HostWorkflows(ctx, "prod"); return err }, "GET", "/api/v1/hosts/workflows?host=prod", ""},
 
 		{"WriteMemory", func(ctx context.Context, c *Client) error {
-			_, err := c.WriteMemory(ctx, memory.RESTWrite{Project: "p"})
+			_, err := c.WriteMemory(ctx, WriteMemoryRequest{Project: "p"})
 			return err
 		}, "POST", "/api/v1/memory", ""},
 		{"QueryMemory minimal", func(ctx context.Context, c *Client) error {
@@ -128,15 +123,15 @@ func TestEndpoints(t *testing.T) {
 		{"PendingHandoffs", func(ctx context.Context, c *Client) error { _, err := c.PendingHandoffs(ctx, "p", ""); return err }, "GET", "/api/v1/memory/handoffs?project=p", ""},
 		{"PendingHandoffs branch", func(ctx context.Context, c *Client) error { _, err := c.PendingHandoffs(ctx, "p", "b"); return err }, "GET", "/api/v1/memory/handoffs?branch=b&project=p", ""},
 		{"AcceptHandoff", func(ctx context.Context, c *Client) error {
-			_, err := c.AcceptHandoff(ctx, memory.RESTAccept{Project: "p"}, "m1")
+			_, err := c.AcceptHandoff(ctx, AcceptHandoffRequest{Project: "p"}, "m1")
 			return err
 		}, "POST", "/api/v1/memory/m1/accept", `{"project":"p"}`},
 		{"IngestMemory", func(ctx context.Context, c *Client) error {
-			_, err := c.IngestMemory(ctx, memory.RESTIngest{Path: "/x"})
+			_, err := c.IngestMemory(ctx, IngestMemoryRequest{Path: "/x"})
 			return err
 		}, "POST", "/api/v1/memory/ingest", `{"path":"/x"}`},
 		{"ImportMemory", func(ctx context.Context, c *Client) error {
-			_, err := c.ImportMemory(ctx, memory.RESTImport{Project: "p", Format: "f", Data: "d"})
+			_, err := c.ImportMemory(ctx, ImportMemoryRequest{Project: "p", Format: "f", Data: "d"})
 			return err
 		}, "POST", "/api/v1/memory/import", `{"project":"p","format":"f","data":"d"}`},
 
@@ -153,11 +148,11 @@ func TestEndpoints(t *testing.T) {
 		{"PreviewLogs", func(ctx context.Context, c *Client) error { _, err := c.PreviewLogs(ctx, "p1", 50); return err }, "GET", "/api/v1/previews/p1/logs?tail=50", ""},
 
 		{"CreateSession", func(ctx context.Context, c *Client) error {
-			_, err := c.CreateSession(ctx, session.CreateRequest{RepoPath: "/r"})
+			_, err := c.CreateSession(ctx, CreateSessionRequest{RepoPath: "/r"})
 			return err
 		}, "POST", "/api/v1/sessions", `{"repo_path":"/r"}`},
 		{"EnsureSession", func(ctx context.Context, c *Client) error {
-			_, err := c.EnsureSession(ctx, session.CreateRequest{RepoPath: "/r"})
+			_, err := c.EnsureSession(ctx, CreateSessionRequest{RepoPath: "/r"})
 			return err
 		}, "POST", "/api/v1/sessions/ensure", `{"repo_path":"/r"}`},
 		{"ListSessions all", func(ctx context.Context, c *Client) error { _, err := c.ListSessions(ctx, "", "", ""); return err }, "GET", "/api/v1/sessions", ""},
@@ -170,7 +165,7 @@ func TestEndpoints(t *testing.T) {
 		{"StopSession", func(ctx context.Context, c *Client) error { _, err := c.StopSession(ctx, "s1"); return err }, "POST", "/api/v1/sessions/s1/stop", ""},
 		{"StartSession", func(ctx context.Context, c *Client) error { _, err := c.StartSession(ctx, "s1"); return err }, "POST", "/api/v1/sessions/s1/start", ""},
 		{"PushSession", func(ctx context.Context, c *Client) error {
-			_, err := c.PushSession(ctx, "s1", session.PushRequest{Remote: "up", ForceWithLease: true})
+			_, err := c.PushSession(ctx, "s1", PushRequest{Remote: "up", ForceWithLease: true})
 			return err
 		}, "POST", "/api/v1/sessions/s1/push", `{"remote":"up","force_with_lease":true}`},
 		{"RemoveSession", func(ctx context.Context, c *Client) error { return c.RemoveSession(ctx, "s1", false) }, "DELETE", "/api/v1/sessions/s1", ""},
@@ -189,6 +184,18 @@ func TestEndpoints(t *testing.T) {
 		{"Do", func(ctx context.Context, c *Client) error {
 			return c.Do(ctx, "PATCH", "/x", map[string]int{"a": 1}, nil)
 		}, "PATCH", "/x", `{"a":1}`},
+		{"ListVault", func(ctx context.Context, c *Client) error { _, err := c.ListVault(ctx); return err }, "GET", "/api/v1/vault", ""},
+		{"SetVault", func(ctx context.Context, c *Client) error {
+			return c.SetVault(ctx, "a b", VaultEntry{Kind: "login", Fields: map[string]string{"password": "p"}})
+		}, "PUT", "/api/v1/vault/a%20b", `{"kind":"login","fields":{"password":"p"}}`},
+		{"DeleteVault", func(ctx context.Context, c *Client) error { return c.DeleteVault(ctx, "gh") }, "DELETE", "/api/v1/vault/gh", ""},
+		{"GrantVault", func(ctx context.Context, c *Client) error { return c.GrantVault(ctx, "gh", "browser", "/src", true) }, "PUT", "/api/v1/vault/gh/grants", `{"profile":"browser","project":"/src"}`},
+		{"RevokeVault", func(ctx context.Context, c *Client) error { return c.GrantVault(ctx, "gh", "browser", "", false) }, "DELETE", "/api/v1/vault/gh/grants", `{"profile":"browser","project":""}`},
+		{"VaultAudit", func(ctx context.Context, c *Client) error { _, err := c.VaultAudit(ctx, VaultAuditQuery{}); return err }, "GET", "/api/v1/vault/audit", ""},
+		{"VaultAuditFiltered", func(ctx context.Context, c *Client) error {
+			_, err := c.VaultAudit(ctx, VaultAuditQuery{Entry: "gh", Session: "s1", Action: "get", Since: since, Limit: 5})
+			return err
+		}, "GET", "/api/v1/vault/audit?action=get&entry=gh&limit=5&session=s1&since=2026-01-02T02%3A04%3A05Z", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
