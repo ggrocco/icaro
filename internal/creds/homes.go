@@ -158,7 +158,7 @@ func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
 		{"profile seed", h.SeedDir(profile)},
 	}
 	for _, l := range layers {
-		b, err := safefile.ReadFileIn(l.dir, rel, maxHomeFileSize)
+		b, err := readLayer(l.dir, rel)
 		if err == nil {
 			return b, true, nil
 		}
@@ -169,14 +169,48 @@ func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
+// readLayer reads rel from one layer. Where the session deleted a file or
+// directory of the seed, the overlay left a whiteout on the way to rel:
+// that reads as absent, so the seed's copy is used, as in a new session,
+// and Write puts the file back in the layer.
+func readLayer(dir, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	b, err := safefile.ReadFile(root, rel, maxHomeFileSize)
+	if err != nil && whiteoutOn(root, rel) != "" {
+		return nil, fs.ErrNotExist
+	}
+	return b, err
+}
+
+// whiteoutOn returns the first overlay whiteout on the way to rel in root,
+// rel included, or "".
+func whiteoutOn(root *os.Root, rel string) string {
+	p := ""
+	for _, part := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		p = filepath.Join(p, part)
+		fi, err := root.Lstat(p)
+		if err != nil {
+			return ""
+		}
+		if isWhiteout(fi) {
+			return p
+		}
+	}
+	return ""
+}
+
 // Write writes a file into the session's layer only; the seed is never
 // touched by a session. Call it after Prepare.
 //
 // It never writes through what the agent left at rel: the data goes to a
 // new file inside the layer, opened through an os.Root, which is then
-// renamed over rel, replacing a symlink or FIFO there rather than
-// following it. A directory on the way that leads out of the layer is
-// refused.
+// renamed over rel, replacing a symlink, FIFO or whiteout there rather
+// than following it. A directory on the way that leads out of the layer
+// is refused.
 func (h *Homes) Write(profile, sessionID, rel string, data []byte) error {
 	if strings.Contains(rel, "..") || filepath.IsAbs(rel) {
 		return fmt.Errorf("invalid home path %q", rel)
@@ -193,6 +227,12 @@ func writeIn(dir, rel string, data []byte) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	// A directory the session deleted from the seed is a whiteout. A
+	// directory in its place lets the seed's show through again, which is
+	// what Read assumed. If the whiteout stays, MkdirAll fails on it.
+	if w := whiteoutOn(root, filepath.Dir(rel)); w != "" {
+		_ = root.Remove(w)
+	}
 	if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
 		return err
 	}

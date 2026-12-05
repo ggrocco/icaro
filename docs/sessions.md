@@ -81,7 +81,7 @@ Agent CLIs authenticate from their own home directory, so each profile has a per
 
 Ícaro writes two things into each session's layer: the memory MCP server entry (`icaro mcp --socket /icaro/mcp.sock`) and the handoff preamble from `memory.preamble`. See [Shared memory](memory.md).
 
-The layer keeps what the agent wrote across restarts, so the daemon treats it as untrusted when it writes those two things at each start. If one of the agent's config files (for example `~/.claude.json` or `~/.claude/CLAUDE.md`) is a symlink that leads out of the home, a named pipe, a device or larger than 64 MiB, the session fails to start and the error names the file. A symlink that stays inside the home is read through, then replaced by a regular file with the new contents; its target is left as it was.
+The layer keeps what the agent wrote across restarts, so the daemon treats it as untrusted when it writes those two things at each start. If one of the agent's config files (for example `~/.claude.json` or `~/.claude/CLAUDE.md`) is a symlink that leads out of the home, a named pipe, a device or larger than 64 MiB, the session fails to start and the error names the file. A symlink that stays inside the home is read through, then replaced by a regular file with the new contents; its target is left as it was. If the agent deleted one of those files, or its directory, from the seed in an overlay session, the next start puts it back from the seed with Ícaro's entries, as a new session would have it.
 
 ## Credential injection (API keys)
 
