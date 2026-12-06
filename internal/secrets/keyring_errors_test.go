@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -226,6 +227,26 @@ func TestExecRunner(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "exit status 44") || !strings.Contains(err.Error(), "could not be found") {
 		t.Fatalf("stderr and status must be in the error: %v", err)
 	}
+	var ce *cmdError
+	if !errors.As(err, &ce) || ce.code != 44 || ce.stderr != "item could not be found" {
+		t.Fatalf("exit code and stderr kept apart: %#v", ce)
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatal("the process error stays reachable")
+	}
+	_, err = execRunner(ctx, nil, "icaro-no-such-tool")
+	if !errors.As(err, &ce) || ce.code != -1 {
+		t.Fatalf("a command that never ran has no exit code: %v", err)
+	}
+	// The shape secret-tool gives for a missing item reads as absent end
+	// to end.
+	ss := secretService{run: func(ctx context.Context, _ []byte, _ string, _ ...string) ([]byte, error) {
+		return execRunner(ctx, nil, "sh", "-c", "exit 1")
+	}}
+	if _, found, err := ss.Get(ctx); found || err != nil {
+		t.Fatalf("missing item through execRunner: %v %v", found, err)
+	}
 }
 
 // fakeTool puts an executable named name on PATH (Available checks it
@@ -298,11 +319,22 @@ func TestSecretService(t *testing.T) {
 		t.Fatal("a D-Bus error means no service")
 	}
 
-	if _, found, err := (secretService{run: runnerReturning("", errors.New("exit status 1"))}).Get(ctx); found || err != nil {
+	missing := &cmdError{name: "secret-tool", code: 1, err: errors.New("exit status 1")}
+	if _, found, err := (secretService{run: runnerReturning("", missing)}).Get(ctx); found || err != nil {
 		t.Fatalf("missing item: %v %v", found, err)
 	}
-	if _, _, err := (secretService{run: runnerReturning("", errors.New("exit status 1: org.freedesktop.Secret.Error.IsLocked"))}).Get(ctx); err == nil {
-		t.Fatal("a locked collection is an error, not absence")
+	// Exit 1 with a message is a failure, not absence: reading it as "no
+	// key" would let the daemon create and store a new master key.
+	for _, stderr := range []string{"org.freedesktop.Secret.Error.IsLocked", "Cancelled"} {
+		failed := &cmdError{name: "secret-tool", code: 1, stderr: stderr, err: errors.New("exit status 1")}
+		if _, found, err := (secretService{run: runnerReturning("", failed)}).Get(ctx); found || err == nil {
+			t.Fatalf("exit 1 with %q must be an error: %v %v", stderr, found, err)
+		}
+	}
+	for _, err := range []error{errors.New("exit status 1"), &cmdError{name: "secret-tool", code: 2, err: errBoom}} {
+		if _, _, got := (secretService{run: runnerReturning("", err)}).Get(ctx); got == nil {
+			t.Fatalf("%v must be an error", err)
+		}
 	}
 	if _, found, err := (secretService{run: runnerReturning("  \n", nil)}).Get(ctx); found || err != nil {
 		t.Fatalf("empty value: %v %v", found, err)
@@ -324,5 +356,42 @@ func TestDefaultKeyring(t *testing.T) {
 		if ring != nil {
 			t.Fatalf("%T", ring)
 		}
+	}
+}
+
+// A key that cannot be found while the database holds values sealed with
+// one is never replaced: a new key would make them all unreadable.
+func TestLoadMasterKeyKeepsSealedData(t *testing.T) {
+	noEnv(t)
+	ctx := context.Background()
+	pw := func() (string, error) { return "pw", nil }
+
+	// The keyring reads as empty (a store that lost the item, or one that
+	// misreports a failure as absence): nothing is created or stored.
+	ring := &scriptedRing{}
+	_, _, err := LoadMasterKey(ctx, KeyOptions{Dir: t.TempDir(), Keyring: ring, Create: true, Sealed: 3})
+	if !errors.Is(err, ErrKeyUnreachable) || !strings.Contains(err.Error(), "(3)") {
+		t.Fatalf("want ErrKeyUnreachable: %v", err)
+	}
+	if ring.val != "" {
+		t.Fatal("a new key was stored in the keyring")
+	}
+
+	// No keyring and a password at hand: no new encrypted file either.
+	dir := t.TempDir()
+	if _, _, err := LoadMasterKey(ctx, KeyOptions{Dir: dir, Create: true, Password: pw, Sealed: 1}); !errors.Is(err, ErrKeyUnreachable) {
+		t.Fatalf("want ErrKeyUnreachable: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, encFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a new encrypted key file was written")
+	}
+
+	// Keys that exist still load, and an empty database still gets one.
+	legacyKey(t, dir)
+	if _, _, err := LoadMasterKey(ctx, KeyOptions{Dir: dir, Create: true, Password: pw, Sealed: 1}); err != nil {
+		t.Fatalf("legacy key with sealed data: %v", err)
+	}
+	if _, _, err := LoadMasterKey(ctx, KeyOptions{Dir: t.TempDir(), Keyring: &scriptedRing{}, Create: true}); err != nil {
+		t.Fatalf("first run: %v", err)
 	}
 }

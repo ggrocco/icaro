@@ -166,12 +166,16 @@ func (s *Store) PendingMigrations(ctx context.Context) (int, error) {
 }
 
 func (s *Store) versionTableExists(ctx context.Context) (bool, error) {
+	return s.tableExists(ctx, versionTable)
+}
+
+func (s *Store) tableExists(ctx context.Context, name string) (bool, error) {
 	q := `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`
 	if s.dialect == Postgres {
 		q = `SELECT COUNT(*) FROM pg_tables WHERE schemaname = current_schema() AND tablename = ?`
 	}
 	var n int
-	if err := s.queryRow(ctx, q, versionTable).Scan(&n); err != nil {
+	if err := s.queryRow(ctx, q, name).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil
