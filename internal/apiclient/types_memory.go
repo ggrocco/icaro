@@ -50,6 +50,9 @@ type Memory struct {
 	UpdatedAt  time.Time      `json:"updated_at"`
 	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
 	Score      float64        `json:"score,omitempty"`
+	// SupersededBy lists the live memories that supersede this one, oldest
+	// first. Set by provenance and by a query with IncludeSuperseded.
+	SupersededBy []string `json:"superseded_by,omitempty"`
 }
 
 // MemoryProvenance is the full record of one memory.

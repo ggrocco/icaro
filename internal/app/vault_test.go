@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"icaro/internal/crypto"
 	"icaro/internal/doctor"
 	"icaro/internal/mcp"
+	"icaro/internal/memory"
 	"icaro/internal/store"
 	"icaro/internal/vault"
 )
@@ -41,6 +43,11 @@ func TestVaultWiring(t *testing.T) {
 	vals, err := a.Secrets.Values(ctx)
 	if err != nil || !strings.Contains(strings.Join(vals, ","), "vault-pass-123") {
 		t.Fatalf("redaction set: %v %v", vals, err)
+	}
+	// So a vault value an agent read with vault_get cannot be written to
+	// shared project memory.
+	if _, err := a.Memory.Write(ctx, memory.Scope{ProjectID: "p"}, memory.WriteRequest{Kind: memory.KindFinding, Title: "gh login", Body: "password is vault-pass-123"}); !errors.Is(err, memory.ErrSecret) {
+		t.Fatalf("vault value written to memory: %v", err)
 	}
 	// The session MCP server has the vault tools; the host /mcp does not.
 	has := func(s *mcp.Server, name string) bool {

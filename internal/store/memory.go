@@ -73,6 +73,9 @@ type MemoryFilter struct {
 	Origin       string
 	Now          time.Time // expired rows (expires_at <= Now) are excluded
 	Limit        int
+	// IncludeSuperseded keeps memories a live memory supersedes; they are
+	// left out by default (ADR 0004).
+	IncludeSuperseded bool
 }
 
 // TermHit is one (memory, term) match with its weighted frequency.
@@ -90,6 +93,16 @@ type MemoryKey struct {
 	Source      string
 	ContentHash string
 }
+
+// notSuperseded keeps the memories of alias m that no live memory
+// supersedes (ADR 0004). Its one argument is the time successors' expiry
+// is checked against, so an expired successor stops hiding what it
+// replaced before the purge deletes it. The edge lookup is a seek on the
+// covering index memory_edges_to_kind; only a memory that has a successor
+// costs a second (primary key) lookup.
+const notSuperseded = `NOT EXISTS (SELECT 1 FROM memory_edges e JOIN memories s ON s.id = e.from_id
+	WHERE e.project_id = m.project_id AND e.to_ref = m.id AND e.kind = 'supersedes'
+	AND (s.expires_at IS NULL OR s.expires_at > ?))`
 
 // ErrMemoryScope is returned when a filter has no project.
 var ErrMemoryScope = errors.New("memory: project scope is required")
@@ -200,7 +213,7 @@ func (s *Store) GetMemoriesByIDs(ctx context.Context, projectID string, ids []st
 	if projectID == "" {
 		return nil, ErrMemoryScope
 	}
-	return s.FilterMemoryIDs(ctx, MemoryFilter{ProjectID: projectID, Now: time.Unix(0, 0)}, ids)
+	return s.FilterMemoryIDs(ctx, MemoryFilter{ProjectID: projectID, Now: time.Unix(0, 0), IncludeSuperseded: true}, ids)
 }
 
 func collectMemories(rows *sql.Rows) ([]*MemoryRow, error) {
@@ -257,13 +270,21 @@ func memoryWhere(f MemoryFilter) (string, []any, error) {
 		where = append(where, "m.origin = ?")
 		args = append(args, f.Origin)
 	}
-	now := f.Now
-	if now.IsZero() {
-		now = Now()
-	}
+	now := f.filterNow()
 	where = append(where, "(m.expires_at IS NULL OR m.expires_at > ?)")
 	args = append(args, ts(now))
+	if !f.IncludeSuperseded {
+		where = append(where, notSuperseded)
+		args = append(args, ts(now))
+	}
 	return strings.Join(where, " AND "), args, nil
+}
+
+func (f MemoryFilter) filterNow() time.Time {
+	if f.Now.IsZero() {
+		return Now()
+	}
+	return f.Now
 }
 
 func likeEscape(s string) string {
@@ -368,12 +389,13 @@ func (s *Store) SearchMemoryTerms(ctx context.Context, f MemoryFilter, terms []s
 
 // FilterMemoryIDs fetches the memories among ids that match f. Rows are
 // read by primary key and filtered with Match, which keeps the plan a
-// handful of point lookups on both backends.
+// handful of point lookups on both backends; supersession, which is not a
+// property of the row, is checked in the same query.
 func (s *Store) FilterMemoryIDs(ctx context.Context, f MemoryFilter, ids []string) ([]*MemoryRow, error) {
 	if f.ProjectID == "" {
 		return nil, ErrMemoryScope
 	}
-	rows, err := s.memoriesByID(ctx, ids)
+	rows, err := s.memoriesByID(ctx, f, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -386,22 +408,28 @@ func (s *Store) FilterMemoryIDs(ctx context.Context, f MemoryFilter, ids []strin
 	return out, nil
 }
 
-func (s *Store) memoriesByID(ctx context.Context, ids []string) ([]*MemoryRow, error) {
+func (s *Store) memoriesByID(ctx context.Context, f MemoryFilter, ids []string) ([]*MemoryRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	args := make([]any, len(ids))
+	args := make([]any, len(ids), len(ids)+1)
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.query(ctx, `SELECT `+memoryCols+` FROM memories WHERE id IN (`+placeholders(len(ids))+`)`, args...)
+	q := `SELECT ` + prefixCols("m.", memoryCols) + ` FROM memories m WHERE m.id IN (` + placeholders(len(ids)) + `)`
+	if !f.IncludeSuperseded {
+		q += ` AND ` + notSuperseded
+		args = append(args, ts(f.filterNow()))
+	}
+	rows, err := s.query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	return collectMemories(rows)
 }
 
-// Match reports whether m passes the filter; it mirrors memoryWhere.
+// Match reports whether m passes the filter; it mirrors memoryWhere except
+// for supersession, which needs memory_edges (see FilterMemoryIDs).
 func (f MemoryFilter) Match(m *MemoryRow) bool {
 	if m.ProjectID != f.ProjectID || f.ProjectID == "" {
 		return false
@@ -427,11 +455,7 @@ func (f MemoryFilter) Match(m *MemoryRow) bool {
 	if f.SourcePrefix != "" && !strings.HasPrefix(m.Source, f.SourcePrefix) {
 		return false
 	}
-	now := f.Now
-	if now.IsZero() {
-		now = Now()
-	}
-	return m.ExpiresAt == nil || m.ExpiresAt.After(now)
+	return m.ExpiresAt == nil || m.ExpiresAt.After(f.filterNow())
 }
 
 // MemoryCorpusStats returns the number of matching memories and their
@@ -538,6 +562,40 @@ func (s *Store) ListMemoryEdges(ctx context.Context, projectID, fromID string) (
 		}
 		e.CreatedAt = parseTS(at)
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// MemorySuccessors maps each of ids that a live memory supersedes to the
+// ids of its live successors, oldest first (the incoming supersedes
+// edges, ADR 0004). Ids nothing supersedes are absent.
+func (s *Store) MemorySuccessors(ctx context.Context, projectID string, ids []string, now time.Time) (map[string][]string, error) {
+	if projectID == "" {
+		return nil, ErrMemoryScope
+	}
+	out := map[string][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids)+2)
+	args = append(args, projectID)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, ts(now))
+	rows, err := s.query(ctx, `SELECT e.to_ref, e.from_id FROM memory_edges e JOIN memories s ON s.id = e.from_id
+		WHERE e.project_id = ? AND e.kind = 'supersedes' AND e.to_ref IN (`+placeholders(len(ids))+`)
+		AND (s.expires_at IS NULL OR s.expires_at > ?) ORDER BY s.created_at, s.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var to, from string
+		if err := rows.Scan(&to, &from); err != nil {
+			return nil, err
+		}
+		out[to] = append(out[to], from)
 	}
 	return out, rows.Err()
 }

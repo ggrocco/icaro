@@ -116,9 +116,9 @@ func TestEndpoints(t *testing.T) {
 			return err
 		}, "GET", "/api/v1/memory?project=p", ""},
 		{"QueryMemory full", func(ctx context.Context, c *Client) error {
-			_, err := c.QueryMemory(ctx, MemoryQuery{Project: "p", Text: "q", Kinds: []string{"a", "b"}, Branch: "main", Agent: "claude", SourcePrefix: "src/", Status: "active", Since: &since, Limit: 7})
+			_, err := c.QueryMemory(ctx, MemoryQuery{Project: "p", Text: "q", Kinds: []string{"a", "b"}, Branch: "main", Agent: "claude", SourcePrefix: "src/", Status: "active", Since: &since, Limit: 7, IncludeSuperseded: true})
 			return err
-		}, "GET", "/api/v1/memory?agent=claude&branch=main&kind=a%2Cb&limit=7&project=p&q=q&since=2026-01-02T02%3A04%3A05Z&source=src%2F&status=active", ""},
+		}, "GET", "/api/v1/memory?agent=claude&branch=main&include_superseded=true&kind=a%2Cb&limit=7&project=p&q=q&since=2026-01-02T02%3A04%3A05Z&source=src%2F&status=active", ""},
 		{"MemoryProvenance", func(ctx context.Context, c *Client) error { _, err := c.MemoryProvenance(ctx, "p q", "m1"); return err }, "GET", "/api/v1/memory/m1?project=p+q", ""},
 		{"PendingHandoffs", func(ctx context.Context, c *Client) error { _, err := c.PendingHandoffs(ctx, "p", ""); return err }, "GET", "/api/v1/memory/handoffs?project=p", ""},
 		{"PendingHandoffs branch", func(ctx context.Context, c *Client) error { _, err := c.PendingHandoffs(ctx, "p", "b"); return err }, "GET", "/api/v1/memory/handoffs?branch=b&project=p", ""},

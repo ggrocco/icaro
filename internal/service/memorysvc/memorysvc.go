@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,8 @@ type QueryParams struct {
 	// Kinds is a comma-separated list; Since an RFC 3339 time.
 	Kinds, Since string
 	Limit        int
+	// IncludeSuperseded is a boolean ("true"); empty means false.
+	IncludeSuperseded string
 }
 
 // Engine is what the service needs of memory.Engine.
@@ -109,6 +112,13 @@ func (s *Service) Query(ctx context.Context, project string, p QueryParams) (*Qu
 			return nil, &service.BadRequest{Msg: "since must be RFC 3339"}
 		}
 		q.Since = &t
+	}
+	if p.IncludeSuperseded != "" {
+		inc, err := strconv.ParseBool(p.IncludeSuperseded)
+		if err != nil {
+			return nil, &service.BadRequest{Msg: "include_superseded must be true or false"}
+		}
+		q.IncludeSuperseded = inc
 	}
 	res, err := s.eng.Query(ctx, scope, q)
 	if err != nil {

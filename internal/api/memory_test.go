@@ -81,6 +81,28 @@ func TestMemoryREST(t *testing.T) {
 		t.Fatalf("provenance %+v %v", p, err)
 	}
 
+	// Supersession over REST: hidden by default, shown with
+	// include_superseded, and named in the old memory's provenance.
+	m2, err := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "decision", Title: "Ship the REST fallback and the CLI", Supersedes: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := reader.QueryMemory(ctx, apiclient.MemoryQuery{Project: "pa", Text: "rest fallback"}); res.Count != 1 || res.Results[0].ID != m2.ID {
+		t.Fatalf("superseded memory over REST: %+v", res.Results)
+	}
+	if res, _ := reader.QueryMemory(ctx, apiclient.MemoryQuery{Project: "pa", Text: "rest fallback", IncludeSuperseded: true}); res.Count != 2 {
+		t.Fatalf("include_superseded over REST: %+v", res.Results)
+	}
+	if p, _ := reader.MemoryProvenance(ctx, "pa", m.ID); len(p.SupersededBy) != 1 || p.SupersededBy[0] != m2.ID {
+		t.Fatalf("superseded_by over REST: %+v", p)
+	}
+	// A write holding a secret is a 400 that names the problem.
+	tok := "ghp_" + strings.Repeat("a", 36)
+	if _, err := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "finding", Title: "CI", Body: "uses " + tok}); err == nil ||
+		!strings.Contains(err.Error(), "400") || !strings.Contains(err.Error(), "a GitHub token") || strings.Contains(err.Error(), tok) {
+		t.Fatalf("secret write over REST: %v", err)
+	}
+
 	h, _ := admin.WriteMemory(ctx, apiclient.WriteMemoryRequest{Project: "pa", Kind: "handoff", Title: "Wire the attacher", Branch: "main"})
 	pend, err := reader.PendingHandoffs(ctx, "pa", "main")
 	if err != nil || pend.Count != 1 {
@@ -116,7 +138,7 @@ func TestMemoryREST(t *testing.T) {
 	if _, err := admin.ImportMemory(ctx, apiclient.ImportMemoryRequest{Project: "pa", Format: "nope", Data: "{}"}); err == nil {
 		t.Fatal("bad format")
 	}
-	for _, path := range []string{"/api/v1/memory?project=pa&since=x", "/api/v1/memory?project=bad%20id", "/api/v1/memory/handoffs", "/api/v1/memory/x"} {
+	for _, path := range []string{"/api/v1/memory?project=pa&since=x", "/api/v1/memory?project=pa&include_superseded=maybe", "/api/v1/memory?project=bad%20id", "/api/v1/memory/handoffs", "/api/v1/memory/x"} {
 		var out []byte
 		if err := reader.Do(ctx, "GET", path, nil, &out); err == nil {
 			t.Fatalf("%s accepted", path)
