@@ -26,3 +26,28 @@ func TestRedactString(t *testing.T) {
 		t.Fatalf("%v", v)
 	}
 }
+
+// FindToken names a credential format without quoting it, so a refusal
+// can say what it found (memory writes, 03-security).
+func TestFindToken(t *testing.T) {
+	for _, tc := range []struct{ in, name, at string }{
+		{"push with ghp_abcdefghijklmnopqrstuvwxyz0123 now", "a GitHub token", "ghp_"},
+		{"key sk-ant-abcdefghijklmnopqrstuvwxyz", "an OpenAI or Anthropic API key", "sk-ant-"},
+		{"Authorization: Bearer abcdefghijklmnop1234", "an Authorization header value", "Bearer "},
+		{"id AKIAABCDEFGHIJKLMNOP", "an AWS access key id", "AKIA"},
+		{"x -----BEGIN EC PRIVATE KEY-----\nMHc\n-----END EC PRIVATE KEY-----", "a PEM private key", "-----BEGIN"},
+	} {
+		name, at := FindToken(tc.in)
+		if name != tc.name || at < 0 || !strings.HasPrefix(tc.in[at:], tc.at) {
+			t.Errorf("FindToken(%q) = %q at %d, want %q at %q", tc.in, name, at, tc.name, tc.at)
+		}
+	}
+	if name, at := FindToken("token := next() and a bearer token in the keychain"); name != "" || at != -1 {
+		t.Fatalf("no credential: %q at %d", name, at)
+	}
+	for _, p := range TokenPatterns {
+		if p.Name == "" || p.Re == nil {
+			t.Fatalf("every pattern is named: %+v", p)
+		}
+	}
+}

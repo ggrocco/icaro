@@ -19,6 +19,8 @@ type MemoryQuery struct {
 	Status       string
 	Since        *time.Time
 	Limit        int
+	// IncludeSuperseded also returns memories another one supersedes.
+	IncludeSuperseded bool
 }
 
 // WriteMemory stores a memory.
@@ -47,6 +49,9 @@ func (c *Client) QueryMemory(ctx context.Context, q MemoryQuery) (*MemoryQueryRe
 	}
 	if q.Limit > 0 {
 		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.IncludeSuperseded {
+		v.Set("include_superseded", "true")
 	}
 	var out MemoryQueryResponse
 	err := c.doJSON(ctx, "GET", "/api/v1/memory?"+v.Encode(), nil, &out)

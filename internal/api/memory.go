@@ -80,6 +80,7 @@ func (h *memoryHandlers) query(w http.ResponseWriter, r *http.Request) {
 	res, err := h.ms.Query(r.Context(), q.Get("project"), memorysvc.QueryParams{
 		Text: q.Get("q"), Branch: q.Get("branch"), Agent: q.Get("agent"), Source: q.Get("source"),
 		Status: q.Get("status"), Kinds: q.Get("kind"), Since: q.Get("since"), Limit: queryInt(r, "limit", 10),
+		IncludeSuperseded: q.Get("include_superseded"),
 	})
 	h.reply(w, http.StatusOK, res, err)
 }

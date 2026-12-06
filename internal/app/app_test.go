@@ -22,6 +22,7 @@ import (
 	"icaro/internal/creds"
 	"icaro/internal/crypto"
 	"icaro/internal/doctor"
+	"icaro/internal/memory"
 	"icaro/internal/secrets"
 	"icaro/internal/session"
 	"icaro/internal/store"
@@ -194,6 +195,15 @@ func TestNewWiresEveryArea(t *testing.T) {
 	// The workflow step user is the session spine's user.
 	if got := stepUser(a); got != a.Sessions.User() {
 		t.Errorf("stepUser = %q, want the session user %q", got, a.Sessions.User())
+	}
+	// Memory checks writes against the daemon's secret store.
+	ctx := context.Background()
+	if err := a.Secrets.Set(ctx, "DB_PASSWORD", "s3cret-from-the-store", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.Memory.Write(ctx, memory.Scope{ProjectID: "p"}, memory.WriteRequest{Kind: memory.KindFinding, Title: "login with s3cret-from-the-store"})
+	if !errors.Is(err, memory.ErrSecret) {
+		t.Errorf("memory is not wired to the secret store: %v", err)
 	}
 }
 
