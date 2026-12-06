@@ -63,6 +63,18 @@ func TestMemoryCommands(t *testing.T) {
 	wantCLI(t, cmd("show", "--json", decision), `"id": "`+decision+`"`)
 	failCLI(t, "", cmd("show", "mem_nope")...)
 
+	// A superseded memory drops out of queries unless asked for, and
+	// show names what replaced it.
+	out = mustCLI(t, cmd("write", "--kind", "decision", "--title", "Use SQLite in WAL mode", "--supersedes", decision)...)
+	successor := strings.Fields(out)[0]
+	if out := mustCLI(t, cmd("query", "SQLite")...); strings.Contains(out, decision) || !strings.Contains(out, successor) {
+		t.Fatalf("superseded memory listed:\n%s", out)
+	}
+	wantCLI(t, cmd("query", "SQLite", "--include-superseded"), decision, successor, "decision (superseded)")
+	wantCLI(t, cmd("show", decision), "superseded by: "+successor)
+	wantCLI(t, cmd("show", successor), "edge:    supersedes -> "+decision)
+	failCLI(t, "a GitHub token", cmd("write", "--kind", "finding", "--title", "CI", "--body", "uses ghp_"+strings.Repeat("b", 36))...)
+
 	// Handoffs: pending until accepted.
 	out = mustCLI(t, cmd("write", "--kind", "handoff", "--title", "Finish the API", "--body", "tests left")...)
 	handoff := strings.Fields(out)[0]
@@ -92,5 +104,5 @@ func TestMemoryCommands(t *testing.T) {
 	failCLI(t, "no such file", cmd("import", "--format", "graphify", "/nonexistent.json")...)
 
 	// --project-id overrides the path.
-	wantCLI(t, []string{"memory", "--project-id", pid, "query", "SQLite"}, decision)
+	wantCLI(t, []string{"memory", "--project-id", pid, "query", "SQLite"}, successor)
 }

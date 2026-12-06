@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"icaro/internal/memory"
@@ -43,6 +44,24 @@ func TestMemoryRoundTrip(t *testing.T) {
 	if p, err := s.Provenance(ctx, "p1", m.ID); err != nil || p == nil {
 		t.Fatalf("provenance: %+v %v", p, err)
 	}
+	// A superseded memory is hidden unless the query asks for it.
+	succ, err := s.Write(ctx, WriteRequest{Project: "p1", Kind: memory.KindDecision, Title: "use sqlite in WAL mode", Supersedes: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.Query(ctx, "p1", QueryParams{Text: "sqlite"}); err != nil || res.Count != 1 || res.Results[0].ID != succ.ID {
+		t.Fatalf("superseded memory listed: %+v %v", res, err)
+	}
+	if res, err := s.Query(ctx, "p1", QueryParams{Text: "sqlite", IncludeSuperseded: "true"}); err != nil || res.Count != 2 {
+		t.Fatalf("include_superseded: %+v %v", res, err)
+	}
+	// A write holding a secret is the caller's mistake.
+	var br *service.BadRequest
+	tok := "ghp_" + strings.Repeat("a", 36)
+	if _, err := s.Write(ctx, WriteRequest{Project: "p1", Kind: memory.KindFinding, Title: "CI", Body: "uses " + tok}); !errors.As(err, &br) ||
+		!strings.Contains(err.Error(), "a GitHub token") || strings.Contains(err.Error(), tok) {
+		t.Fatalf("secret write: %v", err)
+	}
 	h, err := s.Write(ctx, WriteRequest{Project: "p1", Branch: "feat", Kind: memory.KindHandoff, Title: "pick up the tests"})
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +73,6 @@ func TestMemoryRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Accepting again is the caller's mistake.
-	var br *service.BadRequest
 	if _, err := s.Accept(ctx, h.ID, AcceptRequest{Project: "p1"}); !errors.As(err, &br) {
 		t.Fatalf("second accept: %v", err)
 	}
@@ -78,6 +96,7 @@ func TestMemoryRequestsNeedAProject(t *testing.T) {
 	add(s.Write(ctx, WriteRequest{Kind: memory.KindDecision, Title: "t"}))
 	add(s.Query(ctx, "", QueryParams{}))
 	add(s.Query(ctx, "p1", QueryParams{Since: "yesterday"}))
+	add(s.Query(ctx, "p1", QueryParams{IncludeSuperseded: "maybe"}))
 	add(s.Handoffs(ctx, "bad id!", ""))
 	add(s.Provenance(ctx, "", "m"))
 	add(s.Accept(ctx, "m", AcceptRequest{}))
