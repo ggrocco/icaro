@@ -832,16 +832,18 @@ func TestInboxLoopSurvivesStoreFailures(t *testing.T) {
 	b := it.bot(t, "billing")
 
 	// A claim that fails, or that a change overtakes, claims nothing; the
-	// next poke claims again.
+	// next poke claims again. The overtaking trigger goes in before the
+	// failing one comes out, so a claim from a stray wake (the start-up
+	// sweep, or a poke the loop saw late) cannot succeed in between.
 	undo := failWrites(t, it.db, "UPDATE", "bot_deliveries")
 	res := it.send(t, "billing", "x")
 	sink.await(t, "bot inbox: claim")
-	undo()
 	sqlExec(t, it.db, `CREATE TRIGGER skip_claim BEFORE UPDATE ON bot_deliveries BEGIN SELECT RAISE(IGNORE); END`)
+	undo()
 	it.in.Poke(b.ID)
 	sink.await(t, "bot inbox: a delivery changed under the claim")
-	sqlExec(t, it.db, `DROP TRIGGER skip_claim`)
 	it.noTurn(t)
+	sqlExec(t, it.db, `DROP TRIGGER skip_claim`)
 	it.in.Poke(b.ID)
 	ft := it.turn(t)
 
