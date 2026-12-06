@@ -95,7 +95,9 @@ func (it *inboxTest) start(t *testing.T) {
 		if !stopped {
 			stopped = true
 			cancel()
-			<-done
+			if err := <-done; err != nil {
+				t.Errorf("inbox run: %v", err)
+			}
 		}
 	}
 	t.Cleanup(it.stop)
