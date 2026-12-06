@@ -734,3 +734,17 @@ func TestStreamErrors(t *testing.T) {
 		t.Fatalf("an upstream reset must end the stream after flushing what was held: %d %v %q", n, err, rec.Body.String())
 	}
 }
+
+// Handlers without a transport share one, so connections to a provider
+// are pooled across model calls instead of one TLS handshake per request.
+func TestHandlersShareUpstreamTransport(t *testing.T) {
+	t.Parallel()
+	a, b := (&Handler{}).transport(), (&Handler{Profile: "other"}).transport()
+	if a != b || a != http.RoundTripper(upstream) {
+		t.Fatal("handlers without a transport must share the upstream pool")
+	}
+	custom := &http.Transport{}
+	if (&Handler{Transport: custom}).transport() != custom {
+		t.Fatal("a set transport is used as is")
+	}
+}
