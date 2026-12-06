@@ -227,3 +227,46 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 	}
 	return out.Close()
 }
+
+// ErrNoBot reports an agent that cannot run bot turns.
+var ErrNoBot = errors.New("this profile's agent cannot run bot turns (bots support claude and codex)")
+
+// BotCommand returns the command of one bot turn (ADR 0051). A bot works
+// unattended with all of its agent's tools, as an agent step does (the
+// container is the sandbox), and continues its thread's conversation by
+// the CLI's own id, as an assistant turn does. The message goes in on
+// stdin.
+func (a Agent) BotCommand(t ChatTurn) ([]string, error) {
+	if a.bot == nil {
+		return nil, ErrNoBot
+	}
+	return a.bot(t), nil
+}
+
+// CanBot reports whether the agent can run bot turns.
+func (a Agent) CanBot() bool { return a.bot != nil }
+
+// botClaude is `claude -p` with the stream-json output the assistant
+// parses, without its tool limits. Its flags are modeled on Claude
+// Code's documented headless mode; spike S11 pins them per CLI version.
+func botClaude(t ChatTurn) []string {
+	cmd := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "bypassPermissions"}
+	if t.ConversationID != "" {
+		return append(cmd, "--resume", t.ConversationID)
+	}
+	if t.NewID != "" {
+		return append(cmd, "--session-id", t.NewID)
+	}
+	return cmd
+}
+
+// botCodex is `codex exec --json` with no approvals and no inner sandbox,
+// resuming with `exec resume`; the prompt is on stdin ("-"). Modeled on
+// Codex's documented exec mode; spike S11 pins it.
+func botCodex(t ChatTurn) []string {
+	cmd := []string{"codex", "exec"}
+	if t.ConversationID != "" {
+		cmd = append(cmd, "resume", t.ConversationID)
+	}
+	return append(cmd, "--json", "--skip-git-repo-check", "--sandbox", "danger-full-access", "-c", `approval_policy="never"`, "-")
+}

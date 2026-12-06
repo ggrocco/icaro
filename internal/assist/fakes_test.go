@@ -185,7 +185,7 @@ func (f *fakeSessions) RunTurn(ctx context.Context, id string, req session.TurnR
 	return script(ctx, req, out)
 }
 
-func (f *fakeSessions) CancelTurn(_ context.Context, id string) error {
+func (f *fakeSessions) CancelTurn(_ context.Context, id, _ string) error {
 	f.do(func(st *sessState) { st.cancels = append(st.cancels, id) })
 	return nil
 }
