@@ -127,8 +127,9 @@ func TestForwarderRefusals(t *testing.T) {
 func TestServeWithInjection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	p := newProxy(t, nil)
 	go func() {
-		done <- ServeWithInjection(ctx, "127.0.0.1:0", New(nil, nil), "127.0.0.1:0", NewForwarder("/nonexistent", nil))
+		done <- ServeWithInjection(ctx, "127.0.0.1:0", p, "127.0.0.1:0", NewForwarder("/nonexistent", nil))
 	}()
 	time.Sleep(50 * time.Millisecond)
 	cancel()
@@ -136,7 +137,7 @@ func TestServeWithInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A listener that cannot start stops both.
-	if err := ServeWithInjection(context.Background(), "127.0.0.1:0", New(nil, nil), "256.0.0.1:0", NewForwarder("/x", nil)); err == nil {
+	if err := ServeWithInjection(context.Background(), "127.0.0.1:0", newProxy(t, nil), "256.0.0.1:0", NewForwarder("/x", nil)); err == nil {
 		t.Fatal("a bad injection address must fail")
 	}
 }

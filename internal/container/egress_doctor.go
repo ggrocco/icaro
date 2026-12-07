@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"icaro/internal/container/docker"
-	"icaro/internal/container/egressproxy"
 	"icaro/internal/doctor"
 	"icaro/internal/netguard"
 )
@@ -75,9 +74,10 @@ const privateLookupBudget = 5 * time.Second
 // EgressPrivateHostsCheck reports allow-listed egress hosts that resolve,
 // from this machine, only to private, loopback, link-local or reserved
 // addresses. The egress proxy refuses them (ADR 0057) unless the entry is
-// written private:<host>, so a session that needs one fails with a 403.
+// written private:<entry>, so a session that needs one fails with a 403.
 // Wildcard entries cannot be resolved and hosts that do not resolve are
-// not reported; the proxy resolves again on every connection.
+// not reported; the proxy resolves again on every connection. Entries
+// that do not parse are left to config validation.
 func EgressPrivateHostsCheck(profiles map[string][]string, res netguard.Resolver) doctor.Check {
 	return doctor.Func("egress private hosts", func(ctx context.Context) doctor.Result {
 		ctx, cancel := context.WithTimeout(ctx, privateLookupBudget)
@@ -90,10 +90,11 @@ func EgressPrivateHostsCheck(profiles map[string][]string, res netguard.Resolver
 		var found []string
 		for _, name := range names {
 			for _, entry := range profiles[name] {
-				if strings.HasPrefix(entry, egressproxy.PrivatePrefix) || strings.HasPrefix(entry, "*.") {
+				rule, err := netguard.ParseRule(entry)
+				if err != nil || rule.Private || rule.Wildcard() {
 					continue
 				}
-				if onlyBlocked(ctx, res, entry) {
+				if onlyBlocked(ctx, res, rule.Host) {
 					found = append(found, name+": "+entry)
 				}
 			}
@@ -102,7 +103,7 @@ func EgressPrivateHostsCheck(profiles map[string][]string, res netguard.Resolver
 			return doctor.Result{Severity: doctor.OK, Detail: "no allow-listed host resolves only to private addresses"}
 		}
 		return doctor.Result{Severity: doctor.Warning, Detail: "the egress proxy refuses these hosts because they resolve only to private, loopback, link-local or reserved addresses: " +
-			strings.Join(found, ", ") + "; if that is intended (a registry on your network), write the entry as " + egressproxy.PrivatePrefix + "<host> in the profile's egress list"}
+			strings.Join(found, ", ") + "; if that is intended (a registry on your network), write the entry as " + netguard.PrivatePrefix + "<entry> in the profile's egress list"}
 	})
 }
 

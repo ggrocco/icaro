@@ -14,6 +14,7 @@ import (
 	"icaro/internal/apiclient"
 	"icaro/internal/assist"
 	astream "icaro/internal/assist/stream"
+	"icaro/internal/bots"
 	"icaro/internal/container"
 	"icaro/internal/hosts"
 	"icaro/internal/integration"
@@ -21,6 +22,7 @@ import (
 	"icaro/internal/preview"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
+	"icaro/internal/service/botsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/usage"
@@ -40,6 +42,7 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.AssistantStats{}, assist.Stats{}},
 		{apiclient.AssistantStatsGroup{}, assist.StatsGroup{}},
 		{apiclient.Attachment{}, container.Attachment{}},
+		{apiclient.Bot{}, bots.Bot{}},
 		{apiclient.CallStep{}, service.CallStepInfo{}},
 		{apiclient.ChatApproval{}, assist.ApprovalInfo{}},
 		{apiclient.ChatDetail{}, assist.ChatDetail{}},
@@ -50,6 +53,15 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.ChatMemoryRef{}, assist.MemoryRef{}},
 		{apiclient.ChatMessage{}, assist.MessageInfo{}},
 		{apiclient.ChatUsage{}, assist.Usage{}},
+		{apiclient.CreateBotRequest{}, bots.CreateRequest{}},
+		{apiclient.UpdateBotRequest{}, bots.UpdateRequest{}},
+		{apiclient.BotLoginReset{}, bots.LoginReset{}},
+		{apiclient.BotThread{}, bots.Thread{}},
+		{apiclient.BotMessage{}, bots.Message{}},
+		{apiclient.BotDelivery{}, bots.Delivery{}},
+		{apiclient.BotThreadDetail{}, bots.ThreadDetail{}},
+		{apiclient.SendBotMessageRequest{}, bots.SendRequest{}},
+		{apiclient.BotSendResult{}, bots.SendResult{}},
 		{apiclient.CreateChatRequest{}, assist.CreateRequest{}},
 		{apiclient.CreateSessionRequest{}, session.CreateRequest{}},
 		{apiclient.CredentialInfo{}, integration.CredentialInfo{}},
@@ -258,6 +270,25 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		{"OriginCLI", apiclient.OriginCLI, memory.OriginCLI},
 		{"TriggerCron", apiclient.TriggerCron, workflow.TriggerCron},
 		{"VaultLogin", apiclient.VaultLogin, vault.KindLogin},
+		{"BotActive", apiclient.BotActive, bots.StatusActive},
+		{"BotPaused", apiclient.BotPaused, bots.StatusPaused},
+		{"BotArchived", apiclient.BotArchived, bots.StatusArchived},
+		{"BotPause", apiclient.BotPause, botsvc.ActionPause},
+		{"BotResume", apiclient.BotResume, botsvc.ActionResume},
+		{"BotArchive", apiclient.BotArchive, botsvc.ActionArchive},
+		{"DeliveryQueued", apiclient.DeliveryQueued, bots.DeliveryQueued},
+		{"DeliveryStarting", apiclient.DeliveryStarting, bots.DeliveryStarting},
+		{"DeliveryRunning", apiclient.DeliveryRunning, bots.DeliveryRunning},
+		{"DeliveryCompleted", apiclient.DeliveryCompleted, bots.DeliveryCompleted},
+		{"DeliveryFailed", apiclient.DeliveryFailed, bots.DeliveryFailed},
+		{"DeliveryInterrupted", apiclient.DeliveryInterrupted, bots.DeliveryInterrupted},
+		{"DeliveryCancelled", apiclient.DeliveryCancelled, bots.DeliveryCancelled},
+		{"DeliveryWaiting", apiclient.DeliveryWaiting, bots.DeliveryWaiting},
+		{"BotThreadMain", apiclient.BotThreadMain, bots.ThreadMain},
+		{"BotThreadTask", apiclient.BotThreadTask, bots.ThreadTask},
+		{"BotThreadClosed", apiclient.BotThreadClosed, bots.ThreadClosed},
+		{"BotNewThread", apiclient.BotNewThread, bots.NewThread},
+		{"BotMessageReply", apiclient.BotMessageReply, store.BotMessageReply},
 		{"VaultToken", apiclient.VaultToken, vault.KindToken},
 		{"VaultNote", apiclient.VaultNote, vault.KindNote},
 	}

@@ -101,11 +101,12 @@ var codeLanguages = map[string]bool{
 	"css": true, "html": true, "shell": true, "sql": true,
 }
 
-// redactText removes credentials from text ingest stores: known token
-// formats (the log redactor's patterns) everywhere, and the values of
-// secret-named assignments and config keys outside code.
-func redactText(s, lang string) string {
-	s = logs.RedactString(s, nil)
+// redactText removes credentials from text memory stores: the known
+// secret values given and the known token formats (the log redactor's
+// patterns) everywhere, and the values of secret-named assignments and
+// config keys outside code.
+func redactText(s, lang string, known ...string) string {
+	s = logs.RedactString(s, known)
 	s = secretAssignment.ReplaceAllString(s, "${1}"+logs.Redacted)
 	if !codeLanguages[lang] {
 		s = secretConfigKey.ReplaceAllString(s, "${1}"+logs.Redacted)

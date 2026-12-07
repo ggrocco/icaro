@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"icaro/internal/clientconfig"
+	"icaro/internal/netguard"
 	"icaro/internal/paths"
 )
 
@@ -51,6 +52,32 @@ type Config struct {
 	Usage        UsageConfig                  `yaml:"usage"`
 	Update       UpdateConfig                 `yaml:"update"`
 	Vault        VaultConfig                  `yaml:"vault"`
+	Bots         BotsConfig                   `yaml:"bots"`
+}
+
+// BotsConfig tunes bots (ADR 0051).
+type BotsConfig struct {
+	// Profiles are the profiles bots may run under, empty by default:
+	// bots are off until the operator lists one, and a bot can name no
+	// other profile.
+	Profiles []string `yaml:"profiles"`
+	// MaxActive caps bot containers running at once: a constant, 2 by
+	// default, not derived from RAM, since bots idle most of the time. A
+	// bot over the cap waits as queued. Bots take no session or workflow
+	// slots, and those take no bot slots.
+	MaxActive int `yaml:"max_active"`
+	// IdleTimeout stops a bot's container after this long without a turn;
+	// the next delivery starts it again.
+	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	// MaxThreads caps the turns one bot runs at once, each in its own
+	// thread (ADR 0052); more wait queued.
+	MaxThreads int `yaml:"max_threads"`
+	// TurnTimeout bounds one bot turn: a CLI that runs longer is stopped
+	// and its delivery fails, so a hung turn cannot hold a thread.
+	TurnTimeout time.Duration `yaml:"turn_timeout"`
+	// ThreadIdleClose closes a bot's task thread after this long without
+	// a delivery (ADR 0052); its main thread never closes.
+	ThreadIdleClose time.Duration `yaml:"thread_idle_close"`
 }
 
 // VaultConfig tunes the vault (ADR 0049).
@@ -203,11 +230,6 @@ func validateDesktop(name string, d *DesktopConfig) []error {
 // InjectProviders are the providers profiles.<name>.inject accepts.
 var InjectProviders = []string{"anthropic", "openai"}
 
-// egressPrivatePrefix mirrors egressproxy.PrivatePrefix: an egress entry
-// "private:host" lets host resolve to a private, loopback, link-local or
-// reserved address, which the proxy refuses otherwise (ADR 0057).
-const egressPrivatePrefix = "private:"
-
 // secretNameRe mirrors secrets.ValidName (config cannot import secrets).
 var secretNameRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$`)
 
@@ -303,6 +325,20 @@ type AssistantConfig struct {
 	// MemoryBudget caps, in tokens, the notes from earlier chats a new
 	// conversation starts with (ADR 0036).
 	MemoryBudget int `yaml:"memory_budget"`
+}
+
+// InjectProfiles returns the profiles that inject a provider API key
+// (profiles.<name>.inject). Only their agents' own cost figures are shown
+// as estimates of a bill; a subscription login reports one too, but
+// nothing is billed for it (ADR 0022).
+func (c *Config) InjectProfiles() map[string]bool {
+	out := map[string]bool{}
+	for name, p := range c.Profiles {
+		if len(p.Inject) > 0 {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // AssistantProfile returns the profile the assistant runs under, or ""
@@ -405,6 +441,11 @@ func Defaults() map[string]any {
 		"assistant.turn_timeout":      "10m",
 		"assistant.approval_timeout":  "5m",
 		"assistant.memory_budget":     2000,
+		"bots.max_active":             2,
+		"bots.idle_timeout":           "15m",
+		"bots.max_threads":            2,
+		"bots.turn_timeout":           "1h",
+		"bots.thread_idle_close":      "168h",
 		"memory.distill.enabled":      true,
 		"memory.distill.model":        "auto",
 		"memory.distill.cpus":         2.0,
@@ -514,9 +555,11 @@ func (c *Config) Validate() error {
 		if p.Egress == nil {
 			errs = append(errs, fmt.Errorf("profiles.%s.egress is mandatory (use [] for no network)", name))
 		}
+		// The egress proxy reads entries with the same parser (ADR 0057,
+		// ADR 0058).
 		for _, h := range p.Egress {
-			if host := strings.TrimPrefix(h, egressPrivatePrefix); host == "" || strings.ContainsAny(host, "/: ") {
-				errs = append(errs, fmt.Errorf("profiles.%s.egress: %q must be a hostname or *.domain, optionally prefixed with %s to allow its private addresses", name, h, egressPrivatePrefix))
+			if _, err := netguard.ParseRule(h); err != nil {
+				errs = append(errs, fmt.Errorf("profiles.%s.egress: %w", name, err))
 			}
 		}
 		errs = append(errs, validateDesktop(name, p.Desktop)...)
@@ -534,6 +577,28 @@ func (c *Config) Validate() error {
 	}
 	if _, ok := c.Profiles[c.Workflows.Profile]; !ok {
 		errs = append(errs, fmt.Errorf("workflows.profile %q is not a profile", c.Workflows.Profile))
+	}
+	errs = append(errs, validateAgentProfiles("bots.profiles", "bots", c.Profiles, c.Bots.Profiles)...)
+	for _, p := range c.Bots.Profiles {
+		if c.Profiles[p].HasDesktop() {
+			// A bot's browser is its computer, in another container (ADR 0053).
+			errs = append(errs, fmt.Errorf("bots.profiles: profile %q has a desktop; a bot profile has none (a bot's browser is its computer)", p))
+		}
+	}
+	if c.Bots.MaxActive < 1 {
+		errs = append(errs, errors.New("bots.max_active must be >= 1"))
+	}
+	if c.Bots.IdleTimeout <= 0 {
+		errs = append(errs, errors.New("bots.idle_timeout must be > 0"))
+	}
+	if c.Bots.MaxThreads < 1 {
+		errs = append(errs, errors.New("bots.max_threads must be >= 1"))
+	}
+	if c.Bots.TurnTimeout <= 0 {
+		errs = append(errs, errors.New("bots.turn_timeout must be > 0"))
+	}
+	if c.Bots.ThreadIdleClose <= 0 {
+		errs = append(errs, errors.New("bots.thread_idle_close must be > 0"))
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {
@@ -605,4 +670,25 @@ func isLoopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// validateAgentProfiles checks a list of profiles that run an agent CLI
+// headless (bots, ADR 0051): each must exist, run claude or codex, and
+// appear once.
+func validateAgentProfiles(key, what string, profiles map[string]ProfileConfig, list []string) []error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, p := range list {
+		prof, ok := profiles[p]
+		switch {
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s: %q is not a profile", key, p))
+		case prof.Agent != "claude" && prof.Agent != "codex":
+			errs = append(errs, fmt.Errorf("%s: profile %q runs agent %q; %s need claude or codex", key, p, prof.Agent, what))
+		case seen[p]:
+			errs = append(errs, fmt.Errorf("%s: %q is listed twice", key, p))
+		}
+		seen[p] = true
+	}
+	return errs
 }

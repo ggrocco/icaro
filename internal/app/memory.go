@@ -18,6 +18,10 @@ func init() {
 		version := buildVersion()
 		a.Memory = memory.New(a.Store, a.Log, version)
 		a.Memory.SetSessionInstructions(a.Cfg.Memory.Preamble)
+		if a.Secrets != nil {
+			// Writes holding a stored secret's value are refused (03-security).
+			a.Memory.SetSecrets(a.Secrets)
+		}
 		// One host MCP server: memory tools now, authoring tools (Phase 4)
 		// register into a.MCP from a later wirer.
 		a.MCP = mcp.NewServer("icaro", version, HostInstructions)

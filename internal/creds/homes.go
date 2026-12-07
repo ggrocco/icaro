@@ -17,7 +17,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -101,29 +100,40 @@ func (h *Homes) Prepare(ctx context.Context, profile, sessionID string) (contain
 	if err != nil {
 		return container.HomeMount{}, err
 	}
-	dir := h.sessionDir(profile, sessionID)
-	if h.mode() == ModeOverlay {
-		upper, work := filepath.Join(dir, "upper"), filepath.Join(dir, "work")
-		for _, d := range []string{upper, work} {
-			if err := os.MkdirAll(d, 0o700); err != nil {
-				return container.HomeMount{}, err
-			}
-		}
-		name := VolumeName(sessionID)
-		opts := map[string]string{
-			"type":   "overlay",
-			"device": "overlay",
-			"o":      fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", seed, upper, work),
-		}
-		if err := h.Volumes.CreateVolumeOpts(ctx, name, "local", opts, map[string]string{LabelHome: profile}); err != nil {
-			return container.HomeMount{}, fmt.Errorf("home overlay volume: %w", err)
-		}
-		return container.HomeMount{Volume: name}, nil
-	}
-	home := filepath.Join(dir, "home")
+	return h.prepareLayer(ctx, h.sessionDir(profile, sessionID), seed, VolumeName(sessionID), map[string]string{LabelHome: profile})
+}
+
+// prepareLayer makes the writable layer in dir over seed and returns its
+// mount: upper/ and work/ of an overlay volume named volume, or home/, a
+// copy of the seed. A layer keeps the form it was made in, except that an
+// overlay layer is folded into a copy once overlays are off.
+func (h *Homes) prepareLayer(ctx context.Context, dir, seed, volume string, labels map[string]string) (container.HomeMount, error) {
+	upper, work, home := filepath.Join(dir, "upper"), filepath.Join(dir, "work"), filepath.Join(dir, "home")
 	if _, err := os.Stat(home); errors.Is(err, os.ErrNotExist) {
+		if h.mode() == ModeOverlay {
+			for _, d := range []string{upper, work} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					return container.HomeMount{}, err
+				}
+			}
+			opts := map[string]string{
+				"type":   "overlay",
+				"device": "overlay",
+				"o":      fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", seed, upper, work),
+			}
+			if err := h.Volumes.CreateVolumeOpts(ctx, volume, "local", opts, labels); err != nil {
+				return container.HomeMount{}, fmt.Errorf("home overlay volume: %w", err)
+			}
+			return container.HomeMount{Volume: volume}, nil
+		}
 		if err := copyTree(seed, home); err != nil {
 			return container.HomeMount{}, fmt.Errorf("copy profile home: %w", err)
+		}
+		if err := foldUpper(upper, home); err != nil {
+			return container.HomeMount{}, fmt.Errorf("fold overlay layer into a copy: %w", err)
+		}
+		if err := os.RemoveAll(work); err != nil {
+			return container.HomeMount{}, err
 		}
 	} else if err != nil {
 		return container.HomeMount{}, err
@@ -133,7 +143,12 @@ func (h *Homes) Prepare(ctx context.Context, profile, sessionID string) (contain
 
 // writable is the session's writable layer on the host.
 func (h *Homes) writable(profile, sessionID string) string {
-	dir := h.sessionDir(profile, sessionID)
+	return layerOf(h.sessionDir(profile, sessionID))
+}
+
+// layerOf is the writable layer in a layer directory: upper/ of an
+// overlay, else home/, the copy.
+func layerOf(dir string) string {
 	if _, err := os.Stat(filepath.Join(dir, "upper")); err == nil {
 		return filepath.Join(dir, "upper")
 	}
@@ -153,12 +168,15 @@ const maxHomeFileSize = 64 << 20
 // device or an oversized file is an error, never followed, waited on or
 // read through.
 func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
-	layers := []struct{ name, dir string }{
-		{"session home", h.writable(profile, sessionID)},
-		{"profile seed", h.SeedDir(profile)},
-	}
+	return readLayer("session home", h.writable(profile, sessionID), h.SeedDir(profile), rel)
+}
+
+// readLayer returns rel as a home layer over seed shows it: the layer's
+// copy, else the seed's. name labels the layer in errors.
+func readLayer(name, layer, seed, rel string) ([]byte, bool, error) {
+	layers := []struct{ name, dir string }{{name, layer}, {"profile seed", seed}}
 	for _, l := range layers {
-		b, err := readLayer(l.dir, rel)
+		b, err := readIn(l.dir, rel)
 		if err == nil {
 			return b, true, nil
 		}
@@ -169,11 +187,11 @@ func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
-// readLayer reads rel from one layer. Where the session deleted a file or
+// readIn reads rel from one layer. Where the session deleted a file or
 // directory of the seed, the overlay left a whiteout on the way to rel:
 // that reads as absent, so the seed's copy is used, as in a new session,
 // and Write puts the file back in the layer.
-func readLayer(dir, rel string) ([]byte, error) {
+func readIn(dir, rel string) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -212,11 +230,17 @@ func whiteoutOn(root *os.Root, rel string) string {
 // than following it. A directory on the way that leads out of the layer
 // is refused.
 func (h *Homes) Write(profile, sessionID, rel string, data []byte) error {
+	return writeLayer("session home", h.writable(profile, sessionID), rel, data)
+}
+
+// writeLayer writes rel into a home layer only, as Write does; name labels
+// the layer in errors.
+func writeLayer(name, layer, rel string, data []byte) error {
 	if strings.Contains(rel, "..") || filepath.IsAbs(rel) {
 		return fmt.Errorf("invalid home path %q", rel)
 	}
-	if err := writeIn(h.writable(profile, sessionID), rel, data); err != nil {
-		return fmt.Errorf("session home: %w", err)
+	if err := writeIn(layer, rel, data); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }
@@ -285,20 +309,7 @@ func copyTree(src, dst string) error {
 			}
 			return os.Symlink(link, target) //nolint:gosec // see copyTree
 		case info.Mode().IsRegular():
-			in, err := os.Open(p) //nolint:gosec // see copyTree: daemon-owned tree, no concurrent writer
-			if err != nil {
-				return err
-			}
-			defer func() { _ = in.Close() }()
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm()) //nolint:gosec // see copyTree
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, in); err != nil {
-				_ = out.Close()
-				return err
-			}
-			return out.Close()
+			return copyFile(p, target, info.Mode().Perm())
 		}
 		return nil // sockets, devices: skip
 	})

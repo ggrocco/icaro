@@ -112,20 +112,21 @@ func TestEgressPrivateHostsCheck(t *testing.T) {
 	}
 	ctx := context.Background()
 	ok := EgressPrivateHostsCheck(map[string][]string{
-		"claude": {"api.anthropic.com", "*.npmjs.org", "mixed.example", "private:already-opted-in.lan", "unknown.example", "empty.example"},
-		"none":   {},
+		"claude": {"api.anthropic.com", "*.npmjs.org", "mixed.example", "private:already-opted-in.lan", "unknown.example", "empty.example",
+			"api.anthropic.com:8443", "private:already-opted-in.lan:5000", "[2606:4700::1111]", "not a host"},
+		"none": {},
 	}, res).Run(ctx)
 	if ok.Severity != doctor.OK {
 		t.Fatalf("public, wildcard, mixed, opted-in and unresolvable hosts pass: %+v", ok)
 	}
 	got := EgressPrivateHostsCheck(map[string][]string{
-		"web":    {"registry.lan", "api.anthropic.com"},
-		"claude": {"host.docker.internal", "10.0.0.5", "93.184.216.34"},
+		"web":    {"registry.lan:5000", "api.anthropic.com"},
+		"claude": {"host.docker.internal", "10.0.0.5", "93.184.216.34", "[fd00::1]:443"},
 	}, res).Run(ctx)
 	if got.Severity != doctor.Warning || got.Fix != nil {
 		t.Fatalf("%+v", got)
 	}
-	for _, want := range []string{"claude: host.docker.internal, claude: 10.0.0.5, web: registry.lan", "private:<host>"} {
+	for _, want := range []string{"claude: host.docker.internal, claude: 10.0.0.5, claude: [fd00::1]:443, web: registry.lan:5000", "private:<entry>"} {
 		if !strings.Contains(got.Detail, want) {
 			t.Fatalf("missing %q in %q", want, got.Detail)
 		}

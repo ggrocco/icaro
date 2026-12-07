@@ -184,27 +184,41 @@ func TestRunAndCancelTurn(t *testing.T) {
 		return 3, nil
 	}
 	var out strings.Builder
-	res, err := e.m.RunTurn(ctx, s.ID, TurnRequest{Cmd: []string{"claude", "-p"}, Env: []string{"A=b"}, Stdin: []byte("hi")}, &out)
+	res, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "T1", Cmd: []string{"claude", "-p"}, Env: []string{"A=b"}, Stdin: []byte("hi")}, &out)
 	if err != nil || res.ExitCode != 3 || out.String() != `{"type":"result"}`+"\n" || !strings.HasSuffix(res.Stderr, "warn: last line") || len(res.Stderr) > stderrTail {
 		t.Fatalf("%+v %v %q", res, err, out.String())
 	}
 	o := <-fx.execs
-	if strings.Join(o.Cmd[:2], " ") != "sh -c" || !strings.Contains(o.Cmd[2], turnPIDFile) || strings.Join(o.Cmd[3:], " ") != "icaro-turn claude -p" ||
-		o.User != "1234:1234" || o.Workdir != "/workspace" || string(o.Stdin) != "hi" || !contains(o.Env, "A=b") {
+	if strings.Join(o.Cmd[:3], " ") != "sh -c "+turnLauncher || o.Cmd[3] != turnLeader || strings.Join(o.Cmd[4:], " ") != "/tmp/icaro-turn-T1.pid claude -p" ||
+		o.User != "1234:1234" || o.Workdir != "/workspace" || string(o.Stdin) != "hi" || !contains(o.Env, "A=b") || !contains(o.Env, "ICARO_TURN=T1") {
 		t.Fatalf("exec %+v", o)
 	}
 
-	if err := e.m.CancelTurn(ctx, s.ID); err != nil {
+	if err := e.m.CancelTurn(ctx, s.ID, "T1"); err != nil {
 		t.Fatal(err)
 	}
-	if o := <-fx.execs; !strings.Contains(strings.Join(o.Cmd, " "), "kill -TERM") {
+	if o := <-fx.execs; strings.Join(o.Cmd, " ") != "sh -c "+cancelScript("/tmp", "T1") {
 		t.Fatalf("cancel %+v", o)
+	}
+	if err := e.m.CancelTurn(ctx, s.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if o := <-fx.execs; !strings.Contains(strings.Join(o.Cmd, " "), `"/tmp"/icaro-turn-*.pid`) {
+		t.Fatalf("cancel all %+v", o)
 	}
 
 	// Refusals.
 	var inv *ErrInvalid
-	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{}, io.Discard); !errors.As(err, &inv) {
+	if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: "T2"}, io.Discard); !errors.As(err, &inv) {
 		t.Errorf("empty command: %v", err)
+	}
+	for _, id := range []string{"", "a b", "x;rm", strings.Repeat("a", 65)} {
+		if _, err := e.m.RunTurn(ctx, s.ID, TurnRequest{ID: id, Cmd: []string{"x"}}, io.Discard); !errors.As(err, &inv) {
+			t.Errorf("turn id %q: %v", id, err)
+		}
+	}
+	if err := e.m.CancelTurn(ctx, s.ID, "a/b"); !errors.As(err, &inv) {
+		t.Errorf("cancel turn id: %v", err)
 	}
 	if _, err := e.m.RunTurn(ctx, "nope", TurnRequest{Cmd: []string{"x"}}, io.Discard); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown: %v", err)
@@ -216,7 +230,7 @@ func TestRunAndCancelTurn(t *testing.T) {
 	if _, err := e.m.Stop(ctx, s.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.m.CancelTurn(ctx, s.ID); !errors.As(err, &inv) {
+	if err := e.m.CancelTurn(ctx, s.ID, "T1"); !errors.As(err, &inv) {
 		t.Errorf("stopped: %v", err)
 	}
 	e.m.o.Execer = nil

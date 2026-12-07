@@ -1,6 +1,6 @@
 # ADR 0052 — Bot inbox: durable deliveries, origins, delegation and workflow triggers
 
-**Status:** Proposed.
+**Status:** Accepted. The open questions are settled below. Spikes S11 and S16 need real subscription logins, so [Phase 22](../phases/22-bots.md) is built and tested against modeled CLI streams with a fake CLI, as [Phase 16](../phases/16-agent-steps.md) was. Both spikes must pass on real logins before bots are released.
 - Companion to [ADR 0051](0051-bots.md).
 - Lifts [MVP cut 8](../02-decisions-risks.md#mandatory-mvp-cuts) for one more step form, `bot`.
 - Reuses:
@@ -37,29 +37,61 @@ Nod's turn model adds that an interrupted step with side effects is never replay
 Two new tables, in both dialects:
 
 - **`bot_messages`**:
-  - `id`, `bot_id`, `body`, `attachments_json` (workspace paths), `reply_to`, `created_at`;
+  - `id`, `bot_id`, `thread_id`, `body`, `attachments_json` (workspace paths), `reply_to`, `created_at`;
+  - `role`: `in` for a message to the bot, `reply` for the bot's answer, which links the message it answers by `reply_to`;
   - its **origin**: `origin_kind`, `origin_ref`, `actor`.
 - **`bot_deliveries`**: one per message the bot must act on, with:
-  - `id`, `message_id`, `bot_id` and `status`;
+  - `id`, `message_id`, `bot_id`, `thread_id` and `status`;
   - `claimed_at`, `started_at` and `finished_at`;
-  - `error`, `reply_message_id` and the CLI's turn id;
+  - `error`, `reply_message_id` and `turn_id`, the turn that took it: the id of the turn's first delivery, shared by every delivery merged into that turn and naming the turn's log;
   - the lineage `parent_delivery_id`, `root_delivery_id` and `depth`.
 
 **Statuses:** `queued → starting → running → completed | failed | interrupted | cancelled | waiting`, and `waiting → queued | cancelled`.
 - `waiting` means the bot asked for a person: a takeover ([ADR 0056](0056-computer-takeover.md)) or a vault approval ([ADR 0055](0055-vault-sign-in.md)).
 - Leaving `waiting` creates a **resume delivery** linked by `parent_delivery_id`, never a replay of the old turn.
 
-**Claiming.**
-- **One running delivery per bot.** At most one delivery per bot is `starting` or `running`; per-bot threads that run in parallel are left to the open questions.
-- **Compare-and-set claim.** The bot's loop claims the oldest `queued` delivery with a compare-and-set (`UPDATE … SET status = 'starting' WHERE id = ? AND status = 'queued'`), so a cancel or a second claim cannot double-start it.
-- **No claims while blocked.** A `paused` or `archived` bot claims nothing. A bot over `bots.max_active` waits for a slot.
+### Threads
 
-**Messages that arrive while a turn runs** are not steered into it, because one CLI invocation takes one prompt (ADR 0035). When the turn ends, every queued message *from the same origin* is merged into the next turn, oldest first, as one prompt with each message marked. The merged deliveries are completed together, and the reply links all of them. Messages from different origins never merge.
+A bot holds several conversations at once, so a long task does not block a quick question. Each conversation is a **thread**, in a new table, `bot_threads`:
+
+| Column | Meaning |
+|---|---|
+| `id`, `bot_id` | `t_…` id, and the bot the thread belongs to |
+| `kind` | `main` (one per bot, created with it, never closed) or `task` |
+| `title` | Shown in the UI; a person's first line, or the step or caller that opened it |
+| `thread_key` | Optional: a stable name a workflow reuses (below); unique per bot among open threads |
+| `opened_by_kind`, `opened_by_ref` | The origin that opened it (below) |
+| `conversation_id` | The CLI's own conversation id, set after the thread's first turn |
+| `status` | `open` or `closed` |
+| `created_at`, `last_activity_at` | When it opened, and its last delivery |
+
+- **Separate conversations.** Each thread is a separate CLI conversation, resumed by its own `conversation_id`. Threads never see each other's turns. They share the bot's home layer, workspace, memory scope and computer ([ADR 0051](0051-bots.md)).
+- **Computers.** On the bot's computer, a thread sees and drives only the tabs it opened ([ADR 0054](0054-browser-tools.md)).
+- **Who opens a thread:**
+  - a person, on the Bots page or with `icaro bot send --thread new`;
+  - another bot's `send_message` (below);
+  - a workflow's `bot` step (below).
+
+  A message without a thread goes to the bot's `main` thread.
+- **Closing.**
+  - A person can close a `task` thread.
+  - A `task` thread with no delivery for `bots.thread_idle_close` (default 7 days) closes by itself.
+  - The `main` thread never closes.
+  - A closed thread takes no new messages and stays readable.
+
+**Claiming.**
+- **Per thread, one turn at a time.** At most one delivery per thread is `starting` or `running`.
+- **Per bot, a thread limit.** At most `bots.max_threads` deliveries (default 2) are running across a bot's threads. Each running delivery is its own `docker exec` in the bot's one container. A delivery over the limit waits as `queued`.
+- **Compare-and-set claim.** The bot's loop claims the oldest `queued` delivery of a thread that has none running, with a compare-and-set (`UPDATE … SET status = 'starting' WHERE id = ? AND status = 'queued'`) guarded by the thread and bot limits in the same transaction. A cancel or a second claim cannot double-start it.
+- **No claims while blocked.** A `paused` or `archived` bot claims nothing. A bot over `bots.max_active` (containers) waits for a slot.
+
+**Messages that arrive while a thread's turn runs** are not steered into it, because one CLI invocation takes one prompt (ADR 0035). When the turn ends, every queued message *of that thread from the same origin* is merged into its next turn, oldest first, as one prompt with each message marked. The merged deliveries are completed together, and the reply links all of them. Messages from different origins never merge, and messages of different threads never meet.
 
 **Cancel and pause.**
 - Cancelling a queued delivery is a compare-and-set to `cancelled`.
 - Cancelling a running one stops its CLI process group and the computer's in-flight action, then records `cancelled`.
-- Pausing a bot lets the running turn finish and claims nothing more.
+- Pausing a bot lets the running turns finish and claims nothing more.
+- Queued deliveries are not reordered. A person cancels one and sends it again.
 
 ### Restart
 
@@ -87,7 +119,8 @@ The bot's MCP socket serves these tools. The caller's identity comes from the so
 
 - `list_bots` returns other active bots' `name`, `display_name` and `description`, and nothing else.
 - `send_message {bot, text, attachments?}` posts a message with origin `bot:<caller>`, linked to the caller's current delivery (`parent_delivery_id`, `root_delivery_id`, `depth + 1`). It returns the delivery id.
-  - **Asynchronous only.** The reply does not come back in the same turn. It arrives later as a new message to the caller, with `reply_to` set. A bot that waits inside a turn for a bot that waits for it would deadlock, because each bot runs one turn at a time.
+  - **One thread per chain.** The first message of a delegation chain (`root_delivery_id`) to a bot opens a new `task` thread there. Later messages of the same chain from the same caller continue that thread, so a request and its follow-ups share one conversation.
+  - **Asynchronous only.** The reply does not come back in the same turn. It arrives later as a new message in the caller's thread that sent it, with `reply_to` set. A turn that waited for another bot could deadlock with a bot that waits for it, and would hold a thread slot while it waits.
   - **Attachments are copied.** They are copied from the caller's workspace into the callee's `workspace/inbox/<delivery>/` by the daemon: regular files only, size-capped, no symlinks.
 - `interrupt {delivery}` cancels a delivery **only if the caller's deliveries started it** (same `root_delivery_id` and the caller as the origin). A bot cannot stop a person's request or another bot's own work.
 
@@ -106,12 +139,17 @@ Schedules and webhooks reach bots **only through workflows**. There is no second
 - id: reconcile
   bot:
     name: billing-bot
+    thread: invoices          # optional: reuse the open thread with this key
     message: |
       Download yesterday's invoices from the vendor portal and
       put them in /workspace/invoices/${{ trigger.scheduled_at }}.
   timeout: 2h
 ```
 
+- **Thread.**
+  - Without `thread`, each attempt opens a new `task` thread, titled with the workflow and step.
+  - With `thread: <key>`, the step continues the bot's open thread with that key, or opens it. A recurring job therefore keeps one conversation across runs.
+  - The key is `<workflow>/<key>`, so two workflows never share a thread.
 - **Enqueue.** The step enqueues the message with origin `workflow:<run>/<step>` and idempotency key `bot:<run>:<step>:<attempt>`, and books the delivery on the step run in one transaction, as a `call` step books its child.
 - **Parking.** The run parks while the delivery is queued, running or waiting. It holds no run slot and no container, and the delivery's terminal transition wakes it, in the same transaction, as a child run wakes its caller (ADR 0038).
 - **Outputs:**
@@ -149,14 +187,15 @@ This keeps cron persistence, webhook verification and dedup, approvals before an
 - **Durable work.** Every unit of a bot's work has a durable record with its origin, status, lineage and reply. Restarts never lose or replay it.
 - **Authority from the server.** Authority follows the origin, so text a webhook or a web page wrote never reaches the vault or memory with a person's standing.
 - **New state:**
-  - the tables `bot_messages` and `bot_deliveries`;
+  - the tables `bot_threads`, `bot_messages` and `bot_deliveries`;
   - the step form `bot`, added to the schema (drift-tested against [the contract](../schemas/workflow.schema.json)), the validator, the API, the CLI and the run views;
-  - config keys `bots.max_delegation_depth` and `bots.max_deliveries_per_root`.
+  - config keys `bots.max_threads`, `bots.thread_idle_close`, `bots.max_delegation_depth` and `bots.max_deliveries_per_root`.
 - **Delegation is asynchronous.** A bot that needs another bot's answer ends its turn and continues when the reply arrives.
+- **Threads share files.** A bot's threads share its workspace, so two threads can edit the same file at once. The bot's instructions ask each thread to keep its scratch files under `/workspace/threads/<thread>/`. Nothing enforces it, because the threads are one agent's own work.
 - **Implementation is [Phase 22](../phases/22-bots.md)**, together with ADR 0051.
 
-## Open questions
+## Settled questions
 
-1. Should a bot get parallel threads, each with its own CLI conversation, so a long task does not block quick questions? That needs per-thread conversation ids and a per-bot task limit.
-2. Should a person be able to reorder queued deliveries, or only cancel them?
-3. Should spike S16 also try OpenBot's trick of matching an interrupted turn against the CLI's transcript by a client message id, to mark it `completed` instead of `interrupted`?
+1. **Parallel threads, from v1.** A bot holds several threads, each its own CLI conversation. Up to `bots.max_threads` run at once, and within a thread, one turn at a time (see "Threads").
+2. **Queued deliveries are cancelled, not reordered.** A person cancels one and sends it again.
+3. **Transcript matching goes into spike S16.** S16 also tries OpenBot's trick of matching an interrupted turn against the CLI's transcript by a client message id. If it holds for both CLIs, a later change may mark such a delivery `completed`. Until then, it is `interrupted`.

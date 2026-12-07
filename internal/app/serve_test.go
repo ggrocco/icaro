@@ -112,8 +112,48 @@ func TestServeRemoteListenWarns(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if out := <-logCh; !strings.Contains(out, "daemon.listen is not loopback") {
-		t.Errorf("no warning for a remote listener:\n%s", out)
+	select {
+	case out := <-logCh:
+		if !strings.Contains(out, "daemon.listen is not loopback") {
+			t.Errorf("no warning for a remote listener:\n%s", out)
+		}
+	case <-time.After(10 * time.Second):
+		// Serve has returned, so nothing writes to logs any more.
+		t.Fatalf("Serve stopped without logging that it was shutting down:\n%s", logs.String())
+	}
+}
+
+// TestAwaitStopLogsEveryShutdown: Serve logs "shutting down" whenever it
+// stops without an error. It used to log it only when the context's case
+// won its select. The components return nil as soon as the context is
+// cancelled, so a stop right after start can make both cases ready, and
+// when the components' case won, Serve returned without the line, which
+// left TestServeRemoteListenWarns waiting for it.
+func TestAwaitStopLogsEveryShutdown(t *testing.T) {
+	run := func(ctx context.Context, runErr error) (string, error) {
+		var logs strings.Builder
+		errCh := make(chan error, 1)
+		errCh <- runErr
+		err := awaitStop(ctx, errCh, slog.New(slog.NewTextHandler(&logs, nil)))
+		return logs.String(), err
+	}
+	live := context.Background()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	// The components returned on their own while the context is live.
+	if logs, err := run(live, nil); err != nil || !strings.Contains(logs, "shutting down") {
+		t.Fatalf("components returned: %v %q", err, logs)
+	}
+	// Cancelled after the components returned: either case may win.
+	for range 50 {
+		if logs, err := run(cancelled, nil); err != nil || !strings.Contains(logs, "shutting down") {
+			t.Fatalf("cancelled: %v %q", err, logs)
+		}
+	}
+	// A component's error is returned, not logged as a shutdown.
+	boom := errors.New("boom")
+	if logs, err := run(live, boom); !errors.Is(err, boom) || strings.Contains(logs, "shutting down") {
+		t.Fatalf("component error: %v %q", err, logs)
 	}
 }
 

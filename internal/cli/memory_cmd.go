@@ -116,6 +116,7 @@ func newMemoryCmd(opts *Options) *cobra.Command {
 	var kinds []string
 	var branch, qAgent, since, sourcePrefix, status string
 	var limit int
+	var superseded bool
 	query := &cobra.Command{
 		Use:   "query [TEXT...]",
 		Short: "Search memory (newest first when TEXT is empty)",
@@ -124,7 +125,7 @@ func newMemoryCmd(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			q := apiclient.MemoryQuery{Project: pid, Text: strings.Join(args, " "), Kinds: kinds, Branch: branch, Agent: qAgent, SourcePrefix: sourcePrefix, Status: status, Limit: limit}
+			q := apiclient.MemoryQuery{Project: pid, Text: strings.Join(args, " "), Kinds: kinds, Branch: branch, Agent: qAgent, SourcePrefix: sourcePrefix, Status: status, Limit: limit, IncludeSuperseded: superseded}
 			if since != "" {
 				t, err := parseSince(since)
 				if err != nil {
@@ -153,6 +154,7 @@ func newMemoryCmd(opts *Options) *cobra.Command {
 	query.Flags().StringVar(&sourcePrefix, "source", "", "source prefix (e.g. internal/api/)")
 	query.Flags().StringVar(&status, "status", "", "handoff status: pending | accepted")
 	query.Flags().IntVar(&limit, "limit", 10, "maximum results")
+	query.Flags().BoolVar(&superseded, "include-superseded", false, "also list memories a newer memory supersedes")
 
 	show := &cobra.Command{
 		Use:   "show ID",
@@ -185,6 +187,9 @@ func newMemoryCmd(opts *Options) *cobra.Command {
 			}
 			for _, e := range p.Edges {
 				fmt.Fprintf(w, "edge:    %s -> %s\n", e.Kind, e.To)
+			}
+			if len(p.SupersededBy) > 0 {
+				fmt.Fprintf(w, "superseded by: %s\n", strings.Join(p.SupersededBy, ", "))
 			}
 			return nil
 		},
@@ -339,7 +344,11 @@ func printMemories(w io.Writer, ms []*apiclient.Memory) error {
 		if len([]rune(title)) > 60 {
 			title = string([]rune(title)[:57]) + "..."
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.ID, m.Kind, title, sourceWithLine(m.Source, m.SourceLine), m.CreatedAt.Local().Format("2006-01-02 15:04"))
+		kind := m.Kind
+		if len(m.SupersededBy) > 0 {
+			kind += " (superseded)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.ID, kind, title, sourceWithLine(m.Source, m.SourceLine), m.CreatedAt.Local().Format("2006-01-02 15:04"))
 	}
 	return tw.Flush()
 }

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,9 +83,12 @@ func (m *Manager) CreateAssist(ctx context.Context, req AssistRequest) (*Session
 	return toSession(settled), nil
 }
 
-// TurnRequest is one assistant turn: the agent CLI command, its extra
-// environment, and the user's message on stdin.
+// TurnRequest is one headless turn: its id, the agent CLI command, its
+// extra environment, and the message on stdin.
 type TurnRequest struct {
+	// ID names the turn among the session's running turns, so CancelTurn
+	// stops this one only (a bot runs several at once).
+	ID    string
 	Cmd   []string
 	Env   []string
 	Stdin []byte
@@ -96,13 +101,64 @@ type TurnResult struct {
 	Stderr string
 }
 
-// turnPIDFile holds the running turn's pid inside the container, so
-// CancelTurn can signal it (Docker cannot signal an exec).
-const turnPIDFile = container.HomePath + "/.icaro-turn.pid"
+// turnPIDDir holds a pid file per running turn inside the container, so
+// CancelTurn can signal it (Docker cannot signal an exec). It is the
+// container's tmpfs: a pid file never outlives the container, so a later
+// cancel cannot hit a reused pid of an earlier container, even in a bot's
+// home layer, which is kept across stops.
+const turnPIDDir = "/tmp"
 
-// turnWrapper records the shell's pid, then execs the command in its
-// place, so the pid is the agent CLI's.
-var turnWrapper = []string{"sh", "-c", `echo $$ > ` + turnPIDFile + ` && exec "$@"`, "icaro-turn"}
+// turnIDRe is the shape of a turn id; it is part of a file name inside the
+// container and of the cancel script.
+var turnIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// turnLauncher starts a turn's command in its own session and process
+// group, where setsid can wait for it (util-linux, in the agent images),
+// so a cancel stops the CLI with every process it started. The group
+// leader writes its pid, runs the command and removes the file. Without
+// such a setsid the command replaces the shell, and a cancel stops the
+// CLI alone. Its arguments: the leader's script, the pid file, the
+// command.
+const turnLauncher = `if setsid -w true >/dev/null 2>&1; then exec setsid -w sh -c "$0" "$@"; fi; ` +
+	`f=$1; shift; echo $$ > "$f"; exec "$@"`
+
+// turnLeader runs as the group leader: $0 is the pid file.
+const turnLeader = `f=$0; echo $$ > "$f"; "$@"; rc=$?; rm -f "$f"; exit $rc`
+
+// turnPIDFile is the pid file of turn id under dir.
+func turnPIDFile(dir, id string) string { return dir + "/icaro-turn-" + id + ".pid" }
+
+// turnCommand wraps cmd so its pid lands in pidFile.
+func turnCommand(pidFile string, cmd []string) []string {
+	return append([]string{"sh", "-c", turnLauncher, turnLeader, pidFile}, cmd...)
+}
+
+// turnEnv marks a turn's processes with its id, so a cancel signals a pid
+// only while it is still that turn's: a pid file left by a turn that ended
+// without removing it (no process group) may name a reused pid.
+const turnEnv = "ICARO_TURN"
+
+// cancelScript stops turn id under dir, or every turn when id is empty:
+// TERM to each turn's process group (or its process, without one), up to
+// five seconds for them to exit, then KILL. A pid file holds what the
+// container wrote, so anything but digits is skipped, and so is a process
+// whose environment does not name the turn. It runs as the container's
+// own user, which could signal these processes anyway.
+func cancelScript(dir, id string) string {
+	files := `"` + dir + `"/icaro-turn-*.pid`
+	if id != "" {
+		files = `"` + turnPIDFile(dir, id) + `"`
+	}
+	// Each file read is removed at once: a turn that starts meanwhile
+	// keeps its own.
+	return `ps=; for f in ` + files + `; do [ -f "$f" ] || continue; p=$(cat "$f" 2>/dev/null); rm -f "$f"; ` +
+		`case $p in ''|*[!0-9]*) continue;; esac; t=${f##*/icaro-turn-}; t=${t%.pid}; ` +
+		`tr '\0' '\n' < /proc/"$p"/environ 2>/dev/null | grep -qxF "` + turnEnv + `=$t" || continue; ps="$ps $p"; ` +
+		`kill -s TERM -- -"$p" 2>/dev/null || kill -s TERM "$p" 2>/dev/null; done; ` +
+		`i=0; while [ $i -lt 5 ]; do up=; for p in $ps; do if kill -0 -- -"$p" 2>/dev/null || kill -0 "$p" 2>/dev/null; then up=1; fi; done; ` +
+		`[ -z "$up" ] && break; sleep 1; i=$((i+1)); done; ` +
+		`for p in $ps; do kill -s KILL -- -"$p" 2>/dev/null; kill -s KILL "$p" 2>/dev/null; done; exit 0`
+}
 
 // stderrTail is how much of a turn's stderr is kept.
 const stderrTail = 4 << 10
@@ -110,41 +166,57 @@ const stderrTail = 4 << 10
 // ErrNoExec reports a manager without an Execer.
 var ErrNoExec = errors.New("this daemon cannot run commands in containers")
 
-// RunTurn runs one turn in a running assist session, streaming the
+// RunTurn runs one turn in a running assist or bot session, streaming the
 // command's stdout to out. Cancelling ctx stops reading; call CancelTurn
 // to stop the process.
 func (m *Manager) RunTurn(ctx context.Context, sessionID string, req TurnRequest, out io.Writer) (TurnResult, error) {
-	row, err := m.assistRow(ctx, sessionID)
+	row, err := m.turnRow(ctx, sessionID)
 	if err != nil {
 		return TurnResult{}, err
 	}
 	if len(req.Cmd) == 0 {
 		return TurnResult{}, invalid("a turn needs a command")
 	}
+	if !turnIDRe.MatchString(req.ID) {
+		return TurnResult{}, invalid("turn id %q: want 1-64 letters, digits, '-' or '_'", req.ID)
+	}
+	if row.Kind == KindBot {
+		// A running turn keeps the bot from its idle stop, and counts
+		// against bots.max_threads.
+		if err := m.beginBotTurn(row.ID); err != nil {
+			return TurnResult{}, err
+		}
+		defer m.endBotTurn(row.ID)
+	}
 	var errBuf tail
 	code, err := m.o.Execer.Exec(ctx, row.ContainerID, docker.ExecOptions{
-		Cmd: append(append([]string{}, turnWrapper...), req.Cmd...), User: m.User(), Workdir: container.WorkspacePath,
-		Env: req.Env, Stdin: req.Stdin,
+		Cmd: turnCommand(turnPIDFile(turnPIDDir, req.ID), req.Cmd), User: m.User(), Workdir: container.WorkspacePath,
+		Env: append(slices.Clone(req.Env), turnEnv+"="+req.ID), Stdin: req.Stdin,
 	}, out, &errBuf)
 	_ = m.o.Store.HeartbeatSession(context.WithoutCancel(ctx), row.ID)
 	return TurnResult{ExitCode: code, Stderr: errBuf.String()}, err
 }
 
-// CancelTurn signals the turn running in an assist session, if any.
-func (m *Manager) CancelTurn(ctx context.Context, sessionID string) error {
-	row, err := m.assistRow(ctx, sessionID)
+// CancelTurn stops turn turnID running in an assist or bot session, with
+// the processes it started; an empty turnID stops every turn of the
+// session. A turn that already ended is nothing to stop.
+func (m *Manager) CancelTurn(ctx context.Context, sessionID, turnID string) error {
+	if turnID != "" && !turnIDRe.MatchString(turnID) {
+		return invalid("turn id %q: want 1-64 letters, digits, '-' or '_'", turnID)
+	}
+	row, err := m.turnRow(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	script := `p=$(cat ` + turnPIDFile + ` 2>/dev/null) || exit 0; kill -TERM "$p" 2>/dev/null || exit 0; ` +
-		`i=0; while kill -0 "$p" 2>/dev/null && [ $i -lt 5 ]; do sleep 1; i=$((i+1)); done; kill -KILL "$p" 2>/dev/null; exit 0`
-	_, err = m.o.Execer.Exec(cctx, row.ContainerID, docker.ExecOptions{Cmd: []string{"sh", "-c", script}, User: m.User()}, io.Discard, io.Discard)
+	_, err = m.o.Execer.Exec(cctx, row.ContainerID, docker.ExecOptions{Cmd: []string{"sh", "-c", cancelScript(turnPIDDir, turnID)}, User: m.User()}, io.Discard, io.Discard)
 	return err
 }
 
-func (m *Manager) assistRow(ctx context.Context, sessionID string) (*store.SessionRow, error) {
+// turnRow is a running session that takes headless turns: an
+// assistant's or a bot's.
+func (m *Manager) turnRow(ctx context.Context, sessionID string) (*store.SessionRow, error) {
 	if m.o.Execer == nil {
 		return nil, ErrNoExec
 	}
@@ -155,8 +227,8 @@ func (m *Manager) assistRow(ctx context.Context, sessionID string) (*store.Sessi
 	if err != nil {
 		return nil, err
 	}
-	if row.Kind != KindAssist {
-		return nil, invalid("session %s is not an assistant session", sessionID)
+	if row.Kind != KindAssist && row.Kind != KindBot {
+		return nil, invalid("session %s is not an assistant or bot session", sessionID)
 	}
 	if row.Status != StatusRunning || row.ContainerID == "" {
 		return nil, invalid("session %s is %s, not running", sessionID, row.Status)

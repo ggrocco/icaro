@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"icaro/internal/safefile"
 )
 
 // Root is one directory tree the Claude Code provider scans.
@@ -21,6 +23,9 @@ type Root struct {
 	// Required makes a missing directory an unavailable row instead of
 	// silently contributing nothing (used for explicit opt-ins).
 	Required bool
+	// ProfileHome marks Dir as a profile home, whose sessions/<id>
+	// directories are the session layers (ADR 0005).
+	ProfileHome bool
 }
 
 // ClaudeCode parses Claude Code JSONL transcripts
@@ -28,6 +33,10 @@ type Root struct {
 // root that is itself a .claude directory).
 type ClaudeCode struct {
 	Roots []Root
+	// SkipSession, when set, is asked about each session layer of a
+	// profile home; true skips its transcripts because another provider
+	// records that session's usage (RecordsOwnUsage).
+	SkipSession func(id string) bool
 }
 
 // Name implements Provider.
@@ -45,6 +54,11 @@ type ccLine struct {
 			OutputTokens        int64 `json:"output_tokens"`
 			CacheCreationTokens int64 `json:"cache_creation_input_tokens"`
 			CacheReadTokens     int64 `json:"cache_read_input_tokens"`
+			// CacheCreation splits the cache writes by duration; it is
+			// absent from older transcripts.
+			CacheCreation *struct {
+				OneHour int64 `json:"ephemeral_1h_input_tokens"`
+			} `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 }
@@ -63,27 +77,42 @@ func (c *ClaudeCode) Collect(ctx context.Context, since time.Time, loc *time.Loc
 	return out, nil
 }
 
+// collectRoot walks one root through an os.Root. A profile home holds
+// every session's home layer, which the agent wrote, and a running agent
+// can change it during the walk: nothing it does there can lead the walk
+// or a read out of the root.
 func (c *ClaudeCode) collectRoot(ctx context.Context, root Root, since time.Time, loc *time.Location) ([]Record, error) {
-	if _, err := os.Stat(root.Dir); err != nil {
+	r, err := os.OpenRoot(root.Dir)
+	if err != nil {
 		if errors.Is(err, os.ErrNotExist) && !root.Required {
 			return nil, nil
 		}
 		return nil, err
 	}
+	defer func() { _ = r.Close() }()
 	type key struct{ day, model string }
 	agg := map[key]*Record{}
+	// cost sums the estimate per response: a price can depend on a
+	// request's own prompt length, so it is not a function of the totals.
+	cost := map[key]float64{}
 	seen := map[string]bool{}
-	err := filepath.WalkDir(root.Dir, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable subtrees are skipped, not fatal
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if d.IsDir() || !strings.HasSuffix(p, ".jsonl") || !inProjects(root.Dir, p) {
+		if d.IsDir() {
+			if id, ok := sessionLayer(root, p); ok && c.SkipSession != nil && c.SkipSession(id) {
+				return fs.SkipDir
+			}
 			return nil
 		}
-		return scanFile(p, func(l *ccLine) {
+		if !strings.HasSuffix(p, ".jsonl") || !inProjects(p) {
+			return nil
+		}
+		return scanFile(r, p, func(l *ccLine) {
 			if l.Type != "assistant" || l.Message == nil || l.Message.Usage == nil || l.Message.Model == "" {
 				return
 			}
@@ -114,35 +143,59 @@ func (c *ClaudeCode) collectRoot(ctx context.Context, root Root, since time.Time
 			r.CacheWriteTokens += u.CacheCreationTokens
 			r.CacheReadTokens += u.CacheReadTokens
 			r.Messages++
+			if price, ok := PriceFor(k.model); ok {
+				t := Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheCreationTokens}
+				if u.CacheCreation != nil {
+					t.CacheWrite1h = u.CacheCreation.OneHour
+				}
+				cost[k] += price.Cost(t)
+			}
 		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Record, 0, len(agg))
-	for _, r := range agg {
-		r.CostUSD = EstimateCost(*r)
+	for k, r := range agg {
+		if _, ok := PriceFor(k.model); ok {
+			c := cost[k]
+			r.CostUSD = &c
+		}
 		out = append(out, *r)
 	}
 	return out, nil
 }
 
-// inProjects keeps only transcripts under a Claude "projects" directory:
-// <root>/**/.claude/projects/** (a profile home), or <root>/projects/**
-// when root is itself a .claude directory.
-func inProjects(root, p string) bool {
-	rel, err := filepath.Rel(root, p)
-	if err != nil {
-		return false
-	}
-	rel = "/" + filepath.ToSlash(rel)
+// inProjects keeps only transcripts under a Claude "projects" directory,
+// given their slash path relative to the root: **/.claude/projects/** (a
+// profile home), or projects/** when the root is itself a .claude
+// directory.
+func inProjects(rel string) bool {
+	rel = "/" + rel
 	return strings.HasPrefix(rel, "/projects/") || strings.Contains(rel, "/.claude/projects/") || strings.Contains(rel, "/.config/claude/projects/")
 }
 
-// scanFile feeds every well-formed line to fn; malformed lines are skipped
-// because transcripts may be mid-write.
-func scanFile(p string, fn func(*ccLine)) error {
-	f, err := os.Open(p)
+// sessionLayer returns the session id of a profile home's sessions/<id>
+// directory, given its slash path relative to the root.
+func sessionLayer(root Root, rel string) (string, bool) {
+	if !root.ProfileHome {
+		return "", false
+	}
+	dir, id, ok := strings.Cut(rel, "/")
+	if !ok || dir != "sessions" || id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
+
+// scanFile feeds every well-formed line of the transcript name (a slash
+// path below root) to fn; malformed lines are skipped because transcripts
+// may be mid-write. A transcript that cannot be opened is skipped too, and
+// so is anything safefile refuses: a FIFO would block the open, a device
+// would never end, and a symlink out of the root would count usage that
+// is not this root's.
+func scanFile(root *os.Root, name string, fn func(*ccLine)) error {
+	f, _, err := safefile.Open(root, filepath.FromSlash(name))
 	if err != nil {
 		return nil
 	}
@@ -160,7 +213,7 @@ func scanFile(p string, fn func(*ccLine)) error {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return fmt.Errorf("%s: %w", p, err)
+		return fmt.Errorf("%s: %w", filepath.Join(root.Name(), filepath.FromSlash(name)), err)
 	}
 	return nil
 }
@@ -174,7 +227,7 @@ func ProfileRoots(homesDir string) []Root {
 	var out []Root
 	for _, e := range entries {
 		if e.IsDir() {
-			out = append(out, Root{Label: "profile:" + e.Name(), Dir: filepath.Join(homesDir, e.Name())})
+			out = append(out, Root{Label: "profile:" + e.Name(), Dir: filepath.Join(homesDir, e.Name()), ProfileHome: true})
 		}
 	}
 	return out

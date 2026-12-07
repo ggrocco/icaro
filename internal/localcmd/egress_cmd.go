@@ -29,7 +29,10 @@ func newEgressProxyCmd(*cli.Options) *cobra.Command {
 				}
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-			p := egressproxy.New(hosts, log)
+			p, err := egressproxy.New(hosts, log)
+			if err != nil {
+				return err
+			}
 			if injectSocket != "" {
 				return egressproxy.ServeWithInjection(cmd.Context(), listen, p, injectListen, egressproxy.NewForwarder(injectSocket, log))
 			}
@@ -37,7 +40,7 @@ func newEgressProxyCmd(*cli.Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", ":3128", "listen address")
-	cmd.Flags().StringVar(&allow, "allow", "", "comma-separated allowlist (host or *.domain)")
+	cmd.Flags().StringVar(&allow, "allow", "", "comma-separated allowlist: [private:]host[:port], host being a name, *.domain or an IP address")
 	cmd.Flags().StringVar(&injectListen, "inject-listen", ":3129", "listen address of the credential injection relay")
 	cmd.Flags().StringVar(&injectSocket, "inject-socket", "", "daemon injection socket; enables the relay (ADR 0028)")
 	return cmd

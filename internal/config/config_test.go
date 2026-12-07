@@ -112,21 +112,29 @@ func TestValidate(t *testing.T) {
 	cfg.Profiles["noegress"] = ProfileConfig{}
 	cfg.Profiles["url"] = ProfileConfig{Egress: []string{"https://x"}}
 	cfg.Profiles["noprivatehost"] = ProfileConfig{Egress: []string{"private:"}}
-	cfg.Profiles["privateport"] = ProfileConfig{Egress: []string{"private:registry.lan:5000"}}
-	cfg.Profiles["lan"] = ProfileConfig{Egress: []string{"api.anthropic.com", "private:registry.lan", "private:*.corp.example", "private:10.0.0.5"}}
+	cfg.Profiles["badport"] = ProfileConfig{Egress: []string{"registry.lan:0", "git.example:ssh"}}
+	cfg.Profiles["star"] = ProfileConfig{Egress: []string{"*"}}
+	cfg.Profiles["lan"] = ProfileConfig{Egress: []string{"api.anthropic.com", "private:registry.lan", "private:*.corp.example", "private:10.0.0.5",
+		"private:registry.lan:5000", "alt.example:8443", "[2606:4700::1111]:443", "Private:[FD00::1]"}}
 	cfg.Profiles["inj"] = ProfileConfig{Egress: []string{}, Inject: map[string]string{"gemini": "k", "openai": "bad name", "anthropic": "ok-key"}}
 	cfg.Sessions.DefaultProfile = "nope"
 	cfg.Database.Driver = "mysql"
+	cfg.Profiles["desk"] = ProfileConfig{Agent: "claude", Egress: []string{}, Desktop: &DesktopConfig{Enabled: true}}
+	cfg.Bots.Profiles = []string{"claude", "claude", "missing", "inj", "desk"}
+	cfg.Bots.MaxActive, cfg.Bots.IdleTimeout, cfg.Bots.MaxThreads, cfg.Bots.TurnTimeout, cfg.Bots.ThreadIdleClose = 0, 0, 0, 0, 0
 	err = cfg.Validate()
 	for _, want := range []string{"version 99", "bad name", "noegress.egress is mandatory", "hostname", "default_profile", "mysql",
-		`noprivatehost.egress: "private:"`, `privateport.egress: "private:registry.lan:5000"`,
-		"inj.inject: unknown provider \"gemini\"", "inj.inject.openai: \"bad name\" is not a secret name"} {
+		`noprivatehost.egress: "private:"`, `badport.egress: "registry.lan:0"`, `badport.egress: "git.example:ssh"`, `star.egress: "*"`, ":port",
+		"inj.inject: unknown provider \"gemini\"", "inj.inject.openai: \"bad name\" is not a secret name",
+		`bots.profiles: "claude" is listed twice`, `bots.profiles: "missing" is not a profile`, `bots.profiles: profile "inj" runs agent ""; bots need claude or codex`,
+		`bots.profiles: profile "desk" has a desktop`, "bots.max_active must be >= 1", "bots.idle_timeout must be > 0",
+		"bots.max_threads must be >= 1", "bots.turn_timeout must be > 0", "bots.thread_idle_close must be > 0"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
 	}
 	if strings.Contains(err.Error(), "profiles.lan.") {
-		t.Fatalf("private: entries are valid egress entries: %v", err)
+		t.Fatalf("private: and host:port entries are valid egress entries: %v", err)
 	}
 }
 
@@ -333,6 +341,9 @@ func TestAssistantConfig(t *testing.T) {
 	if cfg.Assistant.MaxActive != 2 || cfg.Assistant.IdleTimeout != 15*time.Minute || cfg.Assistant.TurnTimeout != 10*time.Minute || cfg.Assistant.ApprovalTimeout != 5*time.Minute {
 		t.Fatalf("defaults %+v", cfg.Assistant)
 	}
+	if cfg.Bots.MaxActive != 2 || cfg.Bots.IdleTimeout != 15*time.Minute || cfg.Bots.MaxThreads != 2 || cfg.Bots.TurnTimeout != time.Hour || cfg.Bots.ThreadIdleClose != 7*24*time.Hour || len(cfg.Bots.Profiles) != 0 {
+		t.Fatalf("bot defaults %+v", cfg.Bots)
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +363,10 @@ func TestAssistantConfig(t *testing.T) {
 	cfg.Assistant.Profile = "pinned"
 	if got := cfg.AssistantProfile(); got != "pinned" {
 		t.Fatalf("explicit %q", got)
+	}
+	cfg.Profiles = map[string]ProfileConfig{"sub": {Agent: "claude"}, "api": {Agent: "claude", Inject: map[string]string{"anthropic": "k"}}}
+	if got := cfg.InjectProfiles(); len(got) != 1 || !got["api"] {
+		t.Fatalf("inject profiles %v", got)
 	}
 
 	cfg, _ = Load("")

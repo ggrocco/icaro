@@ -129,6 +129,217 @@ Compare chats that started with memory and chats that did not
 icaro assist stats
 ```
 
+## `icaro bot`
+
+A bot is a persistent agent identity (ADR 0051): a name, standing instructions, and a profile from
+bots.profiles that it runs under. Bots are off until the operator lists at least one profile there.
+Only people manage bots; no agent tool can create, change or delete one.
+
+Subcommands: `archive` `cancel` `close` `create` `edit` `inbox` `ls` `pause` `reset-login` `resume` `retry` `rm` `send` `show` `thread` `threads`
+
+## `icaro bot archive`
+
+Stop a bot and its container for good and make it read-only; its history is kept
+
+```text
+icaro bot archive NAME
+```
+
+## `icaro bot cancel`
+
+Cancel a queued delivery, or stop the turn a running one is in. Stopping a turn cancels every
+delivery merged into it. A cancelled delivery can be posted again with icaro bot retry.
+
+```text
+icaro bot cancel NAME DELIVERY
+```
+
+## `icaro bot close`
+
+Close a bot's task thread. Its queued deliveries are cancelled, its running turn is stopped, and it
+takes no more messages. The main thread never closes. Idle task threads close on their own after
+bots.thread_idle_close.
+
+```text
+icaro bot close NAME THREAD [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro bot create`
+
+Create a bot under a profile listed in bots.profiles
+
+```text
+icaro bot create NAME --profile P [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
+```
+
+```text
+      --description string         one line other bots and people see
+      --display-name string        name shown in the UI
+      --instructions string        standing instructions
+      --instructions-file string   read the standing instructions from FILE (- for stdin)
+      --profile string             profile the bot runs under (one of bots.profiles)
+```
+
+## `icaro bot edit`
+
+Change a bot's profile, display name, description or instructions. Its name never changes.
+A new profile stops the bot's container at once, ending a running turn; new instructions apply
+at the container's next start.
+
+```text
+icaro bot edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
+```
+
+```text
+      --description string         one line other bots and people see
+      --display-name string        name shown in the UI
+      --instructions string        standing instructions (replaces them)
+      --instructions-file string   read the standing instructions from FILE (- for stdin)
+      --profile string             profile the bot runs under (one of bots.profiles)
+```
+
+## `icaro bot inbox`
+
+List a bot's deliveries, newest first. A delivery is one message the bot acts on; it is queued,
+starting, running, completed, failed, interrupted (the daemon restarted during its turn) or cancelled.
+
+```text
+icaro bot inbox NAME [--status S,...] [--thread ID] [--limit N] [flags]
+```
+
+```text
+      --json             print JSON
+      --limit int        show at most N deliveries (default 50, at most 500)
+      --status strings   only deliveries with these statuses (comma-separated or repeated)
+      --thread string    only deliveries of this thread
+```
+
+## `icaro bot ls`
+
+List bots (archived ones with --all)
+
+```text
+icaro bot ls [flags]
+```
+
+Aliases: list
+
+```text
+      --all    include archived bots
+      --json   print JSON
+```
+
+## `icaro bot pause`
+
+Stop a bot claiming work; running turns finish and its queue is kept
+
+```text
+icaro bot pause NAME
+```
+
+## `icaro bot reset-login`
+
+A bot's home layer keeps the token refreshes its agent CLI writes. When the bot reports that its
+login expired, sign the profile in again (icaro login PROFILE), then reset the bot's login: its
+container is stopped and the agent's credential files are removed from its layer, so its next
+start uses the profile's login. Its transcripts and workspace stay.
+
+```text
+icaro bot reset-login NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro bot resume`
+
+Let a paused bot claim work again
+
+```text
+icaro bot resume NAME
+```
+
+## `icaro bot retry`
+
+Post a failed, interrupted or cancelled delivery's message again, in the same thread, as a new
+delivery. Bots never retry on their own: a turn may already have acted before it ended.
+
+```text
+icaro bot retry NAME DELIVERY
+```
+
+## `icaro bot rm`
+
+Delete a bot with its container, home layer, transcripts and workspace
+
+```text
+icaro bot rm NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro bot send`
+
+Send a bot a message. It goes to the bot's main thread, to a new task thread with --thread new, or to
+the open thread you name. "-" reads the message from stdin. The bot answers in a turn of that thread;
+messages that arrive while one runs are answered together in its next turn. With --wait, the command
+waits for the turn to end and prints the reply.
+
+```text
+icaro bot send NAME TEXT|- [--thread ID|new] [--title TEXT] [--wait] [flags]
+```
+
+```text
+      --json            print JSON
+      --thread string   thread to send to: a thread ID, or new for a new task thread (default: main)
+      --title string    title of the new thread (default: the message's first line)
+      --wait            wait for the bot's turn to end and print its reply
+```
+
+## `icaro bot show`
+
+Show a bot, with its instructions
+
+```text
+icaro bot show NAME [flags]
+```
+
+```text
+      --json   print JSON
+```
+
+## `icaro bot thread`
+
+Show a bot's thread with its last messages and how each delivery went (THREAD may be main)
+
+```text
+icaro bot thread NAME THREAD [flags]
+```
+
+```text
+      --json   print JSON
+```
+
+## `icaro bot threads`
+
+List a bot's threads, the main one first (closed ones with --all)
+
+```text
+icaro bot threads NAME [flags]
+```
+
+```text
+      --all    include closed threads
+      --json   print JSON
+```
+
 ## `icaro claude`
 
 Run claude in an isolated session for the current repository
@@ -594,13 +805,14 @@ icaro memory query [TEXT...] [flags]
 ```
 
 ```text
-      --agent string    filter by agent
-      --branch string   this branch plus project-wide memories
-      --kind strings    filter by kind (repeatable)
-      --limit int       maximum results (default 10)
-      --since string    only newer than a duration (24h) or RFC 3339 time
-      --source string   source prefix (e.g. internal/api/)
-      --status string   handoff status: pending | accepted
+      --agent string         filter by agent
+      --branch string        this branch plus project-wide memories
+      --include-superseded   also list memories a newer memory supersedes
+      --kind strings         filter by kind (repeatable)
+      --limit int            maximum results (default 10)
+      --since string         only newer than a duration (24h) or RFC 3339 time
+      --source string        source prefix (e.g. internal/api/)
+      --status string        handoff status: pending | accepted
 ```
 
 ## `icaro memory show`
@@ -1014,7 +1226,7 @@ icaro session list [flags]
 ```
 
 ```text
-      --kind string      agent | run
+      --kind string      agent | run | step | assist | bot
       --project string   filter by project name
       --status string    filter by status
 ```
@@ -1199,10 +1411,14 @@ icaro update [flags]
 
 Parses the Claude Code transcripts in every profile home (and, with
 --host-claude, your own ~/.claude, read-only) into per-day, per-model token
-counts. Each row names its source and confidence; rows whose transcript is
-gone come from saved snapshots (confidence "snapshot"). Costs come from a list-price
-table and are always estimates; unpriced models show no cost. Alerts fire when
-a day's estimated spend reaches usage.daily_limit_usd, in usage.timezone.
+counts, and adds the tokens workflow agent steps and assistant chats recorded
+in the database (their sessions' transcripts are skipped, so nothing counts
+twice). Each row names its source and confidence; rows whose transcript is
+gone come from saved snapshots (confidence "snapshot"). Transcript costs come
+from a list-price table matched to the model's own entry and are always
+estimates; unpriced models show no cost. Steps and chats show their CLI's cost
+figure only for profiles with inject. Alerts fire when a day's estimated spend
+reaches usage.daily_limit_usd, in usage.timezone.
 
 ```text
 icaro usage [flags]

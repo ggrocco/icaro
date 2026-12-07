@@ -126,16 +126,38 @@ type Summary struct {
 	// Terminal is the event that ended the turn, nil if the stream ended
 	// without one (the CLI died or was cancelled).
 	Terminal *Event
+	// Usage is the turn's token count: the CLI's own totals when it
+	// reported them (a KindUsage event), else the sum of the per-message
+	// usage the stream carried (PartialUsage), else nil.
+	Usage *Usage
+	// PartialUsage marks Usage as summed from the messages of a turn that
+	// ended without the CLI's totals (killed, timed out or cut short): a
+	// lower bound, with no cost figure.
+	PartialUsage bool
 }
 
 // ErrTooManyEvents reports a stream that exceeded MaxEvents.
 var ErrTooManyEvents = errors.New("the agent's event stream exceeded its limit")
 
+// messageUsage is implemented by parsers that total the usage of the
+// messages they saw, for a turn that ends without the CLI's own totals.
+type messageUsage interface {
+	messageUsage() *Usage
+}
+
 // Read parses r line by line and calls emit for every event, applying the
 // caps. It stops after the first terminal event, at MaxEvents, or at EOF.
-// Errors from r are returned; a malformed stream is not an error.
-func Read(r io.Reader, p Parser, emit func(Event)) (Summary, error) {
-	var sum Summary
+// Errors from r are returned; a malformed stream is not an error. The
+// summary's usage is the last KindUsage event's, or else what the parser
+// totalled from the messages (see Summary.Usage).
+func Read(r io.Reader, p Parser, emit func(Event)) (sum Summary, err error) {
+	defer func() {
+		if m, ok := p.(messageUsage); ok && sum.Usage == nil {
+			if u := m.messageUsage(); u != nil {
+				sum.Usage, sum.PartialUsage = u, true
+			}
+		}
+	}()
 	br := bufio.NewReaderSize(r, 64<<10)
 	text := 0
 	for {
@@ -162,6 +184,10 @@ func Read(r io.Reader, p Parser, emit func(Event)) (Summary, error) {
 					return sum, nil
 				}
 				sum.Events++
+				if ev.Kind == KindUsage && ev.Usage != nil {
+					u := *ev.Usage
+					sum.Usage = &u
+				}
 				emit(ev)
 				if ev.Terminal() {
 					sum.Terminal = &ev

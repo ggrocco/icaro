@@ -265,6 +265,40 @@ func TestHomeReadFollowsSymlinksInsideTheLayer(t *testing.T) {
 	}
 }
 
+// A bot's layer is agent-written and kept across restarts like a
+// session's, so its config files are read and written the same way.
+func TestBotFilesNeverLeaveTheLayer(t *testing.T) {
+	t.Parallel()
+	h := &Homes{Layout: paths.New(t.TempDir()), Mode: ModeCopy}
+	m, err := h.PrepareBot(context.Background(), "claude", "b_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := t.TempDir()
+	victim := filepath.Join(host, "bashrc")
+	if err := os.WriteFile(victim, []byte("export PATH\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, victim, filepath.Join(m.Dir, ".claude.json"))
+	before := hostFiles(t, host)
+	files := h.BotFiles("claude", "b_1")
+	if _, _, err := files.Read(".claude.json"); err == nil || !strings.HasPrefix(err.Error(), "bot home: ") {
+		t.Fatalf("a symlink out of the bot's layer must not be read: %v", err)
+	}
+	if err := files.Write(".claude.json", []byte("ours")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(m.Dir, ".claude.json")); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("the link must be replaced by a regular file: %v %v", fi, err)
+	}
+	if after := hostFiles(t, host); !sameFiles(before, after) {
+		t.Fatalf("a host file changed:\nbefore %v\nafter  %v", before, after)
+	}
+	if err := files.Write("../x", nil); err == nil {
+		t.Fatal("a path out of the layer is refused")
+	}
+}
+
 func mustSymlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {

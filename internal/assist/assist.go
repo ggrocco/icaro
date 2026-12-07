@@ -37,7 +37,7 @@ type Sessions interface {
 	Stop(ctx context.Context, id string) (*session.Session, error)
 	Remove(ctx context.Context, id string, keepWorktree bool) error
 	RunTurn(ctx context.Context, id string, req session.TurnRequest, out io.Writer) (session.TurnResult, error)
-	CancelTurn(ctx context.Context, id string) error
+	CancelTurn(ctx context.Context, id, turnID string) error
 }
 
 // Workflows is the part of the service layer the chat's tools use.
@@ -45,7 +45,7 @@ type Workflows interface {
 	ValidateWorkflow(ctx context.Context, yaml string) (*workflow.Spec, workflow.Issues, error)
 	ApplyWorkflow(ctx context.Context, yaml, actor string) (*service.WorkflowInfo, error)
 	GetWorkflow(ctx context.Context, name string) (*service.WorkflowInfo, error)
-	StartRun(ctx context.Context, name string, trigger map[string]any, actor string) (*service.RunInfo, error)
+	StartManualRun(ctx context.Context, req service.ManualRun) (*service.RunInfo, error)
 }
 
 // SecretValues lists secret values for redaction.
@@ -111,13 +111,19 @@ func (s *Service) Name() string { return "assistant" }
 
 // Run recovers from a restart, then serves until ctx ends: turns that
 // were in flight are interrupted and their leftover processes signalled,
-// and approvals they waited on are expired.
+// approvals they waited on are expired, and approved runs the restart
+// caught before they started are settled (settleApproved).
 func (s *Service) Run(ctx context.Context) error {
 	s.base = ctx
 	// Approvals first: once a turn reads as interrupted, no card it left
 	// can still be approved.
 	if _, err := s.o.Store.ExpireChatApprovals(ctx); err != nil {
 		s.o.Log.Error("assistant: expire approvals", "err", err)
+	}
+	if n, err := s.settleApproved(ctx); err != nil {
+		s.o.Log.Error("assistant: settle approved runs", "err", err)
+	} else if n > 0 {
+		s.o.Log.Info("assistant: settled approved runs a restart caught", "approvals", n)
 	}
 	n, err := s.o.Store.InterruptChatTurns(ctx, "the daemon restarted during this turn; retry it")
 	if err != nil {
@@ -152,7 +158,7 @@ func (s *Service) killLeftovers(ctx context.Context) {
 			continue
 		}
 		if sess, err := s.o.Sessions.Get(ctx, c.SessionID); err == nil && sess.Status == session.StatusRunning {
-			_ = s.o.Sessions.CancelTurn(ctx, c.SessionID)
+			_ = s.o.Sessions.CancelTurn(ctx, c.SessionID, "") // every turn: the daemon lost them
 		}
 	}
 }
@@ -209,15 +215,17 @@ type DraftInfo struct {
 
 // ApprovalInfo is a gated call.
 type ApprovalInfo struct {
-	ID        string          `json:"id"`
-	Tool      string          `json:"tool"`
-	Request   json.RawMessage `json:"request"`
-	Decision  string          `json:"decision,omitempty"`
-	Actor     string          `json:"actor,omitempty"`
-	Result    string          `json:"result,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
-	ExpiresAt time.Time       `json:"expires_at"`
-	DecidedAt *time.Time      `json:"decided_at,omitempty"`
+	ID       string          `json:"id"`
+	Tool     string          `json:"tool"`
+	Request  json.RawMessage `json:"request"`
+	Decision string          `json:"decision,omitempty"`
+	Actor    string          `json:"actor,omitempty"`
+	Result   string          `json:"result,omitempty"`
+	// Error is why an approved call produced no result.
+	Error     string     `json:"error,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	DecidedAt *time.Time `json:"decided_at,omitempty"`
 }
 
 // ChatDetail is a chat with its messages, draft and pending approvals.
@@ -355,7 +363,7 @@ func draftInfo(d *store.ChatDraft) *DraftInfo {
 
 func approvalInfo(a *store.ChatApproval) ApprovalInfo {
 	return ApprovalInfo{ID: a.ID, Tool: a.Tool, Request: json.RawMessage(a.Request), Decision: a.Decision, Actor: a.Actor, Result: a.Result,
-		CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, DecidedAt: a.DecidedAt}
+		Error: a.Error, CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, DecidedAt: a.DecidedAt}
 }
 
 // MaxMessage caps a user message.
