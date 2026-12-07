@@ -1,9 +1,11 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -635,6 +637,21 @@ func TestFillFailures(t *testing.T) {
 		e.idle().fill(ctx)
 		if _, err := e.m.Ensure(ctx, CreateRequest{RepoPath: e.repo, Name: "other"}); err == nil {
 			t.Fatal("ensure must report an unreadable session list")
+		}
+	})
+	t.Run("one read per kind", func(t *testing.T) {
+		t.Parallel()
+		e := newQuietEnv(t, 4)
+		e.sql(t, "ALTER TABLE sessions DROP COLUMN last_heartbeat")
+		var log bytes.Buffer
+		o := e.m.o
+		o.Log = slog.New(slog.NewTextHandler(&log, nil))
+		New(o).fill(ctx)
+		// Each kind's active count and queue come from one read, so an
+		// unreadable table fails that read once per kind and nothing else:
+		// no second read can fail on its own after the first succeeded.
+		if n := strings.Count(log.String(), "level=ERROR"); n != 3 || strings.Count(log.String(), `msg="list sessions"`) != 3 {
+			t.Fatalf("want one failed read per kind, got %d errors:\n%s", n, log.String())
 		}
 	})
 	t.Run("run loop", func(t *testing.T) {

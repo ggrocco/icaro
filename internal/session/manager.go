@@ -206,17 +206,23 @@ func (m *Manager) fill(ctx context.Context) {
 // AssistMaxActive is the cap on running assist sessions.
 func (m *Manager) AssistMaxActive() int { return max(m.o.Config.Assistant.MaxActive, 1) }
 
-// fillKind claims queued sessions of kind while below its cap.
+// fillKind claims queued sessions of kind while below its cap. The active
+// count and the queue come from one read, so they describe the same moment.
 func (m *Manager) fillKind(ctx context.Context, kind string, limit int) {
-	active, err := m.o.Store.CountSessions(ctx, kind, StatusRunning, StatusCreating)
+	rows, err := m.o.Store.ListSessions(ctx, store.SessionFilter{Kind: kind,
+		Statuses: []string{StatusQueued, StatusRunning, StatusCreating}})
 	if err != nil {
-		m.o.Log.Error("count sessions", "err", err)
+		m.o.Log.Error("list sessions", "kind", kind, "err", err)
 		return
 	}
-	queued, err := m.o.Store.ListSessions(ctx, store.SessionFilter{Kind: kind, Statuses: []string{StatusQueued}})
-	if err != nil {
-		m.o.Log.Error("list queued", "err", err)
-		return
+	active := 0
+	var queued []*store.SessionRow
+	for _, row := range rows {
+		if row.Status == StatusQueued {
+			queued = append(queued, row)
+		} else {
+			active++
+		}
 	}
 	for _, row := range queued {
 		if active >= limit {
