@@ -14,6 +14,7 @@ package creds
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,6 +26,7 @@ import (
 
 	"icaro/internal/container"
 	"icaro/internal/paths"
+	"icaro/internal/safefile"
 )
 
 // Modes.
@@ -153,39 +155,124 @@ func layerOf(dir string) string {
 	return filepath.Join(dir, "home")
 }
 
+// maxHomeFileSize caps a home file Ícaro reads to configure an agent.
+// Claude Code keeps every project's history in .claude.json, so it is
+// generous.
+const maxHomeFileSize = 64 << 20
+
 // Read returns a home file as the session sees it (its layer, then the seed).
+//
+// Both layers are written by the agent's own CLI (the seed by `icaro
+// login`), and a session layer persists across restarts, so a file is
+// read on the host through safefile: a symlink out of its layer, a FIFO, a
+// device or an oversized file is an error, never followed, waited on or
+// read through.
 func (h *Homes) Read(profile, sessionID, rel string) ([]byte, bool, error) {
-	return readLayer(h.writable(profile, sessionID), h.SeedDir(profile), rel)
+	return readLayer("session home", h.writable(profile, sessionID), h.SeedDir(profile), rel)
 }
 
-func readLayer(layer, seed, rel string) ([]byte, bool, error) {
-	for _, base := range []string{layer, seed} {
-		b, err := os.ReadFile(filepath.Join(base, rel))
+// readLayer returns rel as a home layer over seed shows it: the layer's
+// copy, else the seed's. name labels the layer in errors.
+func readLayer(name, layer, seed, rel string) ([]byte, bool, error) {
+	layers := []struct{ name, dir string }{{name, layer}, {"profile seed", seed}}
+	for _, l := range layers {
+		b, err := readIn(l.dir, rel)
 		if err == nil {
 			return b, true, nil
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, false, err
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, false, fmt.Errorf("%s: %w", l.name, err)
 		}
 	}
 	return nil, false, nil
 }
 
-// Write writes a file into the session's layer only; the seed is never
-// touched by a session. Call it after Prepare.
-func (h *Homes) Write(profile, sessionID, rel string, data []byte) error {
-	return writeLayer(h.writable(profile, sessionID), rel, data)
+// readIn reads rel from one layer. Where the session deleted a file or
+// directory of the seed, the overlay left a whiteout on the way to rel:
+// that reads as absent, so the seed's copy is used, as in a new session,
+// and Write puts the file back in the layer.
+func readIn(dir, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	b, err := safefile.ReadFile(root, rel, maxHomeFileSize)
+	if err != nil && whiteoutOn(root, rel) != "" {
+		return nil, fs.ErrNotExist
+	}
+	return b, err
 }
 
-func writeLayer(layer, rel string, data []byte) error {
+// whiteoutOn returns the first overlay whiteout on the way to rel in root,
+// rel included, or "".
+func whiteoutOn(root *os.Root, rel string) string {
+	p := ""
+	for _, part := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		p = filepath.Join(p, part)
+		fi, err := root.Lstat(p)
+		if err != nil {
+			return ""
+		}
+		if isWhiteout(fi) {
+			return p
+		}
+	}
+	return ""
+}
+
+// Write writes a file into the session's layer only; the seed is never
+// touched by a session. Call it after Prepare.
+//
+// It never writes through what the agent left at rel: the data goes to a
+// new file inside the layer, opened through an os.Root, which is then
+// renamed over rel, replacing a symlink, FIFO or whiteout there rather
+// than following it. A directory on the way that leads out of the layer
+// is refused.
+func (h *Homes) Write(profile, sessionID, rel string, data []byte) error {
+	return writeLayer("session home", h.writable(profile, sessionID), rel, data)
+}
+
+// writeLayer writes rel into a home layer only, as Write does; name labels
+// the layer in errors.
+func writeLayer(name, layer, rel string, data []byte) error {
 	if strings.Contains(rel, "..") || filepath.IsAbs(rel) {
 		return fmt.Errorf("invalid home path %q", rel)
 	}
-	p := filepath.Join(layer, rel)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := writeIn(layer, rel, data); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+func writeIn(dir, rel string, data []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o600)
+	defer func() { _ = root.Close() }()
+	// A directory the session deleted from the seed is a whiteout. A
+	// directory in its place lets the seed's show through again, which is
+	// what Read assumed. If the whiteout stays, MkdirAll fails on it.
+	if w := whiteoutOn(root, filepath.Dir(rel)); w != "" {
+		_ = root.Remove(w)
+	}
+	if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+		return err
+	}
+	tmp := rel + ".icaro-" + rand.Text()
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = root.Rename(tmp, rel)
+	}
+	if err != nil {
+		_ = root.Remove(tmp)
+	}
+	return err
 }
 
 // Release removes a session's layer (and overlay volume).

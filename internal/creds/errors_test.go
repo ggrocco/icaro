@@ -200,6 +200,17 @@ func TestHomeErrors(t *testing.T) {
 	if _, ok, err := rw.Read("claude", "S", "absent"); ok || err != nil {
 		t.Fatalf("absent file: %v %v", ok, err)
 	}
+	// The layer is missing (Write before Prepare), or the file the data
+	// goes to first cannot be created.
+	if err := rw.Write("claude", "missing", "x", nil); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("write before Prepare: %v", err)
+	}
+	if _, ok, err := rw.Read("claude", "missing", "x"); ok || err != nil {
+		t.Fatalf("read before Prepare falls through to the seed: %v %v", ok, err)
+	}
+	if err := rw.Write("claude", "S", strings.Repeat("n", 250), nil); err == nil || !strings.HasPrefix(err.Error(), "session home: ") {
+		t.Fatalf("a name too long for the temporary file: %v", err)
+	}
 }
 
 // TestCopyTree: symlinks stay links, special files are skipped, and copy

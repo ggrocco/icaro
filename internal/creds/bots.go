@@ -80,8 +80,14 @@ func (h *Homes) BotFiles(profile, botID string) HomeFiles {
 
 type layerFiles struct{ layer, seed string }
 
-func (f layerFiles) Read(rel string) ([]byte, bool, error) { return readLayer(f.layer, f.seed, rel) }
-func (f layerFiles) Write(rel string, data []byte) error   { return writeLayer(f.layer, rel, data) }
+// A bot's layer is written by its agent as a session's is, so it is read
+// and written as Homes.Read and Homes.Write do.
+func (f layerFiles) Read(rel string) ([]byte, bool, error) {
+	return readLayer("bot home", f.layer, f.seed, rel)
+}
+func (f layerFiles) Write(rel string, data []byte) error {
+	return writeLayer("bot home", f.layer, rel, data)
+}
 
 // BotHomeIsCopy reports whether a bot's layer is a copy of the seed
 // rather than an overlay over it.
