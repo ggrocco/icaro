@@ -199,3 +199,32 @@ This keeps cron persistence, webhook verification and dedup, approvals before an
 1. **Parallel threads, from v1.** A bot holds several threads, each its own CLI conversation. Up to `bots.max_threads` run at once, and within a thread, one turn at a time (see "Threads").
 2. **Queued deliveries are cancelled, not reordered.** A person cancels one and sends it again.
 3. **Transcript matching goes into spike S16.** S16 also tries OpenBot's trick of matching an interrupted turn against the CLI's transcript by a client message id. If it holds for both CLIs, a later change may mark such a delivery `completed`. Until then, it is `interrupted`.
+
+## Amendment: the bot tools as built
+
+Building `list_bots`, `send_message` and `interrupt` settled what "the caller's current delivery" means when every turn of a bot runs in one container, and what a chain does when a request ends without an answer.
+
+- **A turn names itself, and is trusted no more than the bot's least trusted work.**
+  - Each turn runs with `ICARO_TURN` set to its id. `icaro mcp` sends it as the `X-Icaro-Turn` header, reading it from its parent processes when the agent CLI clears the environment of its MCP servers.
+  - Any process in the bot's container can send any turn id, so the header is a hint, never an identity. The daemon takes it only when it names one of the bot's running turns.
+  - The call's input origin, which memory records as `input_origin` ([ADR 0051](0051-bots.md)), is `person` only when every delivery the bot is running came from a person. Otherwise it is an untrusted origin among them, the named turn's first. A turn that serves a person while another serves a webhook therefore writes memories marked `untrusted_input`.
+  - A call that names no running turn counts as the bot itself (`bot:<id>`, untrusted). `send_message` and `interrupt` refuse it.
+- **Lineage.** A message's parent is the delivery that named the caller's turn, and its root is that delivery's root. Its depth is one more than the deepest delivery of the turn.
+  - Over `bots.max_delegation_depth`, the send is refused.
+  - The per-root budget counts every delivery with that root, under a row lock on the root, so concurrent sends in one chain are counted one after another.
+  - A paused or archived callee is refused, since a paused bot's queue would hold the chain.
+- **One thread per chain and caller.** The callee's thread carries the key `bot:<caller>/<root>`. Once that thread closes, the key opens a new one.
+- **Every end is answered, in the transaction that ends it.**
+  - A delegated delivery can end in several ways: completed, failed, cancelled by a person or by `interrupt`, interrupted by a restart, closed with its thread, or ended by archiving or deleting its bot. In each case the daemon posts a new message to the caller's thread that asked, and wakes the caller. The message is the callee's reply when there is one, otherwise how the delivery ended.
+  - Deliveries of one callee from one caller thread that ran as one turn get one answer.
+  - An answer has `reply_to` set to the request and origin `bot:<callee>`, and is never answered in turn.
+  - It keeps the request's depth, so it does not deepen the chain. It counts against the budget but is never refused by it, so no chain waits for an answer that was not posted.
+  - A caller thread that has closed, or an archived caller, gets no answer.
+  - Archiving a bot now cancels its queued deliveries, which answers the chains waiting on them.
+- **An empty reply fails only a request.** An answer that ends with no reply completes.
+- **Retry keeps an answer an answer.** It keeps the message's origin and `reply_to`. A bot's message also keeps that bot's name as its actor.
+- **Attachments.**
+  - At most 10 files, 16 MiB each and 32 MiB together, with distinct base names and no control characters.
+  - They are read and written through `os.Root` and copied before the message is posted. If the post is refused, they are removed again.
+  - The prompt lists them inside the untrusted-data envelope, since their names come from the caller.
+- **A bot's MCP server is its own.** It serves the memory tools in the scope `bot:<id>` and the three bot tools. It has none of a coding session's other tools, such as the vault's. On a microVM profile, the relay serves the same server ([ADR 0048](0048-microvm-runtime.md)).

@@ -192,16 +192,36 @@ type BotPost struct {
 	Thread   *BotThread
 	Message  *BotMessage
 	Delivery *BotDelivery
+	// MaxPerRoot, when > 0, bounds the deliveries of Delivery's chain
+	// (its RootDeliveryID), this one included.
+	MaxPerRoot int
 }
 
 // PostBotMessage stores a message and its queued delivery in one
-// transaction, opening p.Thread first when it is new. A closed thread, or
-// a thread of another bot, is ErrConflict; a key an open thread holds is
-// ErrConflict too.
+// transaction, opening p.Thread first when it is new. A new thread with a
+// key continues the bot's open thread with that key instead, when there
+// is one, and p.Thread becomes it. A closed thread, or a thread of
+// another bot, is ErrConflict. The delivery keeps an id it was given. A
+// post past p.MaxPerRoot is ErrBotRootBudget and stores nothing.
 func (s *Store) PostBotMessage(ctx context.Context, p BotPost) error {
 	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		t := p.Thread
+		t, d := p.Thread, p.Delivery
+		if p.MaxPerRoot > 0 && d.RootDeliveryID != "" {
+			if err := s.rootBudget(ctx, tx, d.RootDeliveryID, p.MaxPerRoot); err != nil {
+				return err
+			}
+		}
+		if t.ID == "" && t.Key != "" {
+			open, err := scanBotThread(tx.QueryRowContext(ctx, s.rebind(`SELECT `+botThreadCols+` FROM bot_threads WHERE bot_id = ? AND thread_key = ? AND status = ?`),
+				t.BotID, t.Key, BotThreadOpen))
+			switch {
+			case err == nil:
+				*t = *open
+			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+		}
 		if t.ID == "" {
 			if err := s.insertBotThread(ctx, tx, t, now); err != nil {
 				return err
@@ -217,11 +237,13 @@ func (s *Store) PostBotMessage(ctx context.Context, p BotPost) error {
 			}
 			t.LastActivityAt = now
 		}
-		m, d := p.Message, p.Delivery
+		m := p.Message
 		if err := s.insertBotMessage(ctx, tx, m, t, now); err != nil {
 			return err
 		}
-		d.ID = "d_" + strings.ToLower(NewID())
+		if d.ID == "" {
+			d.ID = NewBotDeliveryID()
+		}
 		d.MessageID, d.BotID, d.ThreadID, d.Status, d.CreatedAt = m.ID, m.BotID, t.ID, DeliveryQueued, now
 		if d.RootDeliveryID == "" {
 			d.RootDeliveryID = d.ID
@@ -470,19 +492,24 @@ type BotTurnEnd struct {
 }
 
 // FinishBotTurn records how a turn ended, in one transaction: the reply,
-// the deliveries still starting or running, and the thread's conversation
-// and activity. It returns ErrConflict, storing nothing, when no delivery
-// of the turn was still active.
+// the deliveries still starting or running, the thread's conversation and
+// activity, and an answer to each caller of a delegated delivery among
+// them. It returns ErrConflict, storing nothing, when no delivery of the
+// turn was still active.
 func (s *Store) FinishBotTurn(ctx context.Context, e BotTurnEnd) error {
 	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		replyID := ""
+		ended, err := s.delegatedIn(ctx, tx, `d.turn_id = ? AND d.status IN (?, ?)`, e.TurnID, DeliveryStarting, DeliveryRunning)
+		if err != nil {
+			return err
+		}
+		replyID, answer := "", botAnswer{status: e.Status, err: e.Error}
 		if e.Reply != nil {
 			e.Reply.Role = BotMessageReply
 			if err := s.insertBotMessage(ctx, tx, e.Reply, &BotThread{ID: e.ThreadID, BotID: e.Reply.BotID}, now); err != nil {
 				return err
 			}
-			replyID = e.Reply.ID
+			replyID, answer.reply = e.Reply.ID, e.Reply.Body
 		}
 		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, reply_message_id = ?, finished_at = ?
 			WHERE turn_id = ? AND status IN (?, ?)`), e.Status, e.Error, replyID, ts(now), e.TurnID, DeliveryStarting, DeliveryRunning)
@@ -497,8 +524,10 @@ func (s *Store) FinishBotTurn(ctx context.Context, e BotTurnEnd) error {
 			q += `, conversation_id = ?`
 			args = append(args, e.ConversationID)
 		}
-		_, err = tx.ExecContext(ctx, s.rebind(q+` WHERE id = ?`), append(args, e.ThreadID)...)
-		return err
+		if _, err := tx.ExecContext(ctx, s.rebind(q+` WHERE id = ?`), append(args, e.ThreadID)...); err != nil {
+			return err
+		}
+		return s.answerCallers(ctx, tx, ended, answer, now)
 	})
 }
 
@@ -514,42 +543,58 @@ func (s *Store) LastBotTurnEnding(ctx context.Context, threadID string) (*BotDel
 	return d, err
 }
 
-// CancelQueuedBotDelivery moves a queued delivery to cancelled. A delivery
-// in another status is ErrConflict; a missing one ErrNotFound.
+// CancelQueuedBotDelivery moves a queued delivery to cancelled, answering
+// its caller when it was delegated. A delivery in another status is
+// ErrConflict; a missing one ErrNotFound.
 func (s *Store) CancelQueuedBotDelivery(ctx context.Context, id, reason string) error {
-	res, err := s.exec(ctx, `UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status = ?`,
-		DeliveryCancelled, reason, ts(Now()), id, DeliveryQueued)
-	if err != nil {
-		return err
+	now := Now()
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		ended, err := s.delegatedIn(ctx, tx, `d.id = ? AND d.status = ?`, id, DeliveryQueued)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status = ?`),
+			DeliveryCancelled, reason, ts(now), id, DeliveryQueued)
+		if err := wrote(res, err); err != nil {
+			return err
+		}
+		return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now)
+	})
+	if errors.Is(err, ErrNotFound) {
+		if _, gerr := s.GetBotDelivery(ctx, id); gerr != nil {
+			return gerr
+		}
+		return ErrConflict
 	}
-	return s.deliveryChanged(ctx, res, id)
-}
-
-func (s *Store) deliveryChanged(ctx context.Context, res sql.Result, id string) error {
-	n, err := res.RowsAffected()
-	if err != nil || n > 0 {
-		return err
-	}
-	if _, err := s.GetBotDelivery(ctx, id); err != nil {
-		return err
-	}
-	return ErrConflict
+	return err
 }
 
 // InterruptBotDeliveries marks every starting or running delivery
-// interrupted: run at startup, when no turn can still be running.
+// interrupted, answering the callers of delegated ones: run at startup,
+// when no turn can still be running.
 func (s *Store) InterruptBotDeliveries(ctx context.Context, reason string) (int, error) {
-	res, err := s.exec(ctx, `UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE status IN (?, ?)`,
-		DeliveryInterrupted, reason, ts(Now()), DeliveryStarting, DeliveryRunning)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
+	now, n := Now(), int64(0)
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		ended, err := s.delegatedIn(ctx, tx, `d.status IN (?, ?)`, DeliveryStarting, DeliveryRunning)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE status IN (?, ?)`),
+			DeliveryInterrupted, reason, ts(now), DeliveryStarting, DeliveryRunning)
+		if err != nil {
+			return err
+		}
+		if n, err = res.RowsAffected(); err != nil {
+			return err
+		}
+		return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryInterrupted, err: reason}, now)
+	})
 	return int(n), err
 }
 
 // CloseBotThread closes an open task thread and cancels its queued
-// deliveries, in one transaction. The main thread never closes: closing
+// deliveries, answering the callers of delegated ones, in one
+// transaction. The main thread never closes: closing
 // it, or a closed thread, is ErrConflict.
 func (s *Store) CloseBotThread(ctx context.Context, id, reason string) error {
 	now := Now()
@@ -565,9 +610,15 @@ func (s *Store) CloseBotThread(ctx context.Context, id, reason string) error {
 			}
 			return err
 		}
-		_, err = tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE thread_id = ? AND status = ?`),
-			DeliveryCancelled, reason, ts(now), id, DeliveryQueued)
-		return err
+		ended, err := s.delegatedIn(ctx, tx, `d.thread_id = ? AND d.status = ?`, id, DeliveryQueued)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE thread_id = ? AND status = ?`),
+			DeliveryCancelled, reason, ts(now), id, DeliveryQueued); err != nil {
+			return err
+		}
+		return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now)
 	})
 }
 

@@ -68,9 +68,10 @@ func TestBotInbox(t *testing.T) {
 		if _, err := s.OpenBotThreadByKey(ctx, b.ID, "wf/none"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("missing key: %v", err)
 		}
+		// A new thread with an open thread's key continues that thread.
 		dup := &BotThread{BotID: b.ID, Kind: BotThreadTask, Key: "wf/invoices"}
-		if err := s.PostBotMessage(ctx, BotPost{Thread: dup, Message: &BotMessage{BotID: b.ID, Role: BotMessageIn, Body: "x", OriginKind: "person"}, Delivery: &BotDelivery{}}); !errors.Is(err, ErrConflict) {
-			t.Fatalf("an open thread's key is taken: %v", err)
+		if d := post(t, s, dup, "more task work", "person", ""); dup.ID != task.ID || d.ThreadID != task.ID || dup.Title != "Invoices" {
+			t.Fatalf("an open thread's key continues it: %+v %+v", dup, d)
 		}
 		other := &BotRow{Name: "support", Profile: "claude"}
 		if err := s.CreateBot(ctx, other); err != nil {
@@ -103,7 +104,7 @@ func TestBotInbox(t *testing.T) {
 		}
 		// The main thread has a turn, so the next claim is the task thread's.
 		c2, err := s.ClaimBotTurn(ctx, b.ID, lim)
-		if err != nil || c2 == nil || c2.TurnID != d5.ID || c2.Thread.ID != task.ID {
+		if err != nil || c2 == nil || c2.TurnID != d5.ID || c2.Thread.ID != task.ID || len(c2.Deliveries) != 2 {
 			t.Fatalf("second thread: %+v %v", c2, err)
 		}
 		// Both threads run a turn: the bot's limit holds.
@@ -192,7 +193,7 @@ func TestBotInbox(t *testing.T) {
 
 		// A restart interrupts what was claimed; the next turn sees it.
 		n, err := s.InterruptBotDeliveries(ctx, "restarted")
-		if err != nil || n != 2 {
+		if err != nil || n != 3 {
 			t.Fatalf("interrupted %d: %v", n, err)
 		}
 		if end, err := s.LastBotTurnEnding(ctx, main.ID); err != nil || end.Status != DeliveryInterrupted || end.Error != "restarted" {
@@ -236,7 +237,7 @@ func TestBotInbox(t *testing.T) {
 		if err != nil || len(queued) != 1 || queued[0].ID != q3.ID {
 			t.Fatalf("filtered deliveries: %+v %v", queued, err)
 		}
-		if all, err := s.ListBotDeliveries(ctx, BotDeliveryFilter{ThreadID: task.ID}); err != nil || len(all) != 1 {
+		if all, err := s.ListBotDeliveries(ctx, BotDeliveryFilter{ThreadID: task.ID}); err != nil || len(all) != 2 {
 			t.Fatalf("thread deliveries: %+v %v", all, err)
 		}
 

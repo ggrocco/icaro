@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"icaro/internal/config"
 	"icaro/internal/creds"
 	"icaro/internal/logs"
+	"icaro/internal/mcp"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -180,7 +182,10 @@ func (t *Turns) run(ctx context.Context, turn Turn, lg *turnLog) Outcome {
 	if err != nil {
 		return fail("bot %s: %v", bot.Name, err)
 	}
-	req := session.TurnRequest{ID: turn.ID, Cmd: cmd, Env: agent.ChatEnv(), Stdin: []byte(Prompt(turn))}
+	// The turn is named to the bot's MCP bridge, which sends it with
+	// each call (mcp.HeaderTurn).
+	env := append(slices.Clone(agent.ChatEnv()), mcp.TurnEnv+"="+turn.ID)
+	req := session.TurnRequest{ID: turn.ID, Cmd: cmd, Env: env, Stdin: []byte(Prompt(turn))}
 	// An idle stop that races the turn refuses it; the next ensure waits
 	// for the stop and starts the container again.
 	started := false

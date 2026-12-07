@@ -44,4 +44,24 @@ func TestChownForContainer(t *testing.T) {
 	if owner() != uid {
 		t.Fatalf("owner %d, want %d", owner(), uid)
 	}
+
+	// The same through a root, for a workspace a running bot may change.
+	if err := os.Chown(file, before, before); err != nil && os.Getuid() == 0 {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	daemonUID = func() int { return 1000 }
+	m.chownInRoot(root, "f")
+	if os.Getuid() == 0 && owner() != before {
+		t.Fatal("a non-root daemon changed ownership in a root")
+	}
+	daemonUID = func() int { return 0 }
+	m.chownInRoot(root, "f", "missing")
+	if owner() != uid {
+		t.Fatalf("owner in a root %d, want %d", owner(), uid)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,10 @@ func TestTurnCompletes(t *testing.T) {
 	cmd := strings.Join(req.Cmd, " ")
 	if req.ID != "D1" || string(req.Stdin) != "hello" || !strings.Contains(cmd, "--permission-mode bypassPermissions --session-id ") {
 		t.Fatalf("%+v %s", req, cmd)
+	}
+	// The turn is named to the bot's MCP bridge.
+	if !slices.Contains(req.Env, "ICARO_TURN=D1") || !slices.Contains(req.Env, "MCP_TOOL_TIMEOUT=1800000") {
+		t.Fatalf("env %v", req.Env)
 	}
 	en := e.entries(t, "D1")
 	if en[0].Type != "event" || en[len(en)-1].Type != "end" || en[len(en)-1].End.Status != TurnCompleted {

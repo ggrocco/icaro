@@ -58,10 +58,12 @@ func (m *Manager) sessionToken(ctx context.Context, row *store.SessionRow, provi
 }
 
 // relayMCP reports whether a session reaches its MCP server over the
-// egress relay instead of a Unix socket: an agent session with memory on
-// a microVM runtime, where a socket cannot cross virtiofs (ADR 0048).
+// egress relay instead of a Unix socket: an agent session with memory, or
+// a bot session with its tools, on a microVM runtime, where a socket
+// cannot cross virtiofs (ADR 0048, ADR 0051).
 func (m *Manager) relayMCP(row *store.SessionRow) bool {
-	return row.Kind == KindAgent && m.o.Memory != nil && container.IsMicroVM(m.o.Config.Profiles[row.Profile].Runtime)
+	served := row.Kind == KindAgent && m.o.Memory != nil || row.Kind == KindBot && m.o.Bots != nil
+	return served && container.IsMicroVM(m.o.Config.Profiles[row.Profile].Runtime)
 }
 
 // mcpTokenFile is the host path of a relay session's token, mounted at
@@ -79,9 +81,11 @@ func (m *Manager) MCPIdentity(ctx context.Context, id string) (Identity, error) 
 	if !m.relayMCP(row) {
 		return Identity{}, invalid("session %s does not reach its MCP server over the relay", id)
 	}
-	proj, err := m.o.Store.GetProject(ctx, row.ProjectID)
-	if err != nil {
-		return Identity{}, fmt.Errorf("project: %w", err)
+	var proj *store.Project
+	if row.Kind != KindBot {
+		if proj, err = m.o.Store.GetProject(ctx, row.ProjectID); err != nil {
+			return Identity{}, fmt.Errorf("project: %w", err)
+		}
 	}
 	agent, _ := creds.LookupAgent(m.o.Config.Profiles[row.Profile].Agent)
 	return m.identity(row, proj, agent.Name), nil

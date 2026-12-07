@@ -42,7 +42,25 @@ type Caller struct {
 	Principal string
 	// Scope is the API token scope: read | write | admin.
 	Scope string
+	// Bot is the bot a bot session runs (ADR 0051); empty elsewhere.
+	Bot string
+	// Turn is the turn a bot session's request names (HeaderTurn). The
+	// container sets it, so it says which of the bot's turns a call
+	// belongs to and nothing more: the server checks it against the bot's
+	// running turns and derives the authority from them.
+	Turn string
+	// Input is the origin of the input the caller acts on (ADR 0052):
+	// person, bot:<id> or workflow:<run>/<step>. A bot's server sets it
+	// per request; it is empty outside bots.
+	Input string
 }
+
+// HeaderTurn carries the bot turn a request comes from: `icaro mcp`
+// copies TurnEnv, which every turn's processes carry, into it.
+const HeaderTurn = "X-Icaro-Turn"
+
+// TurnEnv names a bot turn in the environment of the processes it starts.
+const TurnEnv = "ICARO_TURN"
 
 type callerKey struct{}
 

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -44,13 +46,15 @@ func newMCPCmd(opts *cli.Options) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				turnHeader(b.Header)
 				return runBridge(ctx, b)
 			}
 			if socket != "" {
 				if _, err := os.Stat(socket); err != nil {
 					return fmt.Errorf("mcp socket: %w", err)
 				}
-				b := &mcp.Bridge{Client: unixClient(socket), URL: "http://icaro/mcp"}
+				b := &mcp.Bridge{Client: unixClient(socket), URL: "http://icaro/mcp", Header: http.Header{}}
+				turnHeader(b.Header)
 				return runBridge(ctx, b)
 			}
 			header := http.Header{}
@@ -106,6 +110,58 @@ func relayBridge(url, file string) (*mcp.Bridge, error) {
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+token)
 	return &mcp.Bridge{Client: &http.Client{Transport: &http.Transport{Proxy: nil}}, URL: url, Header: h}, nil
+}
+
+// turnRe is the shape of a turn id.
+var turnRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// turnHeader sets mcp.HeaderTurn on h to the bot turn this bridge runs
+// under, when it runs under one: ICARO_TURN, or, when the agent CLI did
+// not pass its environment on to its MCP servers, that of the nearest
+// ancestor process that has it. It names the turn and nothing more: the
+// daemon checks it against the bot's running turns.
+func turnHeader(h http.Header) {
+	t := os.Getenv(mcp.TurnEnv)
+	if t == "" {
+		t = ancestorEnv(host.proc, os.Getppid(), mcp.TurnEnv)
+	}
+	if turnRe.MatchString(t) {
+		h.Set(mcp.HeaderTurn, t)
+	}
+}
+
+// ancestorEnv returns key from the environment of process pid or, failing
+// that, of its nearest ancestor that has it, reading the process
+// filesystem at proc (Linux). It gives up after 32 generations, at pid 1,
+// and at anything it cannot read.
+func ancestorEnv(proc string, pid int, key string) string {
+	for range 32 {
+		if pid <= 1 {
+			return ""
+		}
+		dir := filepath.Join(proc, strconv.Itoa(pid))
+		if env, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil { //nolint:gosec // the process filesystem
+			for _, kv := range strings.Split(string(env), "\x00") {
+				if v, ok := strings.CutPrefix(kv, key+"="); ok {
+					return v
+				}
+			}
+		}
+		stat, err := os.ReadFile(filepath.Join(dir, "stat")) //nolint:gosec // the process filesystem
+		if err != nil {
+			return ""
+		}
+		// pid (comm) state ppid ...; comm may hold spaces and parentheses.
+		i := strings.LastIndexByte(string(stat), ')')
+		fields := strings.Fields(string(stat)[i+1:])
+		if i < 0 || len(fields) < 2 {
+			return ""
+		}
+		if pid, err = strconv.Atoi(fields[1]); err != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 // runBridge serves stdin/stdout; stdout carries only JSON-RPC.

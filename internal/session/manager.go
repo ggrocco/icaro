@@ -70,6 +70,8 @@ type Options struct {
 	Images  ImageResolver
 	Preview PreviewHook    // optional
 	Memory  MemoryAttacher // optional
+	// Bots serves bot sessions' MCP tools (optional).
+	Bots BotAttacher
 	// Assist serves the assistant's tools to assist sessions, and
 	// AssistPreamble is their system prompt (both optional).
 	Assist         AssistAttacher
@@ -139,6 +141,9 @@ func (m *Manager) SetPreviewHook(h PreviewHook) { m.o.Preview = h }
 
 // SetMemoryAttacher attaches the memory facet. Call before Run.
 func (m *Manager) SetMemoryAttacher(a MemoryAttacher) { m.o.Memory = a }
+
+// SetBotAttacher attaches bot sessions' MCP tools. Call before Run.
+func (m *Manager) SetBotAttacher(a BotAttacher) { m.o.Bots = a }
 
 // SetAssist attaches the assistant's tools and system prompt. Call before
 // Run.
@@ -500,11 +505,11 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		withMCP, preamble := m.o.Memory != nil, cfg.Memory.Preamble
 		switch row.Kind {
 		case KindBot:
-			// The bot's own layer, kept across stops (ADR 0051). Its MCP
-			// tools come with ADR 0052's bot tools.
+			// The bot's own layer, kept across stops (ADR 0051), and its
+			// own MCP tools: memory in its scope and the bot tools.
 			home, err = m.o.Homes.PrepareBot(ctx, row.Profile, row.BotID)
 			files, layerDir = m.o.Homes.BotFiles(row.Profile, row.BotID), m.o.Homes.BotHome(row.BotID)
-			withMCP, preamble = false, botPreamble(bot)
+			withMCP, preamble = m.o.Bots != nil, botPreamble(bot, m.o.Bots != nil)
 		default:
 			home, err = m.o.Homes.Prepare(ctx, row.Profile, row.ID)
 			files = m.o.Homes.SessionFiles(row.Profile, row.ID)
@@ -622,7 +627,8 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 }
 
 // serveMCP serves a session's MCP socket: memory for an agent session,
-// the assistant's tools for an assist session. It returns a nil stop when
+// the assistant's tools for an assist session, and a bot's memory and
+// bot tools for a bot session. It returns a nil stop when
 // the kind's facet is not wired.
 func (m *Manager) serveMCP(ctx context.Context, row *store.SessionRow, proj *store.Project, agent string) (func(), error) {
 	if m.relayMCP(row) {
@@ -636,6 +642,8 @@ func (m *Manager) serveMCP(ctx context.Context, row *store.SessionRow, proj *sto
 		stop, err = m.o.Memory.ServeSession(ctx, m.identity(row, proj, agent), sock)
 	case row.Kind == KindAssist && m.o.Assist != nil:
 		stop, err = m.o.Assist.ServeAssist(ctx, m.identity(row, proj, agent), sock)
+	case row.Kind == KindBot && m.o.Bots != nil:
+		stop, err = m.o.Bots.ServeBot(ctx, m.identity(row, proj, agent), sock)
 	default:
 		return nil, nil
 	}
@@ -658,7 +666,7 @@ func MemorySocketPath(l paths.Layout, sessionID string) string {
 }
 
 func (m *Manager) identity(row *store.SessionRow, proj *store.Project, agent string) Identity {
-	id := Identity{SessionID: row.ID, Branch: row.Branch, Agent: agent}
+	id := Identity{SessionID: row.ID, Branch: row.Branch, Agent: agent, BotID: row.BotID}
 	if proj != nil {
 		id.ProjectID = proj.ID
 	}
