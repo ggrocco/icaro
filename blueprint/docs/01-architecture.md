@@ -90,7 +90,7 @@ Tables (the migrations in `internal/store/migrations/{sqlite,postgres}` are the 
 - The store is a `database/sql` repository, not a goroutine with a command channel. On SQLite (WAL, `busy_timeout`, foreign keys enabled) the pool is limited to one connection, so SQLite's single writer is serialized by `database/sql`; on Postgres it is a pool of up to 10 connections. Writes that can race are therefore made safe in SQL, not by ownership: claims and status changes are compare-and-set updates (`... WHERE status IN (...)`, e.g. claiming a queued run or session, or a stop winning over a start in flight), and multi-row changes run in a transaction.
 - Bulky logs in append-only files with an index in the database, secret-redacted as they are written; do not store megabytes of stdout as a single SQL cell.
 - Runs are queued in the database and claimed transactionally, so a restart never loses or double-starts one.
-- **`sessions` is the parent row** ([ADR 0006](adr/0006-session-persistence-recovery.md)): `id`, `project_id`, `profile`, `worktree_path`, `container_id`, `preview_instance_id`, `status`, `created_at`, `updated_at`, optional `last_heartbeat`. `status` ∈ `creating | running | queued | stopped | orphaned | error`. `preview_instances.session_id`, `runs.session_id`, `step_runs.session_id` and `chats.session_id` hold a session id but have **no foreign key**: SQLite cannot add a constraint to an existing column without rebuilding the table, and rebuilding `runs` inside a migration transaction (where foreign keys cannot be switched off) would cascade-delete its `step_runs` and `log_chunks`; run history must also outlive a removed session. The session manager keeps the references tidy instead (removing a session removes its preview; `session_repos`, created with the session, does cascade).
+- **`sessions` is the parent row** ([ADR 0006](adr/0006-session-persistence-recovery.md)): `id`, `project_id`, `profile`, `worktree_path`, `container_id`, `preview_instance_id`, `status`, `created_at`, `updated_at`, optional `last_heartbeat`. `status` ∈ `creating | running | queued | stopped | orphaned | error`. `preview_instances.session_id`, `runs.session_id`, `step_runs.session_id` and `chats.session_id` hold a session id but have **no foreign key**: SQLite cannot add a constraint to an existing column without rebuilding the table, and rebuilding `runs` inside a migration transaction (where foreign keys cannot be switched off) would cascade-delete its `step_runs` and `log_chunks`; run history must also outlive a removed session. The session manager keeps the references tidy instead (removing a session removes its preview; `session_repos`, created with the session, does cascade). A bot's session carries its `bot_id`, unique among non-empty ids, so a bot has at most one session row; its home layer and workspace live under `~/.icaro/bots/<id>` and outlive the row ([ADR 0051](adr/0051-bots.md)).
 - **Startup reconciliation:** on boot, every non-terminal session is probed (container, worktree, preview). The daemon re-attaches where possible and otherwise marks the session `orphaned` for `icaro doctor`; an orphaned agent session's container that is still up is stopped (kept for `doctor --fix` or a restart), so no credentialed agent runs unsupervised. The preview is an optional facet that the preview manager re-syncs on its own: a missing preview never orphans a session, and reconciliation drops the stale `preview_instance_id`. The same path lets an in-place upgrade re-attach to running containers instead of orphaning them. To make re-attach possible, a step's container id is persisted **before** the container starts, containers are labeled with their run, step, and attempt, and log capture resumes from the recorded offset.
 - `queued` holds sessions over the concurrency cap; the cap itself is an [open item](02-decisions-risks.md#open-items).
 
@@ -181,7 +181,7 @@ Do not copy Graphify or ai-memory as a core dependency. Integrate via adapters/i
 - query with FTS plus filters;
 - read provenance.
 
-Scope is enforced server-side from the session identity. Deterministic ingest runs without the agent. Non-MCP agents use a documented HTTP/CLI fallback. How the MCP endpoint reaches the agent inside its container is feasibility spike S3.
+Scope is enforced server-side from the session identity. A write that holds a secret is refused, and a memory another one supersedes is hidden from queries unless asked for. Deterministic ingest runs without the agent. Non-MCP agents use a documented HTTP/CLI fallback. How the MCP endpoint reaches the agent inside its container is feasibility spike S3.
 
 Handoffs only help if agents use them. Each agent session gets a short, configurable preamble telling it to accept a pending handoff before starting and to leave one when done.
 
@@ -246,13 +246,13 @@ Exposing these tools *inside* agent containers, so a running agent can invoke or
 
 ## 11. Bots and computers
 
-*Proposed in [ADR 0051](adr/0051-bots.md) to [ADR 0056](adr/0056-computer-takeover.md). Nothing here is built yet. [Phases 22–24](04-roadmap.md#dependencies) implement it once the ADRs are accepted. It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
+*Decided in [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) (accepted) and proposed in [ADR 0053](adr/0053-computers.md) to [ADR 0056](adr/0056-computer-takeover.md). [Phase 22](phases/22-bots.md) is in progress; [Phases 23–24](04-roadmap.md#dependencies) follow once their ADRs are accepted. It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
 
 A **bot** is a persistent agent identity: a name, standing instructions, a conversation that continues across days, its own files and memory, and optionally its own **computer** with a browser. Bots sit beside coding sessions and reuse the same spine. A bot runs in a session of kind `bot`, which has no worktree facet.
 
 ```text
 bot (bots table: name, profile, instructions, computer, status)
-  ├── inbox        bot_messages + bot_deliveries; origin per message; one turn at a time (ADR 0052)
+  ├── inbox        threads (each its own CLI conversation) + messages + deliveries; origin per message (ADR 0052)
   ├── bot session  long-lived agent container under a listed profile; kept home layer; /workspace (ADR 0051)
   │     └── MCP: memory (scope bot:<id>), bot tools, browser tools, vault_list/vault_get, sign_in
   └── computer     its own container: desktop layers + Chrome, Kata where KVM works, own network

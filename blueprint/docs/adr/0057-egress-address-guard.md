@@ -1,6 +1,6 @@
 # ADR 0057 — The egress proxy checks the addresses an allowed host resolves to
 
-**Status:** Accepted.
+**Status:** Accepted. Amended by [ADR 0058](0058-egress-allowlist-ports.md): entries name their ports, and an entry without one allows only 443 for CONNECT and 80 for plain HTTP.
 - Amends [ADR 0005](0005-persistent-home-egress.md) and [ADR 0012](0012-egress-proxy-and-home-layers.md): the egress allowlist now limits addresses as well as names.
 - Amends [ADR 0043](0043-import-boundaries-depguard.md): one foundation package may import another (below).
 - Shares the integration executor's SSRF guard of [ADR 0016](0016-pack-loading-action-execution.md).
@@ -54,7 +54,7 @@ The proxy could not use it: depguard keeps the egress proxy a foundation package
 - `internal/netguard` joins the foundation packages.
 - The egress proxy leaves the foundation rule and gets its own strict rule (`egress-proxy` in `.golangci.yml`): the standard library and `internal/netguard`, nothing else. That is narrower than before, since a foundation package could also import any third-party module.
 
-**Not in this change: a port policy.** CONNECT still takes any port on an allowed, checked address. Limiting ports to 443 and 80 unless an entry names a port would break profiles that reach registries or services on other ports today, so it needs its own migration path. It is left to a follow-up. The per-bot computers of [ADR 0053](0053-computers.md) already specify it for their own proxies, and they depend on this guard.
+**Not in this change: a port policy.** CONNECT still takes any port on an allowed, checked address. Limiting ports to 443 and 80 unless an entry names a port would break profiles that reach registries or services on other ports today, so it needs its own migration path. It is left to a follow-up. The per-bot computers of [ADR 0053](0053-computers.md) already specify it for their own proxies, and they depend on this guard. *[ADR 0058](0058-egress-allowlist-ports.md) adds it.*
 
 ## Consequences
 

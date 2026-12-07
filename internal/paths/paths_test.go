@@ -49,6 +49,8 @@ func TestLayout(t *testing.T) {
 		l.Secrets():       "/r/secrets",
 		l.Previews():      "/r/previews",
 		l.Skills():        "/r/skills",
+		l.Bots():          "/r/bots",
+		l.Bot("b_1"):      "/r/bots/b_1",
 	} {
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)

@@ -1,0 +1,288 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"icaro/internal/apiclient"
+)
+
+func init() { register(newBotCmd) }
+
+func newBotCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "bot",
+		Short: "Manage bots: persistent agents with their own identity, instructions and profile",
+		Long: "A bot is a persistent agent identity (ADR 0051): a name, standing instructions, and a profile from\n" +
+			"bots.profiles that it runs under. Bots are off until the operator lists at least one profile there.\n" +
+			"Only people manage bots; no agent tool can create, change or delete one.",
+	}
+	cmd.AddCommand(botCreateCmd(opts), botListCmd(opts), botShowCmd(opts), botEditCmd(opts),
+		botMoveCmd(opts, apiclient.BotPause, "Stop a bot claiming work; running turns finish and its queue is kept"),
+		botMoveCmd(opts, apiclient.BotResume, "Let a paused bot claim work again"),
+		botMoveCmd(opts, apiclient.BotArchive, "Stop a bot and its container for good and make it read-only; its history is kept"),
+		botRmCmd(opts), botResetLoginCmd(opts))
+	cmd.AddCommand(botInboxCmds(opts)...)
+	return cmd
+}
+
+// botText reads a bot's instructions from --instructions or from
+// --instructions-file ("-" is stdin).
+func botText(cmd *cobra.Command, text, file string) (string, bool, error) {
+	switch {
+	case text != "" && file != "":
+		return "", false, errors.New("give --instructions or --instructions-file, not both")
+	case file == "-":
+		b, err := io.ReadAll(cmd.InOrStdin())
+		return string(b), true, err
+	case file != "":
+		b, err := os.ReadFile(file) //nolint:gosec // a path the user named on the command line
+		return string(b), true, err
+	}
+	return text, cmd.Flags().Changed("instructions"), nil
+}
+
+func botCreateCmd(opts *Options) *cobra.Command {
+	var req apiclient.CreateBotRequest
+	var file string
+	create := &cobra.Command{
+		Use:   "create NAME --profile P [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
+		Short: "Create a bot under a profile listed in bots.profiles",
+		Example: "  icaro bot create billing --profile claude --display-name Billing \\\n" +
+			"    --description \"Downloads vendor invoices\" --instructions-file billing.md",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if req.Profile == "" {
+				return errors.New("--profile is required (one of bots.profiles)")
+			}
+			text, _, err := botText(cmd, req.Instructions, file)
+			if err != nil {
+				return err
+			}
+			req.Name, req.Instructions = args[0], text
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			b, err := c.CreateBot(cmd.Context(), req)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "created bot %s (%s) under profile %s\n", b.Name, b.ID, b.Profile)
+			return nil
+		},
+	}
+	f := create.Flags()
+	f.StringVar(&req.Profile, "profile", "", "profile the bot runs under (one of bots.profiles)")
+	f.StringVar(&req.DisplayName, "display-name", "", "name shown in the UI")
+	f.StringVar(&req.Description, "description", "", "one line other bots and people see")
+	f.StringVar(&req.Instructions, "instructions", "", "standing instructions")
+	f.StringVar(&file, "instructions-file", "", "read the standing instructions from FILE (- for stdin)")
+	return create
+}
+
+func botListCmd(opts *Options) *cobra.Command {
+	var all, asJSON bool
+	list := &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List bots (archived ones with --all)",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			bs, err := c.ListBots(cmd.Context(), all)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return PrintJSON(cmd.OutOrStdout(), bs)
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "NAME\tSTATUS\tPROFILE\tDESCRIPTION\tUPDATED")
+			for _, b := range bs {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", b.Name, b.Status, b.Profile, orDash(b.Description), b.UpdatedAt.Local().Format("2006-01-02 15:04"))
+			}
+			return tw.Flush()
+		},
+	}
+	list.Flags().BoolVar(&all, "all", false, "include archived bots")
+	list.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return list
+}
+
+func botShowCmd(opts *Options) *cobra.Command {
+	var asJSON bool
+	show := &cobra.Command{
+		Use:   "show NAME",
+		Short: "Show a bot, with its instructions",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			b, err := c.GetBot(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return PrintJSON(cmd.OutOrStdout(), b)
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "name:         %s\nid:           %s\nstatus:       %s\nprofile:      %s\ndisplay name: %s\ndescription:  %s\ncreated:      %s by %s\nupdated:      %s\n",
+				b.Name, b.ID, b.Status, b.Profile, orDash(b.DisplayName), orDash(b.Description),
+				b.CreatedAt.Local().Format("2006-01-02 15:04"), orDash(b.CreatedBy), b.UpdatedAt.Local().Format("2006-01-02 15:04"))
+			if b.Instructions != "" {
+				fmt.Fprintf(out, "\ninstructions:\n%s\n", b.Instructions)
+			}
+			return nil
+		},
+	}
+	show.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return show
+}
+
+func botEditCmd(opts *Options) *cobra.Command {
+	var displayName, description, profile, text, file string
+	edit := &cobra.Command{
+		Use:   "edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
+		Short: "Change a bot's profile, display name, description or instructions (its name never changes)",
+		Long: "Change a bot's profile, display name, description or instructions. Its name never changes.\n" +
+			"A new profile stops the bot's container at once, ending a running turn; new instructions apply\n" +
+			"at the container's next start.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var req apiclient.UpdateBotRequest
+			for flag, dst := range map[string]**string{"display-name": &req.DisplayName, "description": &req.Description, "profile": &req.Profile} {
+				if cmd.Flags().Changed(flag) {
+					v, _ := cmd.Flags().GetString(flag)
+					*dst = &v
+				}
+			}
+			instr, changed, err := botText(cmd, text, file)
+			if err != nil {
+				return err
+			}
+			if changed {
+				req.Instructions = &instr
+			}
+			if req == (apiclient.UpdateBotRequest{}) {
+				return errors.New("nothing to change; give at least one of --profile, --display-name, --description, --instructions, --instructions-file")
+			}
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			b, err := c.UpdateBot(cmd.Context(), args[0], req)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "updated bot %s\n", b.Name)
+			return nil
+		},
+	}
+	f := edit.Flags()
+	f.StringVar(&profile, "profile", "", "profile the bot runs under (one of bots.profiles)")
+	f.StringVar(&displayName, "display-name", "", "name shown in the UI")
+	f.StringVar(&description, "description", "", "one line other bots and people see")
+	f.StringVar(&text, "instructions", "", "standing instructions (replaces them)")
+	f.StringVar(&file, "instructions-file", "", "read the standing instructions from FILE (- for stdin)")
+	return edit
+}
+
+func botMoveCmd(opts *Options, action, short string) *cobra.Command {
+	return &cobra.Command{
+		Use:   action + " NAME",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			b, err := c.MoveBot(cmd.Context(), args[0], action)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "bot %s is %s\n", b.Name, b.Status)
+			return nil
+		},
+	}
+}
+
+func botRmCmd(opts *Options) *cobra.Command {
+	var yes bool
+	rm := &cobra.Command{
+		Use:   "rm NAME",
+		Short: "Delete a bot with its container, home layer, transcripts and workspace",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yes {
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Delete bot "+args[0]+" with its transcripts and workspace?")
+				if err != nil || !ok {
+					return err
+				}
+			}
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if err := c.DeleteBot(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "deleted bot %s\n", args[0])
+			return nil
+		},
+	}
+	rm.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return rm
+}
+
+func botResetLoginCmd(opts *Options) *cobra.Command {
+	var yes bool
+	reset := &cobra.Command{
+		Use:   "reset-login NAME",
+		Short: "Stop a bot and drop its own copy of the agent's login, so the profile's login applies",
+		Long: "A bot's home layer keeps the token refreshes its agent CLI writes. When the bot reports that its\n" +
+			"login expired, sign the profile in again (icaro login PROFILE), then reset the bot's login: its\n" +
+			"container is stopped and the agent's credential files are removed from its layer, so its next\n" +
+			"start uses the profile's login. Its transcripts and workspace stay.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yes {
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Stop bot "+args[0]+" and reset its login?")
+				if err != nil || !ok {
+					return err
+				}
+			}
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			r, err := c.ResetBotLogin(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if len(r.Changed) == 0 {
+				fmt.Fprintf(out, "bot %s had no login of its own; it uses the profile's\n", args[0])
+				return nil
+			}
+			fmt.Fprintf(out, "reset the login of bot %s:\n", args[0])
+			for _, f := range r.Changed {
+				fmt.Fprintf(out, "  %s\n", f)
+			}
+			return nil
+		},
+	}
+	reset.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return reset
+}

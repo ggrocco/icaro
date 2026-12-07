@@ -308,11 +308,15 @@ func TestServeCommand(t *testing.T) {
 func TestEgressProxyCommandServesUntilCanceled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if _, err := runCLICtx(ctx, "egress-proxy", "--listen", "127.0.0.1:0", "--allow", "api.anthropic.com, ,*.example.com"); err != nil {
+	if _, err := runCLICtx(ctx, "egress-proxy", "--listen", "127.0.0.1:0", "--allow", "api.anthropic.com, ,*.example.com,private:registry.lan:5000"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runCLICtx(context.Background(), "egress-proxy", "--listen", "256.0.0.1:99999"); err == nil {
 		t.Fatal("bad listen address accepted")
+	}
+	// A bad entry stops the proxy before it listens.
+	if _, err := runCLICtx(context.Background(), "egress-proxy", "--listen", "127.0.0.1:0", "--allow", "ok.example,https://x"); err == nil || !strings.Contains(err.Error(), "https://x") {
+		t.Fatalf("bad allowlist entry accepted: %v", err)
 	}
 	// With an injection socket the relay listens too; a bad relay address
 	// stops the proxy.

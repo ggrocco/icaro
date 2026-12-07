@@ -17,5 +17,9 @@
     }
   ],
   "dropped": 0,
-  "terminal": "auth_required"
+  "terminal": "auth_required",
+  "usage": {
+    "input": 0,
+    "output": 0
+  }
 }

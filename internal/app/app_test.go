@@ -22,6 +22,7 @@ import (
 	"icaro/internal/creds"
 	"icaro/internal/crypto"
 	"icaro/internal/doctor"
+	"icaro/internal/memory"
 	"icaro/internal/secrets"
 	"icaro/internal/session"
 	"icaro/internal/store"
@@ -168,7 +169,8 @@ func TestNewWiresEveryArea(t *testing.T) {
 
 	if a.Store == nil || a.Key == nil || a.Docker == nil || a.Secrets == nil || a.Sessions == nil ||
 		a.Egress == nil || a.Images == nil || a.Homes == nil || a.Service == nil || a.API == nil ||
-		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Vault == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil {
+		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Vault == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil ||
+		a.Bots == nil || a.BotTurns == nil || a.BotInbox == nil {
 		t.Fatalf("an area is not wired: %+v", a)
 	}
 	if a.KeyInfo.Backend == "" {
@@ -193,6 +195,15 @@ func TestNewWiresEveryArea(t *testing.T) {
 	// The workflow step user is the session spine's user.
 	if got := stepUser(a); got != a.Sessions.User() {
 		t.Errorf("stepUser = %q, want the session user %q", got, a.Sessions.User())
+	}
+	// Memory checks writes against the daemon's secret store.
+	ctx := context.Background()
+	if err := a.Secrets.Set(ctx, "DB_PASSWORD", "s3cret-from-the-store", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := a.Memory.Write(ctx, memory.Scope{ProjectID: "p"}, memory.WriteRequest{Kind: memory.KindFinding, Title: "login with s3cret-from-the-store"})
+	if !errors.Is(err, memory.ErrSecret) {
+		t.Errorf("memory is not wired to the secret store: %v", err)
 	}
 }
 
@@ -647,10 +658,21 @@ func TestAssistantCheck(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	p := cfg.Profiles["claude"]
-	p.Egress = []string{"claude.ai"}
-	cfg.Profiles["claude"] = p
-	if r := run(); r.Severity != doctor.Warning || !strings.Contains(r.Detail, "does not reach api.anthropic.com") {
-		t.Fatalf("%+v", r)
+	// The provider is reached over CONNECT on 443, by any entry that
+	// allows that (ADR 0058), and not by one on another port.
+	for _, egress := range [][]string{{"claude.ai"}, {"api.anthropic.com:8443"}, {"not a host", "claude.ai"}} {
+		p.Egress = egress
+		cfg.Profiles["claude"] = p
+		if r := run(); r.Severity != doctor.Warning || !strings.Contains(r.Detail, "does not reach api.anthropic.com") {
+			t.Fatalf("%v: %+v", egress, r)
+		}
+	}
+	for _, egress := range [][]string{{"*.anthropic.com"}, {"private:api.anthropic.com"}, {"API.anthropic.com:443"}} {
+		p.Egress = egress
+		cfg.Profiles["claude"] = p
+		if r := run(); r.Severity != doctor.OK {
+			t.Fatalf("%v reaches the provider: %+v", egress, r)
+		}
 	}
 	p.Inject = map[string]string{"anthropic": "key"}
 	cfg.Profiles["claude"] = p
@@ -669,13 +691,14 @@ func TestAssistantCheck(t *testing.T) {
 }
 
 func TestAgentOptions(t *testing.T) {
-	cfg := &config.Config{Profiles: map[string]config.ProfileConfig{"rev": {Agent: "claude"}, "dev": {Agent: "codex"}}}
+	cfg := &config.Config{Profiles: map[string]config.ProfileConfig{"rev": {Agent: "claude", Inject: map[string]string{"anthropic": "k"}}, "dev": {Agent: "codex"}}}
 	if o := AgentOptions(cfg); o.Profiles == nil || len(o.Profiles) != 0 {
 		t.Fatalf("%+v", o)
 	}
 	cfg.Workflows.AgentProfiles = []string{"dev", "rev"}
 	o := AgentOptions(cfg)
-	if len(o.Profiles) != 2 || o.Profiles[0] != (workflow.AgentProfile{Name: "dev", Agent: "codex"}) || o.Profiles[1].Agent != "claude" {
+	if len(o.Profiles) != 2 || o.Profiles[0] != (workflow.AgentProfile{Name: "dev", Agent: "codex"}) ||
+		o.Profiles[1] != (workflow.AgentProfile{Name: "rev", Agent: "claude", Inject: true}) {
 		t.Fatalf("%+v", o.Profiles)
 	}
 }

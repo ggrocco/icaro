@@ -119,7 +119,7 @@ func newSessionCmd(opts *Options) *cobra.Command {
 		},
 	}
 	list.Flags().StringVar(&project, "project", "", "filter by project name")
-	list.Flags().StringVar(&kind, "kind", "", "agent | run")
+	list.Flags().StringVar(&kind, "kind", "", "agent | run | step | assist | bot")
 	list.Flags().StringVar(&status, "status", "", "filter by status")
 
 	one := func(use, short string, fn func(ctx context.Context, c *apiclient.Client, id string) (*apiclient.Session, error)) *cobra.Command {

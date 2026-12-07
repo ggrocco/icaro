@@ -47,7 +47,7 @@ var (
     "source": {"type": "string", "description": "Where this comes from: a repo-relative path, URL or commit. Defaults to this session."},
     "source_line": {"type": "integer", "minimum": 0},
     "ttl_seconds": {"type": "integer", "minimum": 1, "description": "Expire the memory after this many seconds."},
-    "supersedes": {"type": "string", "description": "Id of an earlier memory this one replaces."},
+    "supersedes": {"type": "string", "description": "Id of an earlier memory this one replaces. memory_query then leaves the earlier one out unless include_superseded is set."},
     "metadata": {"type": "object"}
   }
 }`)
@@ -62,7 +62,8 @@ var (
     "since": {"type": "string", "format": "date-time"},
     "source_prefix": {"type": "string", "description": "Only memories whose source starts with this (e.g. internal/api/)."},
     "status": {"type": "string", "enum": ["pending", "accepted"], "description": "Handoff status."},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+    "include_superseded": {"type": "boolean", "description": "Also return memories a newer memory supersedes (left out by default); each carries superseded_by."}
   }
 }`)
 	provenanceSchema = json.RawMessage(`{
@@ -87,7 +88,7 @@ func RegisterTools(s *mcp.Server, e *Engine) {
 	s.AddTool(mcp.Tool{
 		Name:        ToolWrite,
 		Title:       "Write project memory",
-		Description: "Record a decision, task, finding or handoff in this project's shared memory, visible to every agent and session working on the project. Scope (project, branch, agent, session) is set by Ícaro, not by arguments.",
+		Description: "Record a decision, task, finding or handoff in this project's shared memory, visible to every agent and session working on the project. Scope (project, branch, agent, session) is set by Ícaro, not by arguments. Never include a secret: a write holding a stored secret's value, a token or a credential assigned to a secret-named key is refused; record where the secret is kept instead.",
 		InputSchema: writeSchema,
 		Annotations: &mcp.Annotations{ReadOnlyHint: mcp.Bool(false), DestructiveHint: mcp.Bool(false), IdempotentHint: mcp.Bool(false), OpenWorldHint: mcp.Bool(false)},
 		Handler: func(ctx context.Context, args json.RawMessage) (*mcp.ToolResult, error) {
@@ -124,7 +125,7 @@ func RegisterTools(s *mcp.Server, e *Engine) {
 	s.AddTool(mcp.Tool{
 		Name:        ToolQuery,
 		Title:       "Search project memory",
-		Description: "Search this project's memory: decisions, tasks, findings, handoffs written by agents and humans, plus indexed files, symbols, ADRs and commits. Every result includes its source and timestamp. Call with kinds=[\"handoff\"], status=\"pending\" before starting work.",
+		Description: "Search this project's memory: decisions, tasks, findings, handoffs written by agents and humans, plus indexed files, symbols, ADRs and commits. Every result includes its source and timestamp. Memories a newer one supersedes are left out unless include_superseded is set. Call with kinds=[\"handoff\"], status=\"pending\" before starting work.",
 		InputSchema: querySchema,
 		Annotations: &mcp.Annotations{ReadOnlyHint: mcp.Bool(true), OpenWorldHint: mcp.Bool(false)},
 		Handler: func(ctx context.Context, args json.RawMessage) (*mcp.ToolResult, error) {
@@ -141,11 +142,12 @@ func RegisterTools(s *mcp.Server, e *Engine) {
 				SourcePrefix string   `json:"source_prefix"`
 				Status       string   `json:"status"`
 				Limit        int      `json:"limit"`
+				Superseded   bool     `json:"include_superseded"`
 			}
 			if err := mcp.DecodeArgs(args, &in); err != nil {
 				return nil, err
 			}
-			q := Query{Text: in.Text, Kinds: in.Kinds, Branch: in.Branch, Agent: in.Agent, SourcePrefix: in.SourcePrefix, Status: in.Status, Limit: in.Limit}
+			q := Query{Text: in.Text, Kinds: in.Kinds, Branch: in.Branch, Agent: in.Agent, SourcePrefix: in.SourcePrefix, Status: in.Status, Limit: in.Limit, IncludeSuperseded: in.Superseded}
 			if in.Since != "" {
 				t, err := time.Parse(time.RFC3339, in.Since)
 				if err != nil {
@@ -163,7 +165,7 @@ func RegisterTools(s *mcp.Server, e *Engine) {
 	s.AddTool(mcp.Tool{
 		Name:        ToolProvenance,
 		Title:       "Read memory provenance",
-		Description: "Return one memory in full with its provenance: origin, scope, source, link, timestamps and edges. Pass accept=true to accept a pending handoff.",
+		Description: "Return one memory in full with its provenance: origin, scope, source, link, timestamps, edges, and superseded_by (the newer memories that replace it). Pass accept=true to accept a pending handoff.",
 		InputSchema: provenanceSchema,
 		Annotations: &mcp.Annotations{ReadOnlyHint: mcp.Bool(false), DestructiveHint: mcp.Bool(false), IdempotentHint: mcp.Bool(true)},
 		Handler: func(ctx context.Context, args json.RawMessage) (*mcp.ToolResult, error) {

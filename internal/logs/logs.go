@@ -14,8 +14,9 @@ import (
 // Redacted replaces secret values in logs.
 const Redacted = "***"
 
-// minSecretLen avoids redacting trivially short values that would mangle output.
-const minSecretLen = 6
+// MinSecretLen is the shortest secret value redacted: shorter values would
+// mangle output.
+const MinSecretLen = 6
 
 // Scrubber replaces known secret values in a byte stream. It is line
 // buffered so a secret split across two writes is still caught when it
@@ -28,12 +29,12 @@ type Scrubber struct {
 	pending chan *bytes.Buffer
 }
 
-// NewScrubber wraps w; secrets shorter than minSecretLen are ignored.
+// NewScrubber wraps w; secrets shorter than MinSecretLen are ignored.
 func NewScrubber(w io.Writer, secrets []string) *Scrubber {
 	s := &Scrubber{w: w, pending: make(chan *bytes.Buffer, 1)}
 	s.pending <- new(bytes.Buffer)
 	for _, sec := range secrets {
-		if len(sec) >= minSecretLen {
+		if len(sec) >= MinSecretLen {
 			s.secrets = append(s.secrets, []byte(sec))
 		}
 	}

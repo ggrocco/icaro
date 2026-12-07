@@ -59,7 +59,10 @@ var languages = map[string]string{
 
 // ingestFormat versions what ingest stores of a file. It is part of the
 // content hash, so bumping it (new redaction rules) re-indexes unchanged
-// files once instead of keeping what an older ingest stored.
+// files once instead of keeping what an older ingest stored. The hash is
+// taken after the known secret values are stripped, so adding or removing
+// a secret re-indexes the files that hold it, and only those, with no
+// bump.
 const ingestFormat = "2"
 
 func ingestHash(content []byte) string {
@@ -80,6 +83,13 @@ func (e *Engine) Ingest(ctx context.Context, scope Scope, root string, opts Inge
 	if err := scope.check(); err != nil {
 		return nil, err
 	}
+	// Like a write, an ingest that cannot be checked against the secret
+	// store stores nothing.
+	secrets, err := e.knownSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	known := newKnownValues(secrets)
 	if opts.MaxFiles <= 0 {
 		opts.MaxFiles = 20000
 	}
@@ -193,6 +203,9 @@ func (e *Engine) Ingest(ctx context.Context, scope Scope, root string, opts Inge
 			rep.Skipped++
 			return nil
 		}
+		// Everything stored of the file, and its hash, comes from the
+		// content without the known secret values.
+		content = known.strip(content)
 		files++
 		relp, _ := filepath.Rel(base, p)
 		rel := filepath.ToSlash(relp)
@@ -254,11 +267,19 @@ func (e *Engine) Ingest(ctx context.Context, scope Scope, root string, opts Inge
 		if err == nil {
 			for _, c := range commits {
 				id := stableID(scope.ProjectID, KindCommit, c.hash)
-				if _, ok := hashByID[id]; ok {
+				subject, body, author := known.stripString(c.subject), known.stripString(c.body), known.stripString(c.author)
+				// A commit is keyed by its id, or, when it holds a known
+				// value, by what is stored of it, so a secret added or
+				// removed later re-indexes it.
+				hash := c.hash
+				if subject != c.subject || body != c.body || author != c.author {
+					hash = ingestHash([]byte(subject + "\x00" + body + "\x00" + author))
+				}
+				if hashByID[id] == hash {
 					continue
 				}
-				row := newRow(KindCommit, c.hash, redactText(c.subject, ""), redactText(strings.TrimSpace(c.body+"\n\nAuthor: "+c.author), ""), "commit:"+c.hash, 0, c.hash,
-					map[string]any{"author": c.author, "date": c.date.Format(time.RFC3339), "files": c.files})
+				row := newRow(KindCommit, c.hash, redactText(subject, ""), redactText(strings.TrimSpace(body+"\n\nAuthor: "+author), ""), "commit:"+c.hash, 0, hash,
+					map[string]any{"author": author, "date": c.date.Format(time.RFC3339), "files": c.files})
 				row.Link = "commit:" + c.hash
 				b := bundle(row)
 				for _, f := range c.files {

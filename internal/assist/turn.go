@@ -112,7 +112,7 @@ func (s *Service) execTurn(ctx context.Context, a *actor, msgID, sid string, age
 	}
 	done := make(chan execResult, 1)
 	go func() {
-		res, err := s.o.Sessions.RunTurn(tctx, sid, session.TurnRequest{Cmd: cmd, Env: agent.ChatEnv(), Stdin: []byte(text)}, pw)
+		res, err := s.o.Sessions.RunTurn(tctx, sid, session.TurnRequest{ID: msgID, Cmd: cmd, Env: agent.ChatEnv(), Stdin: []byte(text)}, pw)
 		_ = pw.CloseWithError(err)
 		done <- execResult{res, err}
 	}()
@@ -133,8 +133,6 @@ func (s *Service) execTurn(ctx context.Context, a *actor, msgID, sid string, age
 			}
 		case stream.KindSession:
 			out.conversation = ev.ConversationID
-		case stream.KindUsage:
-			out.usage = ev.Usage
 		}
 		a.append(entry{Type: EntryEvent, MessageID: msgID, Event: &ev})
 	})
@@ -149,11 +147,13 @@ func (s *Service) execTurn(ctx context.Context, a *actor, msgID, sid string, age
 	}
 	if ctx.Err() != nil || tctx.Err() != nil || res.err != nil {
 		// The exec stream is gone but the process may live on: signal it.
-		if err := s.o.Sessions.CancelTurn(context.WithoutCancel(ctx), sid); err != nil {
+		if err := s.o.Sessions.CancelTurn(context.WithoutCancel(ctx), sid, msgID); err != nil {
 			s.o.Log.Warn("assistant: stop turn process", "session", sid, "err", err)
 		}
 	}
 	out.text = b.String()
+	// The CLI's totals, or what a killed or cut turn's messages reported.
+	out.usage = sum.Usage
 	switch {
 	case ctx.Err() != nil:
 		out.status, out.err = store.TurnCancelled, "cancelled"

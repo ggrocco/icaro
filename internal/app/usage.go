@@ -23,6 +23,8 @@ func init() {
 				Since:    since,
 				LimitUSD: a.Cfg.Usage.DailyLimit,
 				Store:    a.Store,
+				// Only these profiles' CLI cost figures are shown.
+				InjectProfiles: a.Cfg.InjectProfiles(),
 			}
 		}
 		// GET /api/v1/usage is read scope, so it only reads: live

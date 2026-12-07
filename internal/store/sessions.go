@@ -29,17 +29,21 @@ type SessionRow struct {
 	ImageDigest       string
 	PreviewInstanceID string
 	RunID             string
-	Status            string
-	Error             string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	LastHeartbeat     *time.Time
+	// BotID is the bot a session of kind bot runs (ADR 0051); it is set
+	// at creation and never changes.
+	BotID         string
+	Status        string
+	Error         string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	LastHeartbeat *time.Time
 }
 
 // SessionFilter narrows ListSessions.
 type SessionFilter struct {
 	ProjectID string
 	Kind      string
+	BotID     string
 	Statuses  []string
 }
 
@@ -115,14 +119,14 @@ func (s *Store) ListProjects(ctx context.Context) ([]*Project, error) {
 	return out, rows.Err()
 }
 
-const sessionCols = `id, kind, project_id, profile, branch, worktree_path, container_id, image_digest, preview_instance_id, run_id, status, error, created_at, updated_at, last_heartbeat`
+const sessionCols = `id, kind, project_id, profile, branch, worktree_path, container_id, image_digest, preview_instance_id, run_id, status, error, created_at, updated_at, last_heartbeat, bot_id`
 
 func scanSession(sc interface{ Scan(...any) error }) (*SessionRow, error) {
 	var r SessionRow
 	var created, updated string
 	var hb sql.NullString
 	err := sc.Scan(&r.ID, &r.Kind, &r.ProjectID, &r.Profile, &r.Branch, &r.WorktreePath, &r.ContainerID, &r.ImageDigest,
-		&r.PreviewInstanceID, &r.RunID, &r.Status, &r.Error, &created, &updated, &hb)
+		&r.PreviewInstanceID, &r.RunID, &r.Status, &r.Error, &created, &updated, &hb, &r.BotID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -140,9 +144,9 @@ func (s *Store) CreateSession(ctx context.Context, r *SessionRow) error {
 	}
 	now := Now()
 	r.CreatedAt, r.UpdatedAt = now, now
-	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.Kind, r.ProjectID, r.Profile, r.Branch, r.WorktreePath, r.ContainerID, r.ImageDigest,
-		r.PreviewInstanceID, r.RunID, r.Status, r.Error, ts(now), ts(now), tsPtr(r.LastHeartbeat))
+		r.PreviewInstanceID, r.RunID, r.Status, r.Error, ts(now), ts(now), tsPtr(r.LastHeartbeat), r.BotID)
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}
@@ -210,6 +214,10 @@ func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*SessionRo
 	if f.Kind != "" {
 		where = append(where, "kind = ?")
 		args = append(args, f.Kind)
+	}
+	if f.BotID != "" {
+		where = append(where, "bot_id = ?")
+		args = append(args, f.BotID)
 	}
 	if len(f.Statuses) > 0 {
 		where = append(where, "status IN ("+strings.TrimSuffix(strings.Repeat("?,", len(f.Statuses)), ",")+")")

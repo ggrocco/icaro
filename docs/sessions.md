@@ -124,18 +124,22 @@ Each profile's container joins an internal Docker network (`icaro-egress-<profil
 
 The proxy also checks **where an allowed name points** ([ADR 0057](../blueprint/docs/adr/0057-egress-address-guard.md)). It resolves the name itself, skips every address that is private, loopback, link-local (including the cloud metadata address `169.254.169.254`) or otherwise reserved, and connects only to an address it checked. So a listed name, or a name under a listed `*.domain`, cannot be used to reach your machine, the Docker bridge or your LAN, even if its DNS says so.
 
-To let a profile reach something on a private address on purpose, such as a registry on your network, prefix its entry with `private:`:
+It also checks **the port** ([ADR 0058](../blueprint/docs/adr/0058-egress-allowlist-ports.md)). An entry without a port allows HTTPS (CONNECT to 443) and plain HTTP (port 80), which is all most agents need. To reach another port, write it on the entry, `host:port`; a host needs one entry per port.
+
+To let a profile reach something on a private address on purpose, such as a registry on your network, prefix its entry with `private:`. The prefix opens only that entry's port:
 
 ```yaml
 profiles:
   claude:
     egress:
-      - api.anthropic.com
-      - private:registry.lan          # a host on your LAN
-      - private:host.docker.internal  # a service on this machine
+      - api.anthropic.com                  # HTTPS (443) and HTTP (80)
+      - git.example.com:8443               # one other port of a public host
+      - private:registry.lan:5000          # a registry on your LAN, port 5000 only
+      - private:host.docker.internal:8080  # one service on this machine
+      - private:[fd00::5]                  # an IPv6 address, in brackets
 ```
 
-A host that is refused this way gets a 403 from the proxy that says to add `private:`, and `icaro doctor` warns about allowlist entries that resolve only to private addresses.
+An entry is `[private:]host[:port]`: `host` is a name, `*.domain` or an IP address. A refused request gets a 403 from the proxy that names the entry to add: `host:port` for an unlisted port, `private:` for a private address. `icaro doctor` warns about allowlist entries that resolve only to private addresses.
 
 On macOS, set `docker.helper_image` (for example to the agent base image), because the daemon cannot build the Linux proxy image from a macOS binary.
 
@@ -226,3 +230,5 @@ Each workflow run also gets a session of kind `run`, whose workspace its steps s
 ## Assistant sessions
 
 Each [workflow assistant](assistant.md) chat gets a session of kind `assist` ([ADR 0035](../blueprint/docs/adr/0035-workflow-assistant-chat.md)): a scratch workspace instead of a worktree, a container that idles between messages and stops after `assistant.idle_timeout`, and an MCP socket that serves the assistant's tools instead of memory. They have their own cap, `assistant.max_active`, and do not count against `sessions.max_active`. `icaro session list --kind assist` shows them; deleting the chat removes its session.
+
+Each running [bot](bots.md) gets a session of kind `bot` ([ADR 0051](../blueprint/docs/adr/0051-bots.md)): no worktree, a home layer and a `/workspace` kept across stops under `~/.icaro/bots/<id>`, a container that stops after `bots.idle_timeout`, and its own cap, `bots.max_active`. Deleting the bot removes its session and files.

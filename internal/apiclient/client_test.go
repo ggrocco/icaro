@@ -116,9 +116,9 @@ func TestEndpoints(t *testing.T) {
 			return err
 		}, "GET", "/api/v1/memory?project=p", ""},
 		{"QueryMemory full", func(ctx context.Context, c *Client) error {
-			_, err := c.QueryMemory(ctx, MemoryQuery{Project: "p", Text: "q", Kinds: []string{"a", "b"}, Branch: "main", Agent: "claude", SourcePrefix: "src/", Status: "active", Since: &since, Limit: 7})
+			_, err := c.QueryMemory(ctx, MemoryQuery{Project: "p", Text: "q", Kinds: []string{"a", "b"}, Branch: "main", Agent: "claude", SourcePrefix: "src/", Status: "active", Since: &since, Limit: 7, IncludeSuperseded: true})
 			return err
-		}, "GET", "/api/v1/memory?agent=claude&branch=main&kind=a%2Cb&limit=7&project=p&q=q&since=2026-01-02T02%3A04%3A05Z&source=src%2F&status=active", ""},
+		}, "GET", "/api/v1/memory?agent=claude&branch=main&include_superseded=true&kind=a%2Cb&limit=7&project=p&q=q&since=2026-01-02T02%3A04%3A05Z&source=src%2F&status=active", ""},
 		{"MemoryProvenance", func(ctx context.Context, c *Client) error { _, err := c.MemoryProvenance(ctx, "p q", "m1"); return err }, "GET", "/api/v1/memory/m1?project=p+q", ""},
 		{"PendingHandoffs", func(ctx context.Context, c *Client) error { _, err := c.PendingHandoffs(ctx, "p", ""); return err }, "GET", "/api/v1/memory/handoffs?project=p", ""},
 		{"PendingHandoffs branch", func(ctx context.Context, c *Client) error { _, err := c.PendingHandoffs(ctx, "p", "b"); return err }, "GET", "/api/v1/memory/handoffs?branch=b&project=p", ""},
@@ -185,6 +185,61 @@ func TestEndpoints(t *testing.T) {
 			return c.Do(ctx, "PATCH", "/x", map[string]int{"a": 1}, nil)
 		}, "PATCH", "/x", `{"a":1}`},
 		{"ListVault", func(ctx context.Context, c *Client) error { _, err := c.ListVault(ctx); return err }, "GET", "/api/v1/vault", ""},
+		{"ListBots", func(ctx context.Context, c *Client) error { _, err := c.ListBots(ctx, false); return err }, "GET", "/api/v1/bots", ""},
+		{"ListBotsAll", func(ctx context.Context, c *Client) error { _, err := c.ListBots(ctx, true); return err }, "GET", "/api/v1/bots?all=true", ""},
+		{"CreateBot", func(ctx context.Context, c *Client) error {
+			_, err := c.CreateBot(ctx, CreateBotRequest{Name: "billing", Profile: "claude", Instructions: "Be brief."})
+			return err
+		}, "POST", "/api/v1/bots", `{"name":"billing","profile":"claude","instructions":"Be brief."}`},
+		{"GetBot", func(ctx context.Context, c *Client) error { _, err := c.GetBot(ctx, "billing"); return err }, "GET", "/api/v1/bots/billing", ""},
+		{"UpdateBot", func(ctx context.Context, c *Client) error {
+			desc := "Invoices"
+			_, err := c.UpdateBot(ctx, "billing", UpdateBotRequest{Description: &desc})
+			return err
+		}, "PATCH", "/api/v1/bots/billing", `{"description":"Invoices"}`},
+		{"MoveBot", func(ctx context.Context, c *Client) error { _, err := c.MoveBot(ctx, "billing", BotPause); return err }, "POST", "/api/v1/bots/billing/pause", ""},
+		{"DeleteBot", func(ctx context.Context, c *Client) error { return c.DeleteBot(ctx, "billing") }, "DELETE", "/api/v1/bots/billing", ""},
+		{"ResetBotLogin", func(ctx context.Context, c *Client) error { _, err := c.ResetBotLogin(ctx, "billing"); return err }, "POST", "/api/v1/bots/billing/reset-login", ""},
+		{"SendBotMessage", func(ctx context.Context, c *Client) error {
+			_, err := c.SendBotMessage(ctx, "billing", SendBotMessageRequest{Text: "hi", Thread: BotNewThread})
+			return err
+		}, "POST", "/api/v1/bots/billing/messages", `{"text":"hi","thread":"new"}`},
+		{"ListBotThreads", func(ctx context.Context, c *Client) error {
+			_, err := c.ListBotThreads(ctx, "billing", false)
+			return err
+		}, "GET", "/api/v1/bots/billing/threads", ""},
+		{"ListBotThreadsAll", func(ctx context.Context, c *Client) error {
+			_, err := c.ListBotThreads(ctx, "billing", true)
+			return err
+		}, "GET", "/api/v1/bots/billing/threads?all=true", ""},
+		{"GetBotThread", func(ctx context.Context, c *Client) error {
+			_, err := c.GetBotThread(ctx, "billing", "t_1")
+			return err
+		}, "GET", "/api/v1/bots/billing/threads/t_1", ""},
+		{"CloseBotThread", func(ctx context.Context, c *Client) error {
+			_, err := c.CloseBotThread(ctx, "billing", "t_1")
+			return err
+		}, "POST", "/api/v1/bots/billing/threads/t_1/close", ""},
+		{"ListBotDeliveries", func(ctx context.Context, c *Client) error {
+			_, err := c.ListBotDeliveries(ctx, "billing", BotDeliveryFilter{})
+			return err
+		}, "GET", "/api/v1/bots/billing/deliveries", ""},
+		{"ListBotDeliveriesFiltered", func(ctx context.Context, c *Client) error {
+			_, err := c.ListBotDeliveries(ctx, "billing", BotDeliveryFilter{Thread: "t_1", Statuses: []string{DeliveryQueued, DeliveryRunning}, Limit: 5})
+			return err
+		}, "GET", "/api/v1/bots/billing/deliveries?limit=5&status=queued%2Crunning&thread=t_1", ""},
+		{"GetBotDelivery", func(ctx context.Context, c *Client) error {
+			_, err := c.GetBotDelivery(ctx, "billing", "d_1")
+			return err
+		}, "GET", "/api/v1/bots/billing/deliveries/d_1", ""},
+		{"CancelBotDelivery", func(ctx context.Context, c *Client) error {
+			_, err := c.CancelBotDelivery(ctx, "billing", "d_1")
+			return err
+		}, "POST", "/api/v1/bots/billing/deliveries/d_1/cancel", ""},
+		{"RetryBotDelivery", func(ctx context.Context, c *Client) error {
+			_, err := c.RetryBotDelivery(ctx, "billing", "d_1")
+			return err
+		}, "POST", "/api/v1/bots/billing/deliveries/d_1/retry", ""},
 		{"SetVault", func(ctx context.Context, c *Client) error {
 			return c.SetVault(ctx, "a b", VaultEntry{Kind: "login", Fields: map[string]string{"password": "p"}})
 		}, "PUT", "/api/v1/vault/a%20b", `{"kind":"login","fields":{"password":"p"}}`},
@@ -458,5 +513,14 @@ func TestWaitRun(t *testing.T) {
 
 	if _, err := errorServer(t, 404, `{"error":"no"}`).WaitRun(context.Background(), "r", time.Millisecond); !IsNotFound(err) {
 		t.Fatalf("404 wait = %v", err)
+	}
+}
+
+func TestDeliveryEnded(t *testing.T) {
+	for st, want := range map[string]bool{DeliveryQueued: false, DeliveryStarting: false, DeliveryRunning: false, DeliveryWaiting: false,
+		DeliveryCompleted: true, DeliveryFailed: true, DeliveryInterrupted: true, DeliveryCancelled: true} {
+		if DeliveryEnded(st) != want {
+			t.Errorf("DeliveryEnded(%q) != %v", st, want)
+		}
 	}
 }

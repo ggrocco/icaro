@@ -11,9 +11,15 @@ import (
 // AgentSteps reports the token usage workflow agent steps recorded from
 // their CLI's event stream (ADR 0037). A step's home layer is discarded
 // when it ends, so its transcript is gone; the step run is the record.
-// Subscription runs have tokens only; inject (API-key) runs carry the
-// CLI's own cost figure, which is still an estimate.
-type AgentSteps struct{ Store *store.Store }
+// Only steps under a profile that injects an API key carry the CLI's own
+// cost figure, which is still an estimate: Claude Code reports one on a
+// subscription login too, but nothing is billed for it.
+type AgentSteps struct {
+	Store *store.Store
+	// Inject lists the profiles that inject an API key
+	// (profiles.<name>.inject).
+	Inject map[string]bool
+}
 
 // Name implements Provider.
 func (a *AgentSteps) Name() string { return "agent-steps" }
@@ -37,7 +43,7 @@ func (a *AgentSteps) Collect(ctx context.Context, since time.Time, loc *time.Loc
 			InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrite,
 			Messages: 1, Confidence: ConfidenceHigh,
 		}
-		if u.CostMicro > 0 {
+		if u.CostMicro > 0 && a.Inject[r.Profile] {
 			c := float64(u.CostMicro) / 1e6
 			rec.CostUSD = &c
 		}

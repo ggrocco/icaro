@@ -54,6 +54,8 @@ The assistant reads what is in your editor (`get_draft`) and writes proposals (`
 
 The assistant can ask to start a manual run of a **saved** workflow. You get a card with the workflow, its version and the trigger payload. Nothing runs until you **Approve run**. **Decline**, or no answer within `assistant.approval_timeout`, tells the assistant no.
 
+Approving runs exactly the version on the card, even if someone saves a newer one while the card waits, and starts it once. If that version is gone, because the workflow was deleted (and maybe saved again under the same name), nothing runs and the chat says why. If the daemon restarts between your approval and the start, nothing runs after the restart; the chat says so, and you can ask the assistant again.
+
 ## What it can and cannot do
 
 | It can | It cannot |
@@ -75,7 +77,7 @@ Run logs, integration manifests and memory can contain text written by someone e
 
 ## Usage and cost
 
-Each reply shows the tokens the CLI reported. A subscription reply shows tokens only. An API-key profile also shows the CLI's cost figure, labelled an estimate. The assistant's transcripts sit in the profile home, so `icaro usage` counts them too.
+Each reply shows the tokens the CLI reported. A subscription reply shows tokens only. An API-key profile also shows the CLI's cost figure, labelled an estimate. A reply cancelled, timed out or killed before the CLI's totals keeps the tokens its messages reported (Claude Code; Codex reports none until a turn completes). `icaro usage` and the **Usage** page count the replies as the `assistant` provider, one row per chat and day, and skip the chat session's own transcripts so nothing is counted twice.
 
 ## Memory
 

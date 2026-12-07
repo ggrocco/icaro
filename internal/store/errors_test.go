@@ -118,7 +118,62 @@ func TestClosedDatabase(t *testing.T) {
 			_, err := s.ClaimDueRun(ctx, "daemon")
 			return err
 		},
-		"ParkRun":       func() error { return s.ParkRun(ctx, "r", nil) },
+		"ParkRun":   func() error { return s.ParkRun(ctx, "r", nil) },
+		"CreateBot": func() error { return s.CreateBot(ctx, &BotRow{Name: "b", Profile: "claude"}) },
+		"GetBot": func() error {
+			_, err := s.GetBot(ctx, "b")
+			return err
+		},
+		"ListBots": func() error {
+			_, err := s.ListBots(ctx, true)
+			return err
+		},
+		"UpdateBot":    func() error { return s.UpdateBot(ctx, &BotRow{ID: "b"}) },
+		"SetBotStatus": func() error { return s.SetBotStatus(ctx, "b", BotPaused, BotActive) },
+		"DeleteBot":    func() error { return s.DeleteBot(ctx, "b") },
+		"ListBotThreads": func() error {
+			_, err := s.ListBotThreads(ctx, "b", true)
+			return err
+		},
+		"PostBotMessage": func() error {
+			return s.PostBotMessage(ctx, BotPost{Thread: &BotThread{BotID: "b"}, Message: &BotMessage{}, Delivery: &BotDelivery{}})
+		},
+		"ListBotMessages": func() error {
+			_, err := s.ListBotMessages(ctx, "t", 5)
+			return err
+		},
+		"GetBotMessages": func() error {
+			_, err := s.GetBotMessages(ctx, []string{"m"})
+			return err
+		},
+		"ListBotDeliveries": func() error {
+			_, err := s.ListBotDeliveries(ctx, BotDeliveryFilter{BotID: "b", Statuses: []string{DeliveryQueued}, Limit: 5})
+			return err
+		},
+		"ClaimBotTurn": func() error {
+			_, err := s.ClaimBotTurn(ctx, "b", BotClaimLimits{})
+			return err
+		},
+		"StartBotTurn":            func() error { return s.StartBotTurn(ctx, "d") },
+		"FinishBotTurn":           func() error { return s.FinishBotTurn(ctx, BotTurnEnd{TurnID: "d", Reply: &BotMessage{}}) },
+		"CancelQueuedBotDelivery": func() error { return s.CancelQueuedBotDelivery(ctx, "d", "x") },
+		"InterruptBotDeliveries": func() error {
+			_, err := s.InterruptBotDeliveries(ctx, "x")
+			return err
+		},
+		"CloseBotThread": func() error { return s.CloseBotThread(ctx, "t", "x") },
+		"CloseIdleBotThreads": func() error {
+			_, err := s.CloseIdleBotThreads(ctx, time.Now())
+			return err
+		},
+		"BotsWithQueuedDeliveries": func() error {
+			_, err := s.BotsWithQueuedDeliveries(ctx)
+			return err
+		},
+		"LastBotTurnEnding": func() error {
+			_, err := s.LastBotTurnEnding(ctx, "t")
+			return err
+		},
 		"PutRemoteHost": func() error { return s.PutRemoteHost(ctx, &RemoteHostRow{Alias: "a"}) },
 		"GetRemoteHost": func() error {
 			_, err := s.GetRemoteHost(ctx, "a")

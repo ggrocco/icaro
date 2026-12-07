@@ -52,7 +52,7 @@ The catalog is the agent table that already drives sessions (`internal/creds`, k
 - **Params:** name, type (`string`, `int`, `bool` or an enum), and the flag each maps to. The first set is small (`model` and `max_turns` for both CLIs) and grows one validated param at a time.
 - **Result capture:** the final answer in the normalized stream becomes the built-in output **`result`** (capped at 1 MiB, like `/icaro/output.json`), beside any `outputs` the step declares from `/icaro/output.json`.
 - **Exit mapping:** which exit codes and stream events (`error`, `auth_required`, `rate_limited`) fail the attempt. A failed attempt is retried under `retry` like an image step; `auth_required` is not retried, and names `icaro login <profile>` as the fix.
-- **Usage:** the stream's `usage` events are recorded on the step run, so a run's token use is attributed to it ([ADR 0022](0022-usage-from-local-logs.md)) without parsing the discarded home.
+- **Usage:** the stream's `usage` events are recorded on the step run, so a run's token use is attributed to it ([ADR 0022](0022-usage-from-local-logs.md)) without parsing the discarded home. An attempt killed or timed out before the CLI's totals keeps the tokens its messages reported, and the CLI's cost figure is shown only for `inject` profiles (amended by ADR 0022).
 
 The normalized stream, which carries model output, is untrusted, as in ADR 0035: it is parsed, size-capped and redacted into the step log, never evaluated.
 

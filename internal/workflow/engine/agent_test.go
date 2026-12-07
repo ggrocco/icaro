@@ -540,3 +540,31 @@ func TestFormatEventClips(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestAgentStepKilledKeepsUsage is the regression test for killed
+// attempts losing their usage: a step that times out never sees the
+// CLI's result event, which was the only source of tokens, so it
+// recorded 0. The tokens of the messages it streamed are kept, summed
+// over its attempts, with no cost figure.
+func TestAgentStepKilledKeepsUsage(t *testing.T) {
+	f, _ := agentFixture(t)
+	stream := fixtureStream(t, "claude", "step-killed")
+	f.docker.OnStart = func(*docker.FakeContainer) docker.Behavior {
+		return docker.Behavior{Stdout: stream, Duration: time.Hour}
+	}
+	run := f.enqueue("version: 1\nname: slow\nsteps:\n  - id: review\n    timeout: 200ms\n    retry: 1\n    agent: {prompt: x}\n", nil)
+	_, stop := f.start()
+	defer stop()
+	f.wait(run.ID, store.RunFailed)
+	row := f.step(run.ID, "review")
+	if !strings.Contains(row.Error, "timed out") || row.Attempt != 2 {
+		t.Fatalf("%+v", row)
+	}
+	if row.Usage != (store.StepUsage{Input: 40, Output: 130, CacheRead: 39000, CacheWrite: 3600}) {
+		t.Fatalf("usage of two killed attempts: %+v", row.Usage)
+	}
+	log, err := os.ReadFile(row.LogPath)
+	if err != nil || !strings.Contains(string(log), "usage until it stopped: 19520 input, 65 output tokens") {
+		t.Fatalf("log: %v\n%s", err, log)
+	}
+}

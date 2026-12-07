@@ -172,3 +172,176 @@ func TestSessionSpineDocker(t *testing.T) {
 		t.Fatalf("restart orphan: %+v %v", b2, err)
 	}
 }
+
+// TestBotSessionsDocker: two bots of one profile run at once in real
+// containers, neither sees the other's workspace or home layer, and what
+// each wrote survives a stop and a daemon restart (ADR 0051).
+func TestBotSessionsDocker(t *testing.T) {
+	eng, err := docker.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := eng.Ping(ctx); err != nil {
+		t.Skipf("docker: %v", err)
+	}
+	if err := eng.EnsureImage(ctx, itImage); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ICARO_HOME", t.TempDir())
+	t.Setenv("ICARO_CONFIG", "")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := "bt" + time.Now().Format("150405")
+	cfg.Profiles[profile] = config.ProfileConfig{Agent: "claude", Image: itImage, Egress: []string{"api.anthropic.com"}}
+	cfg.Bots.Profiles, cfg.Bots.MaxActive = []string{profile}, 2
+	st, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	egress := &container.DockerEgress{Engine: eng, HelperBinary: staticIcaro(t), Log: log}
+	homes := &creds.Homes{Layout: cfg.Layout(), Volumes: eng}
+	uid := 4321
+	if os.Getuid() != 0 {
+		uid = os.Getuid()
+	}
+	mk := func() *Manager {
+		return New(Options{Store: st, Config: cfg, Engine: eng, Egress: egress, Homes: homes,
+			Images: &container.Images{Engine: eng, Pins: st}, Log: log, UID: uid, GID: uid, Execer: eng})
+	}
+	m := mk()
+	runCtx, stop := context.WithCancel(ctx)
+	go func() { _ = m.Run(runCtx) }()
+	var bots []*store.BotRow
+	t.Cleanup(func() {
+		for _, b := range bots {
+			if err := m.RemoveBot(context.Background(), b.ID); err != nil {
+				t.Errorf("cleanup %s: %v", b.Name, err)
+			}
+		}
+		ids, _ := eng.ListByLabel(context.Background(), map[string]string{container.LabelEgress: profile})
+		for _, id := range ids {
+			_ = eng.RemoveContainer(context.Background(), id)
+		}
+		_ = eng.RemoveNetwork(context.Background(), container.NetworkName(profile))
+	})
+	run := func(s *Session, script string) string {
+		t.Helper()
+		info, err := m.Exec(ctx, s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := dockerOut(container.ExecArgs(container.ExecOptions{Container: info.ContainerID, User: info.User, Cmd: []string{"sh", "-c", script}})...)
+		if err != nil {
+			t.Fatalf("exec in %s: %v %s", s.BotID, err, out)
+		}
+		return out
+	}
+	sessions := map[string]*Session{}
+	for _, name := range []string{"ann", "bob"} {
+		b := &store.BotRow{Name: name, Profile: profile, Status: store.BotActive}
+		if err := st.CreateBot(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		bots = append(bots, b)
+		s, err := m.EnsureBot(ctx, b.ID)
+		if err != nil || s.Status != StatusRunning {
+			t.Fatalf("%s: %+v %v", name, s, err)
+		}
+		sessions[name] = s
+	}
+	// Both write the same paths; each reads back only its own.
+	for name, s := range sessions {
+		run(s, "echo "+name+" > /workspace/mine && echo "+name+" > /home/icaro/mine")
+	}
+	for name, s := range sessions {
+		if out := run(s, "pwd; cat /workspace/mine /home/icaro/mine"); out != "/workspace\n"+name+"\n"+name+"\n" {
+			t.Fatalf("%s: %q", name, out)
+		}
+	}
+
+	// A stop keeps the bot's home layer and workspace.
+	ann := bots[0]
+	if err := m.StopBot(ctx, ann.ID); err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.EnsureBot(ctx, ann.ID)
+	if err != nil || s.Status != StatusRunning || s.ContainerID == sessions["ann"].ContainerID {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if out := run(s, "cat /workspace/mine /home/icaro/mine"); out != "ann\nann\n" {
+		t.Fatalf("after a stop: %q", out)
+	}
+
+	// Daemon "restart": the live bot is re-attached.
+	stop()
+	time.Sleep(100 * time.Millisecond)
+	m = mk()
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Get(ctx, s.ID); got.Status != StatusRunning || got.ContainerID != s.ContainerID {
+		t.Fatalf("after restart: %+v", got)
+	}
+	if out := run(s, "cat /home/icaro/mine"); out != "ann\n" {
+		t.Fatalf("after restart: %q", out)
+	}
+
+	// Turns run in /workspace with their message on stdin, several at
+	// once; a cancel stops the turn it names and leaves the others. The
+	// pid files live in the container's tmpfs /tmp under the read-only
+	// root. (busybox's setsid cannot wait, so this exercises the launcher
+	// without process groups; the agent images have util-linux's.)
+	var out strings.Builder
+	if _, err := m.RunTurn(ctx, s.ID, TurnRequest{ID: "T1", Cmd: []string{"sh", "-c", "pwd; cat"}, Stdin: []byte("hi")}, &out); err != nil || out.String() != "/workspace\nhi" {
+		t.Fatalf("turn: %v %q", err, out.String())
+	}
+	type ended struct {
+		id  string
+		res TurnResult
+		err error
+	}
+	ends := make(chan ended, 2)
+	for _, id := range []string{"long", "other"} {
+		go func() {
+			res, err := m.RunTurn(ctx, s.ID, TurnRequest{ID: id, Cmd: []string{"sleep", "300"}}, io.Discard)
+			ends <- ended{id, res, err}
+		}()
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for run(s, "ls /tmp/icaro-turn-long.pid /tmp/icaro-turn-other.pid 2>/dev/null | wc -l") != "2\n" {
+		if time.Now().After(deadline) {
+			t.Fatal("the turns did not start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := m.CancelTurn(ctx, s.ID, "long"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-ends:
+		if e.id != "long" || e.res.ExitCode == 0 {
+			t.Fatalf("%+v", e)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the cancelled turn kept running")
+	}
+	// Without a process group the finished T1 cannot remove its pid file;
+	// the cancel removed long's.
+	if got := run(s, "ls /tmp/icaro-turn-*.pid"); strings.Contains(got, "long") || !strings.Contains(got, "other") {
+		t.Fatalf("pid files: %q", got)
+	}
+	if err := m.CancelTurn(ctx, s.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-ends; e.id != "other" {
+		t.Fatalf("%+v", e)
+	}
+}
