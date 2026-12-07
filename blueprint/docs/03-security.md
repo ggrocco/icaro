@@ -63,7 +63,7 @@
 **Bots, computers and vault sign-in** *(proposed: [ADR 0051](adr/0051-bots.md)–[ADR 0056](adr/0056-computer-takeover.md); these become mandatory when the ADRs are accepted)*
 
 - **Who manages bots and grants.** Bots run only under profiles listed in `bots.profiles`, empty by default. Only people create bots, change a bot's profile, computer or instructions, and grant it vault entries (`admin`). No MCP tool can, including for the bot itself.
-- **Authority follows a message's origin,** server-side. Text from another bot or a workflow is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory.
+- **Authority follows a message's origin,** server-side. Text from another bot or a workflow is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory or supersede what a person's work wrote there.
 - **A bot's browser is a computer, not part of its agent container.** A computer:
   - runs under the full baseline, on Kata where its check passes, else runsc, and on runc only when set (doctor reports it);
   - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry;

@@ -12,6 +12,7 @@ import (
 
 	"icaro/internal/config"
 	"icaro/internal/logs"
+	"icaro/internal/origin"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -37,11 +38,11 @@ const (
 )
 
 // Origin kinds. A person's text is trusted as theirs; another bot's and a
-// workflow's are not (ADR 0052).
+// workflow's are not, and reach the bot as untrusted data (ADR 0052).
 const (
-	OriginPerson   = "person"
-	OriginBot      = "bot"
-	OriginWorkflow = "workflow"
+	OriginPerson   = origin.Person
+	OriginBot      = origin.Bot
+	OriginWorkflow = origin.Workflow
 )
 
 // Thread kinds and statuses, and the thread value that opens a new one.
@@ -512,17 +513,28 @@ func (in *Inbox) turn(ctx context.Context, l *loop, c *store.BotTurnClaim) {
 }
 
 // turnText is the prompt of a turn's messages: one message as it is, or
-// several, oldest first, each marked.
+// several, oldest first, each marked. A message that did not come from a
+// person is wrapped as untrusted data, labeled with its origin.
 func turnText(msgs []*store.BotMessage) string {
 	if len(msgs) == 1 {
-		return msgs[0].Body
+		return messageText(msgs[0])
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d messages are waiting in this conversation, oldest first. Answer them together, in one reply.\n", len(msgs))
 	for i, m := range msgs {
-		fmt.Fprintf(&b, "\n--- Message %d of %d, sent %s ---\n%s\n", i+1, len(msgs), m.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), m.Body)
+		fmt.Fprintf(&b, "\n--- Message %d of %d, sent %s ---\n%s\n", i+1, len(msgs), m.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), messageText(m))
 	}
 	return b.String()
+}
+
+// messageText is a message's body as the bot reads it: a person's as it
+// is, anything else's in an untrusted-data envelope.
+func messageText(m *store.BotMessage) string {
+	from := origin.Join(m.OriginKind, m.OriginRef)
+	if origin.Trusted(from) {
+		return m.Body
+	}
+	return origin.Wrap(from, m.Body)
 }
 
 // Send posts a person's message to a bot. A paused bot keeps it queued;
@@ -864,17 +876,8 @@ func actorName(actor string) string {
 	return actor
 }
 
-// origin is a message's origin as one string: person, bot:<id> or
-// workflow:<run>/<step>.
-func origin(kind, ref string) string {
-	if ref == "" {
-		return kind
-	}
-	return kind + ":" + ref
-}
-
 func toThread(t *store.BotThread) Thread {
-	return Thread{ID: t.ID, BotID: t.BotID, Kind: t.Kind, Title: t.Title, Key: t.Key, OpenedBy: origin(t.OpenedByKind, t.OpenedByRef),
+	return Thread{ID: t.ID, BotID: t.BotID, Kind: t.Kind, Title: t.Title, Key: t.Key, OpenedBy: origin.Join(t.OpenedByKind, t.OpenedByRef),
 		Status: t.Status, ConversationID: t.ConversationID, CreatedAt: t.CreatedAt, LastActivityAt: t.LastActivityAt}
 }
 
@@ -882,7 +885,7 @@ func toMessage(m *store.BotMessage) Message {
 	var att []string
 	_ = json.Unmarshal([]byte(m.Attachments), &att) // written by the store; "[]" at worst
 	return Message{ID: m.ID, ThreadID: m.ThreadID, Role: m.Role, Body: m.Body, Attachments: att, ReplyTo: m.ReplyTo,
-		Origin: origin(m.OriginKind, m.OriginRef), Actor: m.Actor, CreatedAt: m.CreatedAt}
+		Origin: origin.Join(m.OriginKind, m.OriginRef), Actor: m.Actor, CreatedAt: m.CreatedAt}
 }
 
 func toDelivery(d *store.BotDelivery) Delivery {
