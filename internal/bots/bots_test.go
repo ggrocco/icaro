@@ -23,8 +23,6 @@ func newManager(t *testing.T, profiles ...string) (*Manager, *store.Store) {
 	return New(db, profiles), db
 }
 
-func ptr(s string) *string { return &s }
-
 func TestCreateAndRules(t *testing.T) {
 	ctx := context.Background()
 	m, _ := newManager(t, "claude", "codex")

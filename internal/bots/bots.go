@@ -104,11 +104,20 @@ type Sessions interface {
 	ResetBotLogin(ctx context.Context, botID string) ([]string, error)
 }
 
+// InboxHooks is what the manager tells the inbox: a resumed bot claims
+// again, and a bot that is archived, moved to another profile or deleted
+// stops its running turns first.
+type InboxHooks interface {
+	Poke(botID string)
+	StopTurns(botID, reason string)
+}
+
 // Manager applies the rules for bots.
 type Manager struct {
 	st       Store
 	profiles []string
 	sessions Sessions
+	inbox    InboxHooks
 }
 
 // New returns a manager over st. profiles are the profiles bots may run
@@ -120,6 +129,9 @@ func New(st Store, profiles []string) *Manager {
 // SetSessions attaches the session spine. Without it a bot has no
 // container to stop and no directory to remove.
 func (m *Manager) SetSessions(s Sessions) { m.sessions = s }
+
+// SetInbox attaches the inbox.
+func (m *Manager) SetInbox(i InboxHooks) { m.inbox = i }
 
 // Profiles returns the profiles bots may run under.
 func (m *Manager) Profiles() []string { return slices.Clone(m.profiles) }
@@ -196,6 +208,7 @@ func (m *Manager) Update(ctx context.Context, ref string, req UpdateRequest) (*B
 	// A new profile is a new boundary: it applies now, not at the
 	// container's next idle stop. New instructions apply at the next start.
 	if moved {
+		m.stopTurns(row.ID, "the bot's profile changed")
 		if err := m.stop(ctx, row); err != nil {
 			return nil, err
 		}
@@ -212,7 +225,11 @@ func (m *Manager) Pause(ctx context.Context, ref string) (*Bot, error) {
 // Resume lets a paused bot claim work again. Resuming an active bot is a
 // no-op; an archived bot cannot be resumed.
 func (m *Manager) Resume(ctx context.Context, ref string) (*Bot, error) {
-	return m.move(ctx, ref, StatusActive, StatusPaused)
+	b, err := m.move(ctx, ref, StatusActive, StatusPaused)
+	if err == nil && m.inbox != nil {
+		m.inbox.Poke(b.ID)
+	}
+	return b, err
 }
 
 // Archive stops a bot for good and makes it read-only; its history stays.
@@ -223,6 +240,7 @@ func (m *Manager) Archive(ctx context.Context, ref string) (*Bot, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.stopTurns(b.ID, "the bot was archived")
 	if err := m.stop(ctx, &store.BotRow{ID: b.ID, Name: b.Name}); err != nil {
 		return nil, err
 	}
@@ -237,6 +255,7 @@ func (m *Manager) Remove(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
+	m.stopTurns(row.ID, "the bot was deleted")
 	if m.sessions != nil {
 		if err := m.sessions.RemoveBot(ctx, row.ID); err != nil {
 			return fmt.Errorf("bot %q: remove its files: %w", row.Name, err)
@@ -274,6 +293,13 @@ func (m *Manager) ResetLogin(ctx context.Context, ref string) (*LoginReset, erro
 	}
 	out.Changed = append(out.Changed, changed...)
 	return out, nil
+}
+
+// stopTurns stops a bot's running turns, if the inbox is attached.
+func (m *Manager) stopTurns(botID, reason string) {
+	if m.inbox != nil {
+		m.inbox.StopTurns(botID, reason)
+	}
 }
 
 // stop stops a bot's container, if the spine is attached.

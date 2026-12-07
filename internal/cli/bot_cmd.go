@@ -27,6 +27,7 @@ func newBotCmd(opts *Options) *cobra.Command {
 		botMoveCmd(opts, apiclient.BotResume, "Let a paused bot claim work again"),
 		botMoveCmd(opts, apiclient.BotArchive, "Stop a bot and its container for good and make it read-only; its history is kept"),
 		botRmCmd(opts), botResetLoginCmd(opts))
+	cmd.AddCommand(botInboxCmds(opts)...)
 	return cmd
 }
 

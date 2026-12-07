@@ -42,3 +42,78 @@ type UpdateBotRequest struct {
 type BotLoginReset struct {
 	Changed []string `json:"changed"`
 }
+
+// BotThread is one conversation of a bot (ADR 0052).
+// It mirrors the JSON of bots.Thread.
+type BotThread struct {
+	ID             string    `json:"id"`
+	BotID          string    `json:"bot_id"`
+	Kind           string    `json:"kind"`
+	Title          string    `json:"title,omitempty"`
+	Key            string    `json:"key,omitempty"`
+	OpenedBy       string    `json:"opened_by,omitempty"`
+	Status         string    `json:"status"`
+	ConversationID string    `json:"conversation_id,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	LastActivityAt time.Time `json:"last_activity_at"`
+}
+
+// BotMessage is text posted to a bot's thread (role in) or its reply.
+// It mirrors the JSON of bots.Message.
+type BotMessage struct {
+	ID          string       `json:"id"`
+	ThreadID    string       `json:"thread_id"`
+	Role        string       `json:"role"`
+	Body        string       `json:"body"`
+	Attachments []string     `json:"attachments,omitempty"`
+	ReplyTo     string       `json:"reply_to,omitempty"`
+	Origin      string       `json:"origin"`
+	Actor       string       `json:"actor,omitempty"`
+	CreatedAt   time.Time    `json:"created_at"`
+	Delivery    *BotDelivery `json:"delivery,omitempty"`
+}
+
+// BotDelivery is one inbound message a bot acts on.
+// It mirrors the JSON of bots.Delivery.
+type BotDelivery struct {
+	ID               string      `json:"id"`
+	BotID            string      `json:"bot_id"`
+	ThreadID         string      `json:"thread_id"`
+	MessageID        string      `json:"message_id"`
+	Status           string      `json:"status"`
+	Error            string      `json:"error,omitempty"`
+	ReplyMessageID   string      `json:"reply_message_id,omitempty"`
+	TurnID           string      `json:"turn_id,omitempty"`
+	ParentDeliveryID string      `json:"parent_delivery_id,omitempty"`
+	RootDeliveryID   string      `json:"root_delivery_id"`
+	Depth            int         `json:"depth"`
+	CreatedAt        time.Time   `json:"created_at"`
+	ClaimedAt        *time.Time  `json:"claimed_at,omitempty"`
+	StartedAt        *time.Time  `json:"started_at,omitempty"`
+	FinishedAt       *time.Time  `json:"finished_at,omitempty"`
+	Message          *BotMessage `json:"message,omitempty"`
+	Reply            *BotMessage `json:"reply,omitempty"`
+}
+
+// BotThreadDetail is a thread with its last messages.
+// It mirrors the JSON of bots.ThreadDetail.
+type BotThreadDetail struct {
+	BotThread
+	Messages []BotMessage `json:"messages"`
+}
+
+// SendBotMessageRequest posts a person's message to a bot.
+// It mirrors the JSON of bots.SendRequest.
+type SendBotMessageRequest struct {
+	Text   string `json:"text"`
+	Thread string `json:"thread,omitempty"`
+	Title  string `json:"title,omitempty"`
+}
+
+// BotSendResult is what a send posted.
+// It mirrors the JSON of bots.SendResult.
+type BotSendResult struct {
+	Thread   BotThread   `json:"thread"`
+	Message  BotMessage  `json:"message"`
+	Delivery BotDelivery `json:"delivery"`
+}

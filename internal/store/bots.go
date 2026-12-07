@@ -42,12 +42,18 @@ func (s *Store) CreateBot(ctx context.Context, b *BotRow) error {
 		b.Status = BotActive
 	}
 	b.CreatedAt, b.UpdatedAt = now, now
-	_, err := s.exec(ctx, `INSERT INTO bots (`+botCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		b.ID, b.Name, b.DisplayName, b.Description, b.Profile, b.Instructions, b.Status, b.CreatedBy, ts(now), ts(now))
-	if isUniqueViolation(err) {
-		return ErrConflict
-	}
-	return err
+	// A bot is created with its main thread (ADR 0052).
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO bots (`+botCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`),
+			b.ID, b.Name, b.DisplayName, b.Description, b.Profile, b.Instructions, b.Status, b.CreatedBy, ts(now), ts(now))
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		return s.insertBotThread(ctx, tx, &BotThread{BotID: b.ID, Kind: BotThreadMain, Title: "Main"}, now)
+	})
 }
 
 // GetBot fetches a bot by id or, failing that, by name.
@@ -68,19 +74,7 @@ func (s *Store) ListBots(ctx context.Context, all bool) ([]*BotRow, error) {
 		args = append(args, BotArchived)
 	}
 	rows, err := s.query(ctx, q+` ORDER BY name`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []*BotRow
-	for rows.Next() {
-		b, err := scanBot(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
+	return scanRows(rows, err, scanBot)
 }
 
 // UpdateBot writes a bot's editable fields (display name, description,
@@ -118,13 +112,18 @@ func (s *Store) SetBotStatus(ctx context.Context, id, status string, from ...str
 	return s.botChanged(ctx, res, id)
 }
 
-// DeleteBot removes a bot.
+// DeleteBot removes a bot with its inbox.
 func (s *Store) DeleteBot(ctx context.Context, id string) error {
-	res, err := s.exec(ctx, `DELETE FROM bots WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	return affected(res)
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		// Children first, as DeleteChat does, so both backends behave alike.
+		for _, q := range []string{`DELETE FROM bot_deliveries WHERE bot_id = ?`, `DELETE FROM bot_messages WHERE bot_id = ?`, `DELETE FROM bot_threads WHERE bot_id = ?`} {
+			if _, err := tx.ExecContext(ctx, s.rebind(q), id); err != nil {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM bots WHERE id = ?`), id)
+		return wrote(res, err)
+	})
 }
 
 // botChanged turns an update that changed no row into ErrNotFound when the
@@ -145,7 +144,7 @@ func (s *Store) botChanged(ctx context.Context, res sql.Result, id string) error
 	return ErrConflict
 }
 
-func scanBot(sc interface{ Scan(...any) error }) (*BotRow, error) {
+func scanBot(sc scanner) (*BotRow, error) {
 	var b BotRow
 	var created, updated string
 	if err := sc.Scan(&b.ID, &b.Name, &b.DisplayName, &b.Description, &b.Profile, &b.Instructions, &b.Status, &b.CreatedBy, &created, &updated); err != nil {

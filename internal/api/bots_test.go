@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"icaro/internal/bots"
+	"icaro/internal/config"
 	"icaro/internal/crypto"
 	"icaro/internal/service"
 	"icaro/internal/service/botsvc"
@@ -33,7 +34,10 @@ func newBotFixture(t *testing.T) (*vaultFixture, *store.Store) {
 	key, _ := crypto.NewKey()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
-	RegisterBots(s, botsvc.New(bots.New(st, []string{"claude", "codex"})))
+	m := bots.New(st, []string{"claude", "codex"})
+	in := bots.NewInbox(bots.InboxOptions{Store: st, Config: &config.Config{}}) // not run: messages stay queued
+	m.SetInbox(in)
+	RegisterBots(s, botsvc.New(m, in))
 	f := &vaultFixture{t: t, st: st}
 	f.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(f.srv.Close)
@@ -116,5 +120,77 @@ func TestBotRoutes(t *testing.T) {
 	_ = st.Close()
 	if code, _ := f.do("GET", "/api/v1/bots", f.read, ""); code != http.StatusInternalServerError && code != http.StatusUnauthorized {
 		t.Fatalf("a closed store: %d", code)
+	}
+}
+
+func TestBotInboxRoutes(t *testing.T) {
+	f, _ := newBotFixture(t)
+	decode := func(body string, v any) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(body), v); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+	}
+	if code, body := f.do("POST", "/api/v1/bots", f.write, `{"name":"billing","profile":"claude"}`); code != 201 {
+		t.Fatalf("%d %s", code, body)
+	}
+	code, body := f.do("POST", "/api/v1/bots/billing/messages", f.write, `{"text":"hello"}`)
+	var sent botsvc.SendResult
+	decode(body, &sent)
+	if code != 201 || sent.Message.Actor != "token:writer" || sent.Thread.Kind != bots.ThreadMain {
+		t.Fatalf("send: %d %s", code, body)
+	}
+	code, body = f.do("POST", "/api/v1/bots/billing/messages", f.write, `{"text":"task","thread":"new","title":"Invoices"}`)
+	var task botsvc.SendResult
+	decode(body, &task)
+	if code != 201 || task.Thread.Title != "Invoices" {
+		t.Fatalf("send to a new thread: %d %s", code, body)
+	}
+	d, th := "/api/v1/bots/billing/deliveries/"+sent.Delivery.ID, "/api/v1/bots/billing/threads/"+task.Thread.ID
+	steps := []struct {
+		method, path, tok, body string
+		code                    int
+		want                    string
+	}{
+		{"POST", "/api/v1/bots/billing/messages", f.read, `{"text":"x"}`, 403, ""},
+		{"POST", "/api/v1/bots/billing/messages", f.write, `{"text":""}`, 400, "empty"},
+		{"POST", "/api/v1/bots/billing/messages", f.write, `{"text":`, 400, ""},
+		{"POST", "/api/v1/bots/nope/messages", f.write, `{"text":"x"}`, 404, ""},
+		{"GET", "/api/v1/bots/billing/threads", f.read, "", 200, `"title":"Invoices"`},
+		{"GET", "/api/v1/bots/nope/threads", f.read, "", 404, ""},
+		{"GET", th, f.read, "", 200, `"body":"task"`},
+		{"GET", "/api/v1/bots/billing/threads/t_none", f.read, "", 404, ""},
+		{"GET", "/api/v1/bots/billing/deliveries?status=queued,running&limit=10", f.read, "", 200, `"status":"queued"`},
+		{"GET", "/api/v1/bots/billing/deliveries?status=done", f.read, "", 400, "unknown delivery status"},
+		{"GET", "/api/v1/bots/billing/deliveries?status=cancelled", f.read, "", 200, `{"deliveries":[]}`},
+		{"GET", "/api/v1/bots/nope/deliveries", f.read, "", 404, ""},
+		{"GET", d, f.read, "", 200, `"body":"hello"`},
+		{"GET", "/api/v1/bots/billing/deliveries/d_none", f.read, "", 404, ""},
+		{"POST", d + "/cancel", f.read, "", 403, ""},
+		{"POST", d + "/cancel", f.write, "", 200, `"error":"cancelled by token:writer"`},
+		{"POST", d + "/cancel", f.write, "", 409, "cannot be cancelled"},
+		{"POST", "/api/v1/bots/billing/deliveries/d_none/cancel", f.write, "", 404, ""},
+		{"POST", d + "/retry", f.read, "", 403, ""},
+		{"POST", d + "/retry", f.write, "", 201, `"body":"hello"`},
+		{"POST", "/api/v1/bots/billing/deliveries/d_none/retry", f.write, "", 404, ""},
+		{"POST", th + "/close", f.read, "", 403, ""},
+		{"POST", th + "/close", f.write, "", 200, `"status":"closed"`},
+		{"POST", th + "/close", f.write, "", 409, "already closed"},
+		{"POST", "/api/v1/bots/nope/threads/t/close", f.write, "", 404, ""},
+		{"GET", "/api/v1/bots/billing/threads", f.read, "", 200, `"kind":"main"`},
+		{"GET", "/api/v1/bots/billing/threads?all=true", f.read, "", 200, `"status":"closed"`},
+	}
+	for i, s := range steps {
+		code, body := f.do(s.method, s.path, s.tok, s.body)
+		var compact bytes.Buffer
+		if json.Compact(&compact, []byte(body)) == nil {
+			body = compact.String()
+		}
+		if code != s.code || !strings.Contains(body, s.want) {
+			t.Fatalf("step %d %s %s: %d %s", i, s.method, s.path, code, body)
+		}
+	}
+	if _, body := f.do("GET", "/api/v1/bots/billing/threads", f.read, ""); strings.Contains(body, "Invoices") {
+		t.Fatalf("a closed thread is listed only with all=true: %s", body)
 	}
 }
