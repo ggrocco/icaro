@@ -95,8 +95,15 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 		_ = a.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// A database that holds sealed values never gets a new key: one that
+	// cannot be found is out of reach, not absent.
+	sealed, err := st.SealedValues(ctx)
+	if err != nil {
+		_ = a.Close()
+		return nil, err
+	}
 	// The daemon cannot prompt: the fallback file needs ICARO_PASSWORD.
-	key, keyInfo, err := secrets.LoadMasterKey(ctx, secrets.KeyOptions{Dir: a.Layout.Secrets(), Keyring: secrets.DefaultKeyring(nil), Create: true})
+	key, keyInfo, err := secrets.LoadMasterKey(ctx, secrets.KeyOptions{Dir: a.Layout.Secrets(), Keyring: secrets.DefaultKeyring(nil), Create: true, Sealed: sealed})
 	if err != nil {
 		_ = a.Close()
 		return nil, err

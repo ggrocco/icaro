@@ -69,10 +69,28 @@ func execRunner(ctx context.Context, stdin []byte, name string, args ...string) 
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return out, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+		ce := &cmdError{name: name, code: -1, stderr: strings.TrimSpace(stderr.String()), err: err}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			ce.code = exit.ExitCode()
+		}
+		return out, ce
 	}
 	return out, nil
 }
+
+// cmdError is a failed keyring command: its exit code (-1 when it did not
+// exit normally) and what it wrote to stderr, so a backend can tell "no
+// such item" from every other failure without matching message text.
+type cmdError struct {
+	name   string
+	code   int
+	stderr string
+	err    error
+}
+
+func (e *cmdError) Error() string { return fmt.Sprintf("%s: %v: %s", e.name, e.err, e.stderr) }
+func (e *cmdError) Unwrap() error { return e.err }
 
 // Keyring is an OS secret store holding one value per (service, account).
 type Keyring interface {
@@ -136,7 +154,12 @@ func (k secretService) Available(ctx context.Context) bool {
 func (k secretService) Get(ctx context.Context) (string, bool, error) {
 	out, err := k.run(ctx, nil, "secret-tool", "lookup", "service", keyringService, "account", keyringAccount)
 	if err != nil {
-		if strings.Contains(err.Error(), "exit status 1") && !strings.Contains(err.Error(), "org.freedesktop") {
+		// A missing item exits 1 and prints nothing. Exit 1 with a message
+		// (a locked collection, a dismissed unlock prompt) is a failure:
+		// reading it as "no key" would have the caller create a new key
+		// and overwrite the stored one.
+		var ce *cmdError
+		if errors.As(err, &ce) && ce.code == 1 && ce.stderr == "" {
 			return "", false, nil
 		}
 		return "", false, err
@@ -175,7 +198,16 @@ type KeyOptions struct {
 	Password func() (string, error)
 	// Create generates a key when none exists.
 	Create bool
+	// Sealed is how many values in the database are sealed with the
+	// current key. When it is above zero no new key is created: a key
+	// that cannot be found has been lost or is out of reach (a locked
+	// keyring), and a new one would make every sealed value unreadable.
+	Sealed int
 }
+
+// ErrKeyUnreachable reports that no master key was found although the
+// database holds values sealed with one.
+var ErrKeyUnreachable = errors.New("master key not found, but the database holds values sealed with one")
 
 // KeyInfo reports where the key came from.
 type KeyInfo struct {
@@ -241,6 +273,8 @@ func LoadMasterKey(ctx context.Context, o KeyOptions) (*crypto.Key, KeyInfo, err
 		key = k
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, KeyInfo{}, err
+	} else if o.Sealed > 0 {
+		return nil, KeyInfo{}, fmt.Errorf("%w (%d); refusing to create a new key: unlock the OS key store, restore %s, or set %s", ErrKeyUnreachable, o.Sealed, encPath, crypto.MasterKeyEnv)
 	} else if !o.Create {
 		return nil, KeyInfo{}, errors.New("master key not found: run `icaro init`")
 	} else {
