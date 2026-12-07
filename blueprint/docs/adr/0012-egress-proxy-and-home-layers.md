@@ -1,6 +1,6 @@
 # ADR 0012 — Egress proxy topology and profile home layers
 
-**Status:** Accepted — implements [ADR 0005](0005-persistent-home-egress.md); records the outcome of spike S2 on Linux
+**Status:** Accepted — implements [ADR 0005](0005-persistent-home-egress.md); records the outcome of spike S2 on Linux. Amended by [ADR 0057](0057-egress-address-guard.md): the proxy resolves an allowed name itself and dials only checked addresses, private ones only for a `private:` entry. Amended by [ADR 0058](0058-egress-allowlist-ports.md): an entry is `[private:]host[:port]`, and one without a port allows only CONNECT to 443 and plain HTTP to 80.
 
 ## Context
 
@@ -11,7 +11,7 @@ ADR 0005 makes the egress allowlist the primary mitigation for a credential that
 **Egress.**
 
 - Each profile gets an **internal Docker network** `icaro-egress-<profile>` (`--internal`: no route off the host). Agent containers join only that network, so a direct connection to any outside address fails.
-- One **proxy container** per profile runs `icaro egress-proxy --allow <list>` on that network (alias `icaro-egress`) and on the default bridge. It speaks HTTP `CONNECT` and absolute-URI HTTP, allows a host only if it matches the profile's allowlist (exact name or `*.domain`), never inspects TLS, and logs denials. Agents get `HTTP(S)_PROXY=http://icaro-egress:3128`.
+- One **proxy container** per profile runs `icaro egress-proxy --allow <list>` on that network (alias `icaro-egress`) and on the default bridge. It speaks HTTP `CONNECT` and absolute-URI HTTP, allows a host only if it matches the profile's allowlist (exact name or `*.domain`; since [ADR 0057](0057-egress-address-guard.md) and [ADR 0058](0058-egress-allowlist-ports.md) also its resolved address and its port), never inspects TLS, and logs denials. Agents get `HTTP(S)_PROXY=http://icaro-egress:3128`.
 - The proxy container runs under the same baseline as every Ícaro container (non-root `65534`, read-only root, no capabilities). Its image is `docker.helper_image` when configured, otherwise — on Linux — an image the daemon builds with `docker import` from its own static binary. The proxy is recreated whenever the allowlist changes (a hash label).
 - An empty allowlist creates the network and no proxy: the container has no network at all.
 

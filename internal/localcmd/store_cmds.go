@@ -25,14 +25,29 @@ func init() {
 // loadMasterKey resolves (or creates) the master key, prompting for the
 // fallback-file password on a terminal.
 func loadMasterKey(cmd *cobra.Command, cfg *config.Config) (*crypto.Key, secrets.KeyInfo, error) {
+	sealed, err := sealedValues(cmd.Context(), cfg)
+	if err != nil {
+		return nil, secrets.KeyInfo{}, err
+	}
 	key, info, err := secrets.LoadMasterKey(cmd.Context(), secrets.KeyOptions{
 		Dir: cfg.Layout().Secrets(), Keyring: secrets.DefaultKeyring(nil), Create: true,
-		Password: passwordPrompt(cmd.ErrOrStderr(), true),
+		Password: passwordPrompt(cmd.ErrOrStderr(), true), Sealed: sealed,
 	})
 	if err == nil && info.Warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", info.Warning)
 	}
 	return key, info, err
+}
+
+// sealedValues counts the database's values sealed with the master key,
+// so loading the key never replaces one they depend on.
+func sealedValues(ctx context.Context, cfg *config.Config) (int, error) {
+	s, err := openStore(ctx, cfg)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = s.Close() }()
+	return s.SealedValues(ctx)
 }
 
 // openStore opens the configured database, creating the state root.

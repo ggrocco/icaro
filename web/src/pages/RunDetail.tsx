@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, subscribeRun, terminal, type RunInfo, type StepInfo } from "../api";
+import { api, appendLog, subscribeRun, terminal, type RunInfo, type StepInfo, type StepLog } from "../api";
 import { RunGraph } from "../components/lazy";
 import { Deadline, ErrorBox, Loading, PageHeader, Status, When, duration } from "../components/common";
 import { Icon } from "../components/icons";
@@ -13,7 +13,7 @@ export function RunDetail({ id }: { id: string }) {
   const [error, setError] = useState<Error | undefined>();
   const [yaml, setYaml] = useState<string | undefined>();
   const [selected, setSelected] = useState<string | undefined>();
-  const [logs, setLogs] = useState<Record<string, string>>({});
+  const [logs, setLogs] = useState<Record<string, StepLog>>({});
   const [live, setLive] = useState(false);
   const logRef = useRef<HTMLPreElement>(null);
   // Once the stream reports the final state, late responses (e.g. to a
@@ -49,7 +49,7 @@ export function RunDetail({ id }: { id: string }) {
           // A step event carries no approval; load it to show the request.
           if (e.status === "waiting") api.getRun(id).then((r) => apply(r)).catch(setError);
         } else {
-          setLogs((l) => ({ ...l, [e.step]: (l[e.step] ?? "") + e.line + "\n" }));
+          setLogs((l) => appendLog(l, e));
         }
         setLive(true);
       },
@@ -209,9 +209,9 @@ export function RunDetail({ id }: { id: string }) {
                 <p className="muted small">No outputs.</p>
               )}
               <h3 className="h4">Logs</h3>
-              {logs[step.id] || step.log_size ? (
+              {logs[step.id]?.text || step.log_size ? (
                 <pre className="code logs" ref={logRef} aria-live="polite" aria-label={`Logs for ${step.id}`}>
-                  {logs[step.id] || "…"}
+                  {logs[step.id]?.text || "…"}
                 </pre>
               ) : (
                 <p className="muted small" aria-live="polite">

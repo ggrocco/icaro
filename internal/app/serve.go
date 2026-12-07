@@ -61,18 +61,26 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 
 	go func() { errCh <- a.Run(runCtx) }()
 
+	err = awaitStop(ctx, errCh, log)
+	cancel()
+	shutdown(servers)
+	return err
+}
+
+// awaitStop waits until ctx ends or the first value on errCh, and returns
+// that value if it is an error. Every other stop is logged as a shutdown.
+// The components return nil as soon as ctx is cancelled, so after a stop
+// right after start both cases can be ready by the time the select runs,
+// and either may win: the log line cannot belong to one case.
+func awaitStop(ctx context.Context, errCh <-chan error, log *slog.Logger) error {
 	select {
 	case <-ctx.Done():
-		log.Info("shutting down")
 	case err := <-errCh:
 		if err != nil {
-			cancel()
-			shutdown(servers)
 			return err
 		}
 	}
-	cancel()
-	shutdown(servers)
+	log.Info("shutting down")
 	return nil
 }
 

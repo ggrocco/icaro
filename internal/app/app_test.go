@@ -658,10 +658,21 @@ func TestAssistantCheck(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	p := cfg.Profiles["claude"]
-	p.Egress = []string{"claude.ai"}
-	cfg.Profiles["claude"] = p
-	if r := run(); r.Severity != doctor.Warning || !strings.Contains(r.Detail, "does not reach api.anthropic.com") {
-		t.Fatalf("%+v", r)
+	// The provider is reached over CONNECT on 443, by any entry that
+	// allows that (ADR 0058), and not by one on another port.
+	for _, egress := range [][]string{{"claude.ai"}, {"api.anthropic.com:8443"}, {"not a host", "claude.ai"}} {
+		p.Egress = egress
+		cfg.Profiles["claude"] = p
+		if r := run(); r.Severity != doctor.Warning || !strings.Contains(r.Detail, "does not reach api.anthropic.com") {
+			t.Fatalf("%v: %+v", egress, r)
+		}
+	}
+	for _, egress := range [][]string{{"*.anthropic.com"}, {"private:api.anthropic.com"}, {"API.anthropic.com:443"}} {
+		p.Egress = egress
+		cfg.Profiles["claude"] = p
+		if r := run(); r.Severity != doctor.OK {
+			t.Fatalf("%v reaches the provider: %+v", egress, r)
+		}
 	}
 	p.Inject = map[string]string{"anthropic": "key"}
 	cfg.Profiles["claude"] = p
@@ -747,5 +758,37 @@ func TestDistillCheck(t *testing.T) {
 	}
 	if r := DistillCheck(cfg, nil).Run(ctx); r.Severity != doctor.OK {
 		t.Fatalf("without a store: %+v", r)
+	}
+}
+
+// A daemon whose key is out of reach never starts with a new one: the
+// database's sealed values would all become unreadable.
+func TestNewKeepsSealedDataKey(t *testing.T) {
+	host := startFakeDocker(t, &fakeDocker{})
+	cfg := testConfig(t, host)
+	a, err := New(context.Background(), cfg, discardLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.PutSecret(context.Background(), &store.SecretRow{Name: "token", ValueCT: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.Close()
+
+	// The key no longer comes from the environment, no OS key store is
+	// reachable, and a password would let a new key file be written.
+	t.Setenv(crypto.MasterKeyEnv, "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	t.Setenv(secrets.PasswordEnv, "pw")
+	a, err = New(context.Background(), cfg, discardLog())
+	if err == nil {
+		_ = a.Close()
+		t.Fatal("started with a new master key over sealed data")
+	}
+	if !errors.Is(err, secrets.ErrKeyUnreachable) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Layout().Secrets(), "master.key.enc")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a new key file was written")
 	}
 }
