@@ -143,25 +143,27 @@ func TestCollectRootEdges(t *testing.T) {
 	}
 
 	// An unreadable transcript is skipped, not fatal.
-	if err := scanFile(filepath.Join(dir, "absent.jsonl"), func(*ccLine) { t.Fatal("no lines") }); err != nil {
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := scanFile(r, "absent.jsonl", func(*ccLine) { t.Fatal("no lines") }); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestInProjectsAndProfileRoots(t *testing.T) {
 	for p, want := range map[string]bool{
-		"/r/projects/a/s.jsonl":                true,
-		"/r/home/.claude/projects/a/s.jsonl":   true,
-		"/r/x/.config/claude/projects/s.jsonl": true,
-		"/r/home/.claude/todos/s.jsonl":        false,
-		"/r/notprojects/s.jsonl":               false,
+		"projects/a/s.jsonl":                true,
+		"home/.claude/projects/a/s.jsonl":   true,
+		"x/.config/claude/projects/s.jsonl": true,
+		"home/.claude/todos/s.jsonl":        false,
+		"notprojects/s.jsonl":               false,
 	} {
-		if got := inProjects("/r", p); got != want {
+		if got := inProjects(p); got != want {
 			t.Errorf("%s: %v", p, got)
 		}
-	}
-	if inProjects("/r", "relative/projects/s.jsonl") {
-		t.Error("a path that cannot be made relative is outside")
 	}
 	if ProfileRoots(filepath.Join(t.TempDir(), "absent")) != nil {
 		t.Fatal("a missing homes dir has no roots")

@@ -217,3 +217,28 @@ func TestKind(t *testing.T) {
 		}
 	}
 }
+
+func TestOpen(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	put(t, dir, "f", "abc")
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := openRoot(t, dir)
+	f, fi, err := Open(r, "f")
+	if err != nil || fi.Size() != 3 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	b := make([]byte, 8)
+	if n, _ := f.Read(b); string(b[:n]) != "abc" {
+		t.Fatalf("%q", b[:n])
+	}
+	_ = f.Close()
+	if f, fi, err := Open(r, "d"); !errors.Is(err, ErrNotRegular) || f != nil || fi != nil {
+		t.Fatalf("a directory: %v %v %v", f, fi, err)
+	}
+	if _, _, err := Open(r, "missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+}
