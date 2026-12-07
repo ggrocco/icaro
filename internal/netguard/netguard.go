@@ -4,7 +4,10 @@
 // check and the connection: there is no rebinding window.
 //
 // The integration action executor's SSRF guard (ADR 0016) and the egress
-// proxy (ADR 0057) share it, so the blocked ranges are defined once.
+// proxy (ADR 0057) share it, so the blocked ranges are defined once. It
+// also parses and matches the egress allowlist, [private:]host[:port]
+// (ADR 0058), so the proxy and the config validator read entries the
+// same way.
 package netguard
 
 import (

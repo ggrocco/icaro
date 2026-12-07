@@ -4,12 +4,16 @@
 // network; agent containers can only reach the outside through it.
 //
 // It speaks HTTP CONNECT (for TLS) and absolute-URI HTTP forwarding, and
-// denies every host that is not allow-listed. It never inspects TLS.
+// denies every host and port that is not allow-listed. It never inspects
+// TLS.
 //
 // An allow-listed host is also checked by address (ADR 0057): the proxy
 // resolves it, refuses addresses in private, loopback, link-local and
 // reserved ranges (internal/netguard), and connects to the address it
 // checked. A host listed as "private:host" may resolve to such addresses.
+//
+// An entry also limits the port (ADR 0058): without one it allows 443 for
+// CONNECT and 80 for plain HTTP; "host:port" allows that port instead.
 package egressproxy
 
 import (
@@ -19,6 +23,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -27,40 +32,21 @@ import (
 
 // PrivatePrefix marks an allowlist entry whose host may resolve to a
 // private, loopback, link-local or reserved address, such as a registry on
-// the LAN: "private:registry.lan" or "private:*.corp.example".
-const PrivatePrefix = "private:"
+// the LAN: "private:registry.lan:5000" or "private:*.corp.example".
+const PrivatePrefix = netguard.PrivatePrefix
 
-// Allowed matches host against the allowlist: exact names, or "*.domain"
-// for any subdomain of domain, with or without the private: prefix.
-func Allowed(allow []string, host string) bool { return match(allow, host, false) }
+// The ports an allowlist entry without one allows (ADR 0058).
+const (
+	ConnectPort = "443" // CONNECT, i.e. TLS
+	HTTPPort    = "80"  // absolute-URI plain HTTP
+)
 
-// AllowedPrivate reports whether host matches an entry with the private:
-// prefix, so it may be dialed at a private address.
-func AllowedPrivate(allow []string, host string) bool { return match(allow, host, true) }
-
-func match(allow []string, host string, privateOnly bool) bool {
-	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, a := range allow {
-		a = strings.ToLower(strings.TrimSpace(a))
-		private := strings.HasPrefix(a, PrivatePrefix)
-		if privateOnly && !private {
-			continue
-		}
-		a = strings.TrimPrefix(a, PrivatePrefix)
-		switch {
-		case a == "":
-		case a == h:
-			return true
-		case strings.HasPrefix(a, "*.") && strings.HasSuffix(h, a[1:]) && len(h) > len(a)-1:
-			return true
-		}
-	}
-	return false
-}
+// errNotAllowed is the upstream dial's own allowlist refusal.
+var errNotAllowed = errors.New("icaro egress: not in this profile's egress allowlist")
 
 // Proxy is the HTTP handler.
 type Proxy struct {
-	Allow []string
+	Allow netguard.Allowlist
 	Log   *slog.Logger
 	// Resolver resolves upstream host names (tests inject one).
 	Resolver netguard.Resolver
@@ -72,44 +58,88 @@ type Proxy struct {
 	transport *http.Transport
 }
 
-// New returns a proxy for allow.
-func New(allow []string, log *slog.Logger) *Proxy {
+// New returns a proxy for the allowlist entries allow,
+// [private:]host[:port] (netguard.ParseRule); an invalid entry is an
+// error.
+func New(allow []string, log *slog.Logger) (*Proxy, error) {
+	rules, err := netguard.ParseAllowlist(allow)
+	if err != nil {
+		return nil, err
+	}
 	if log == nil {
 		log = slog.Default()
 	}
-	p := &Proxy{Allow: allow, Log: log, Resolver: net.DefaultResolver}
+	p := &Proxy{Allow: rules, Log: log, Resolver: net.DefaultResolver}
 	d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	p.Dial = d.DialContext
 	p.transport = &http.Transport{
-		Proxy:                 nil, // never chain through the environment
-		DialContext:           p.dialUpstream,
+		Proxy: nil, // never chain through the environment
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return p.dialUpstream(ctx, network, addr, HTTPPort)
+		},
 		MaxIdleConns:          32,
 		IdleConnTimeout:       60 * time.Second,
 		ResponseHeaderTimeout: 120 * time.Second,
 	}
-	return p
+	return p, nil
 }
 
-// dialUpstream resolves addr's host and connects only to an address
-// outside the blocked ranges, unless the host is listed with private:.
-func (p *Proxy) dialUpstream(ctx context.Context, network, addr string) (net.Conn, error) {
-	private := func(host string) bool { return AllowedPrivate(p.Allow, host) }
+// dialUpstream connects to addr if the allowlist allows it, defaultPort
+// being what an entry without a port allows. The address guard resolves
+// the host and connects only to an address outside the blocked ranges,
+// unless the matching entry is private:. It applies the allowlist itself,
+// so the HTTP transport cannot dial anything ServeHTTP refused.
+func (p *Proxy) dialUpstream(ctx context.Context, network, addr, defaultPort string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	rule, ok := p.Allow.Match(host, port, defaultPort)
+	if !ok {
+		return nil, errNotAllowed
+	}
+	private := func(string) bool { return rule.Private }
 	return netguard.Dial(p.Resolver, p.Dial, private)(ctx, network, addr)
 }
 
-func (p *Proxy) deny(w http.ResponseWriter, host string) {
-	p.Log.Warn("egress denied", "host", host, "reason", "not allow-listed")
-	http.Error(w, "icaro egress: "+host+" is not in this profile's egress allowlist", http.StatusForbidden)
+// permit checks host and port against the allowlist, defaultPort being
+// what an entry without a port allows, and answers the refusal when they
+// are not allowed: a listed host on an unlisted port gets the entry that
+// would allow it.
+func (p *Proxy) permit(w http.ResponseWriter, host, port, defaultPort string) (netguard.Rule, bool) {
+	if rule, ok := p.Allow.Match(host, port, defaultPort); ok {
+		return rule, true
+	}
+	listed, ok := p.Allow.Named(host)
+	if !ok {
+		p.Log.Warn("egress denied", "host", host, "port", port, "reason", "not allow-listed")
+		http.Error(w, "icaro egress: "+host+" is not in this profile's egress allowlist", http.StatusForbidden)
+		return netguard.Rule{}, false
+	}
+	p.Log.Warn("egress denied", "host", host, "port", port, "reason", "port not listed")
+	http.Error(w, "icaro egress: port "+port+" of "+host+" is not in this profile's egress allowlist; an entry without a port "+
+		"allows only 443 for CONNECT and 80 for plain HTTP, so list "+entry(host, port, listed.Private)+" to allow it", http.StatusForbidden)
+	return netguard.Rule{}, false
+}
+
+// entry is the narrowest allowlist entry for host on port ("" for the
+// default port), with the private: prefix when private.
+func entry(host, port string, private bool) string {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	if a, err := netip.ParseAddr(h); err == nil {
+		h = a.Unmap().String()
+	}
+	return netguard.Rule{Host: h, Port: port, Private: private}.String()
 }
 
 // upstreamError answers a failed upstream connection: a host refused by
 // the address guard is a denial (403) that says how to allow it; any
 // other failure is a bad gateway.
-func (p *Proxy) upstreamError(w http.ResponseWriter, host string, err error) {
+func (p *Proxy) upstreamError(w http.ResponseWriter, host string, rule netguard.Rule, err error) {
 	if errors.Is(err, netguard.ErrBlocked) {
 		p.Log.Warn("egress denied", "host", host, "reason", "private address")
 		http.Error(w, "icaro egress: "+host+" resolves only to private, loopback, link-local or reserved addresses; "+
-			"to allow it, list it as "+PrivatePrefix+host+" in this profile's egress allowlist", http.StatusForbidden)
+			"to allow it, list it as "+entry(host, rule.Port, true)+" in this profile's egress allowlist", http.StatusForbidden)
 		return
 	}
 	http.Error(w, "icaro egress proxy: "+err.Error(), http.StatusBadGateway)
@@ -128,9 +158,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "icaro egress proxy: only http:// may be forwarded; use CONNECT for TLS", http.StatusBadRequest)
 		return
 	}
-	host := r.URL.Hostname()
-	if !Allowed(p.Allow, host) {
-		p.deny(w, host)
+	host, port := r.URL.Hostname(), r.URL.Port()
+	if port == "" {
+		port = HTTPPort
+	}
+	rule, ok := p.permit(w, host, port, HTTPPort)
+	if !ok {
 		return
 	}
 	out := r.Clone(r.Context())
@@ -138,7 +171,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	removeHopHeaders(out.Header)
 	resp, err := p.transport.RoundTrip(out)
 	if err != nil {
-		p.upstreamError(w, host, err)
+		p.upstreamError(w, host, rule, err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -158,8 +191,8 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "icaro egress proxy: CONNECT needs host:port", http.StatusBadRequest)
 		return
 	}
-	if !Allowed(p.Allow, host) {
-		p.deny(w, host)
+	rule, ok := p.permit(w, host, port, ConnectPort)
+	if !ok {
 		return
 	}
 	hj, ok := w.(http.Hijacker)
@@ -167,9 +200,9 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "hijacking unsupported", http.StatusInternalServerError)
 		return
 	}
-	upstream, err := p.dialUpstream(r.Context(), "tcp", net.JoinHostPort(host, port))
+	upstream, err := p.dialUpstream(r.Context(), "tcp", net.JoinHostPort(host, port), ConnectPort)
 	if err != nil {
-		p.upstreamError(w, host, err)
+		p.upstreamError(w, host, rule, err)
 		return
 	}
 	client, buf, err := hj.Hijack()
@@ -209,7 +242,7 @@ func removeHopHeaders(h http.Header) {
 
 // ListenAndServe runs the proxy on addr until ctx ends.
 func ListenAndServe(ctx context.Context, addr string, p *Proxy) error {
-	p.Log.Info("egress proxy listening", "addr", addr, "allow", strings.Join(p.Allow, ","))
+	p.Log.Info("egress proxy listening", "addr", addr, "allow", p.Allow.String())
 	return Serve(ctx, addr, p)
 }
 

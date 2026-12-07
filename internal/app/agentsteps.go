@@ -8,7 +8,6 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,9 +16,11 @@ import (
 
 	"icaro/internal/config"
 	"icaro/internal/container/docker"
+	"icaro/internal/container/egressproxy"
 	"icaro/internal/container/sandbox"
 	"icaro/internal/creds"
 	"icaro/internal/doctor"
+	"icaro/internal/netguard"
 	"icaro/internal/store"
 )
 
@@ -39,12 +40,26 @@ func profileProblems(cfg *config.Config, name string, prof config.ProfileConfig,
 	if !signedIn {
 		probs = append(probs, fmt.Sprintf("profile %s is not signed in; run `icaro login %s`", name, name))
 	}
+	allow := egressRules(prof.Egress)
 	for _, host := range assistantHosts[agent.Name] {
-		if !slices.Contains(prof.Egress, host) {
+		// The agent CLI reaches its provider over TLS, a CONNECT to 443.
+		if _, ok := allow.Match(host, egressproxy.ConnectPort, egressproxy.ConnectPort); !ok {
 			probs = append(probs, fmt.Sprintf("profile %s's egress allowlist does not reach %s", name, host))
 		}
 	}
 	return probs
+}
+
+// egressRules parses a profile's egress allowlist the way the egress proxy
+// does (ADR 0058), skipping entries config validation reports.
+func egressRules(entries []string) netguard.Allowlist {
+	var out netguard.Allowlist
+	for _, e := range entries {
+		if r, err := netguard.ParseRule(e); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // CLIVersions reports the agent CLI version inside an image. It returns
