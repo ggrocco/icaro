@@ -217,6 +217,7 @@ linters:
             - "**/internal/container/docker/**"
             - "**/internal/container/sandbox/**"
             - "**/internal/netguard/**"
+            - "**/internal/origin/**"
           deny:
             - pkg: icaro/
               desc: "foundation package: it imports no other icaro package; depend on it, not from it (ADR 0043)"

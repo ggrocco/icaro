@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"icaro/internal/mcp"
+	"icaro/internal/origin"
 	"icaro/internal/session"
 	"icaro/internal/store"
 )
@@ -84,6 +85,55 @@ type Scope struct {
 	SessionID string `json:"session_id,omitempty"`
 	// Origin records the path a write came through (agent, cli, api, ...).
 	Origin string `json:"-"`
+	// Input is the origin of the bot delivery the caller is acting on
+	// (ADR 0051, ADR 0052): person, bot:<id> or workflow:<run>/<step>.
+	// It is set server-side from the turn's identity and is empty outside
+	// bots. A write records it, and one under any input but a person's is
+	// untrusted input.
+	Input string `json:"-"`
+}
+
+// Metadata keys the daemon owns: the origin of the delivery a bot's write
+// came during, and whether that input was untrusted. A caller's values
+// for them are dropped.
+const (
+	MetaInputOrigin    = "input_origin"
+	MetaUntrustedInput = "untrusted_input"
+)
+
+// untrusted reports whether the scope acts on input that did not come
+// from a person.
+func (s Scope) untrusted() bool { return s.Input != "" && !origin.Trusted(s.Input) }
+
+// stampInput is m with the daemon's input keys set for scope, without
+// changing m.
+func stampInput(m map[string]any, scope Scope) map[string]any {
+	_, hasOrigin := m[MetaInputOrigin]
+	_, hasUntrusted := m[MetaUntrustedInput]
+	if scope.Input == "" && !hasOrigin && !hasUntrusted {
+		return m
+	}
+	out := make(map[string]any, len(m)+2)
+	for k, v := range m {
+		if k != MetaInputOrigin && k != MetaUntrustedInput {
+			out[k] = v
+		}
+	}
+	if scope.Input != "" {
+		out[MetaInputOrigin] = scope.Input
+		if scope.untrusted() {
+			out[MetaUntrustedInput] = true
+		}
+	}
+	return out
+}
+
+// untrustedInput reports whether a memory was written from untrusted
+// input.
+func untrustedInput(r *store.MemoryRow) bool {
+	var meta map[string]any
+	_ = json.Unmarshal([]byte(r.Metadata), &meta) // written by Write; "{}" at worst
+	return meta[MetaUntrustedInput] == true
 }
 
 // ScopeFromIdentity derives a scope from a session identity.
@@ -208,7 +258,11 @@ func validKind(k string, kinds []string) bool {
 }
 
 // Write stores a decision, task, finding or handoff stamped with scope.
-// A request that holds a secret is refused with a *SecretError.
+// A request that holds a secret is refused with a *SecretError. Under
+// untrusted input (Scope.Input) the memory is marked untrusted_input, a
+// handoff is never left pending, and only memories written from untrusted
+// input can be superseded, so text a person did not write cannot steer
+// later work as if they had.
 func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Memory, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
@@ -232,7 +286,7 @@ func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Mem
 	if req.TTL < 0 {
 		return nil, fmt.Errorf("%w: ttl must be positive", ErrInvalid)
 	}
-	meta, err := encodeMeta(req.Metadata)
+	meta, err := encodeMeta(stampInput(req.Metadata, scope))
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +294,12 @@ func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Mem
 		return nil, err
 	}
 	if req.Supersedes != "" {
-		if _, err := e.db.GetMemory(ctx, scope.ProjectID, req.Supersedes); err != nil {
+		old, err := e.db.GetMemory(ctx, scope.ProjectID, req.Supersedes)
+		if err != nil {
 			return nil, fmt.Errorf("%w: supersedes %s: not found in this project", ErrInvalid, req.Supersedes)
+		}
+		if scope.untrusted() && !untrustedInput(old) {
+			return nil, fmt.Errorf("%w: supersedes %s: a write from untrusted input (%s) can supersede only memories written from untrusted input", ErrInvalid, req.Supersedes, scope.Input)
 		}
 	}
 	now := e.now()
@@ -256,7 +314,7 @@ func (e *Engine) Write(ctx context.Context, scope Scope, req WriteRequest) (*Mem
 	if row.Link == "" {
 		row.Link = "icaro://memory/" + row.ID
 	}
-	if req.Kind == KindHandoff {
+	if req.Kind == KindHandoff && !scope.untrusted() {
 		row.Status = StatusPending
 	}
 	if req.TTL > 0 {
@@ -579,6 +637,8 @@ func (e *Engine) AcceptHandoff(ctx context.Context, scope Scope, id string) (*Me
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+	case errors.Is(err, store.ErrConflict) && r.Kind == KindHandoff && untrustedInput(r):
+		return nil, fmt.Errorf("%w: %s is a handoff written from untrusted input; it was never pending and cannot be accepted", ErrConflict, id)
 	case errors.Is(err, store.ErrConflict):
 		return nil, fmt.Errorf("%w: %s is a %s with status %q", ErrConflict, id, r.Kind, r.Status)
 	case err != nil:
