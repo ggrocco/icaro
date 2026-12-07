@@ -290,8 +290,10 @@ func (e *Executor) client(allowPrivate bool) *http.Client {
 		DialContext:         guardedDial(res, dial, allowPrivate),
 		TLSClientConfig:     e.TLSConfig,
 		TLSHandshakeTimeout: 10 * time.Second,
-		MaxIdleConns:        4,
-		IdleConnTimeout:     30 * time.Second,
+		// Each call gets its own transport, so a kept-alive connection
+		// could never be reused: it would only sit idle, holding a socket
+		// and two goroutines, until a timeout closed it.
+		DisableKeepAlives: true,
 	}
 	return &http.Client{
 		Transport: tr,

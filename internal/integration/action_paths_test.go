@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"icaro/internal/config"
 )
@@ -368,5 +369,41 @@ func TestGuardedDial(t *testing.T) {
 	}
 	if !IsBlockedIP(nil) {
 		t.Fatal("an unparseable address is blocked")
+	}
+}
+
+// An action's connection is closed when the call returns: its transport
+// is never used again, so an idle kept-alive connection would only hold a
+// socket until a timeout.
+func TestExecuteClosesItsConnection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "p"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "p", "gamma.yaml"), []byte(gammaManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{}, 4)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	ex := &Executor{
+		Registry: NewRegistry(dir, nil),
+		Settings: func(string) config.IntegrationConfig {
+			return config.IntegrationConfig{BaseURL: srv.URL + "/api/", AllowPrivate: true}
+		},
+	}
+	if _, err := ex.Execute(context.Background(), "gamma.ping", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the action's connection was left open")
 	}
 }

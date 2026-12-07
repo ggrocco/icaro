@@ -59,6 +59,19 @@ func NewTransport() *http.Transport {
 	}
 }
 
+// upstream is the transport handlers share when none is set: one pool of
+// connections per provider, reused across requests. A transport per
+// request would open a new TLS connection for every model call and keep
+// each one idle until IdleConnTimeout.
+var upstream = NewTransport()
+
+func (h *Handler) transport() http.RoundTripper {
+	if h.Transport != nil {
+		return h.Transport
+	}
+	return upstream
+}
+
 // requestHeaderDrop are client headers never forwarded upstream: every
 // credential the client might send (the real one is added here), cookies,
 // hop-by-hop and forwarding headers, and the organisation/project
@@ -228,11 +241,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dropHeaders(out.Header, requestHeaderDrop)
 	prov.setKey(out.Header, key)
 
-	tr := h.Transport
-	if tr == nil {
-		tr = NewTransport()
-	}
-	resp, err := tr.RoundTrip(out)
+	resp, err := h.transport().RoundTrip(out)
 	ent.RequestBytes = body.n.Load()
 	if err != nil {
 		if body.over.Load() {
