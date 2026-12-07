@@ -419,29 +419,65 @@ export type RunEvent =
 
 // subscribeRun follows a run over SSE (one stream per run): a snapshot
 // with the log backlog, then step/log events, then "end". The stream is
-// closed on "end" so the browser does not reconnect to a finished run.
+// closed on "end" so the browser does not reconnect to a finished run. A
+// resync (the client fell behind) reopens the stream; the backlog it
+// sends again is dropped by offset (see appendLog).
 export function subscribeRun(id: string, onEvent: (e: RunEvent) => void, onError?: () => void): () => void {
-  const es = new EventSource(`/api/v1/runs/${id}/events?logs=1`, { withCredentials: true });
+  let es: EventSource | undefined;
+  let closed = false;
   const data = (m: Event) => JSON.parse((m as MessageEvent).data);
-  es.addEventListener("snapshot", (m) => onEvent({ type: "status", run: data(m), final: false }));
-  es.addEventListener("end", (m) => {
-    onEvent({ type: "status", run: data(m), final: true });
-    es.close();
-  });
-  es.addEventListener("step", (m) => {
-    const d = data(m);
-    onEvent({ type: "step", step: d.step, attempt: d.attempt, status: d.status });
-  });
-  es.addEventListener("log", (m) => {
-    const d = data(m);
-    onEvent({ type: "log", step: d.step, attempt: d.attempt, offset: d.offset, line: d.line ?? "" });
-  });
-  es.addEventListener("resync", () => {
-    es.close();
-    onError?.();
-  });
-  if (onError) es.onerror = onError;
-  return () => es.close();
+  const open = () => {
+    const s = new EventSource(`/api/v1/runs/${id}/events?logs=1`, { withCredentials: true });
+    es = s;
+    s.addEventListener("snapshot", (m) => onEvent({ type: "status", run: data(m), final: false }));
+    s.addEventListener("end", (m) => {
+      closed = true;
+      onEvent({ type: "status", run: data(m), final: true });
+      s.close();
+    });
+    s.addEventListener("step", (m) => {
+      const d = data(m);
+      onEvent({ type: "step", step: d.step, attempt: d.attempt, status: d.status });
+    });
+    s.addEventListener("log", (m) => {
+      const d = data(m);
+      onEvent({ type: "log", step: d.step, attempt: d.attempt, offset: d.offset, line: d.line ?? "" });
+    });
+    s.addEventListener("resync", () => {
+      s.close();
+      onError?.();
+      if (!closed) setTimeout(() => !closed && open(), 250);
+    });
+    if (onError) s.onerror = onError;
+  };
+  open();
+  return () => {
+    closed = true;
+    es?.close();
+  };
+}
+
+// StepLog is one step's log as the run view shows it: the lines of its
+// latest attempt and the file offset after the last of them.
+export interface StepLog {
+  attempt: number;
+  offset: number;
+  text: string;
+}
+
+// appendLog adds a log event to the run view's logs. A line at or before
+// the offset already shown is dropped: a reconnecting stream sends the
+// backlog again. A newer attempt replaces the step's log, an older one is
+// ignored. When nothing changes the same object comes back, so React does
+// not re-render.
+export function appendLog(
+  logs: Record<string, StepLog>,
+  e: { step: string; attempt: number; offset: number; line: string },
+): Record<string, StepLog> {
+  const cur = logs[e.step];
+  if (cur && (e.attempt < cur.attempt || (e.attempt === cur.attempt && e.offset <= cur.offset))) return logs;
+  const text = cur && cur.attempt === e.attempt ? cur.text : "";
+  return { ...logs, [e.step]: { attempt: e.attempt, offset: e.offset, text: text + e.line + "\n" } };
 }
 
 export const terminal = (status: string) => ["succeeded", "failed", "cancelled"].includes(status);
