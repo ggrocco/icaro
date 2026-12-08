@@ -104,16 +104,16 @@ func (c *Client) CloseBotThread(ctx context.Context, name, thread string) (*BotT
 	return &out, c.doJSON(ctx, http.MethodPost, botPath(name, "threads", thread, "close"), nil, &out)
 }
 
-// BotDeliveryFilter selects a bot's deliveries; empty fields match all.
+// BotDeliveryFilter selects deliveries; empty fields match all.
 type BotDeliveryFilter struct {
-	Thread   string
+	Thread   string // one bot's listing only
 	Statuses []string
+	Origins  []string // person, bot or workflow
 	Limit    int
 }
 
-// ListBotDeliveries returns a bot's deliveries, newest first, with their
-// messages.
-func (c *Client) ListBotDeliveries(ctx context.Context, name string, f BotDeliveryFilter) ([]BotDelivery, error) {
+// query encodes f.
+func (f BotDeliveryFilter) query() string {
 	q := url.Values{}
 	if f.Thread != "" {
 		q.Set("thread", f.Thread)
@@ -121,17 +121,34 @@ func (c *Client) ListBotDeliveries(ctx context.Context, name string, f BotDelive
 	if len(f.Statuses) > 0 {
 		q.Set("status", strings.Join(f.Statuses, ","))
 	}
+	if len(f.Origins) > 0 {
+		q.Set("origin", strings.Join(f.Origins, ","))
+	}
 	if f.Limit > 0 {
 		q.Set("limit", strconv.Itoa(f.Limit))
 	}
-	path := botPath(name, "deliveries")
-	if len(q) > 0 {
-		path += "?" + q.Encode()
+	if len(q) == 0 {
+		return ""
 	}
+	return "?" + q.Encode()
+}
+
+// ListBotDeliveries returns a bot's deliveries, newest first, with their
+// messages.
+func (c *Client) ListBotDeliveries(ctx context.Context, name string, f BotDeliveryFilter) ([]BotDelivery, error) {
 	var out struct {
 		Deliveries []BotDelivery `json:"deliveries"`
 	}
-	return out.Deliveries, c.doJSON(ctx, http.MethodGet, path, nil, &out)
+	return out.Deliveries, c.doJSON(ctx, http.MethodGet, botPath(name, "deliveries")+f.query(), nil, &out)
+}
+
+// ListAllBotDeliveries returns every bot's deliveries, newest first, each
+// with its bot's name and message.
+func (c *Client) ListAllBotDeliveries(ctx context.Context, f BotDeliveryFilter) ([]BotDelivery, error) {
+	var out struct {
+		Deliveries []BotDelivery `json:"deliveries"`
+	}
+	return out.Deliveries, c.doJSON(ctx, http.MethodGet, "/api/v1/bot-deliveries"+f.query(), nil, &out)
 }
 
 // GetBotDelivery returns one of a bot's deliveries with its message and

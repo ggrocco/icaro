@@ -21,7 +21,7 @@ When several agents work on the same project, they need room to work independent
 | Stop repeating context | Share decisions, findings, tasks, and handoffs through project-scoped memory over MCP. |
 | Turn a repeated task into automation | Connect container steps, agent steps, integration actions, approvals, and waits in a workflow, and call one workflow from another. Run it manually, on a schedule, or from an event. |
 | Write workflows faster | Describe what you want to the workflow assistant. It drafts and validates the YAML with your own Claude Code or Codex login, and you review each change as a diff before saving. |
-| Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs fail. |
+| Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs or messages to bots fail. |
 | Let agents use a browser | Give a profile a desktop with Google Chrome that the agent drives over MCP. Watch it or take over from the web UI, and run it in a Kata microVM. |
 | Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
@@ -39,7 +39,7 @@ The run view shows each step's status and outputs, with logs streamed live. Buil
 
 ![Ícaro native Linux desktop window editing the hello workflow, with form fields, validation status, an Ask the assistant button, and a graph of its steps.](docs/images/desktop-app.png)
 
-Shown here is the Linux build. The desktop app opens the same UI in its own window and adds a menu with active runs, recent failures, previews, usage, the assistant, and quick actions. It can launch at login and notify you about failed runs or daemon outages. [Desktop setup and platform status](docs/desktop.md).
+Shown here is the Linux build. The desktop app opens the same UI in its own window and adds a menu with active runs, recent failures, previews, usage, the assistant, and quick actions. It can launch at login and notify you about failed runs, messages to bots that got no answer, or daemon outages. [Desktop setup and platform status](docs/desktop.md).
 
 These captures use local demo workflows. See the [screenshot notes](docs/images/README.md) for the capture environment and how to refresh them.
 
@@ -140,6 +140,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | [Browser sessions](docs/browser.md) and the [vault](docs/vault.md) | A desktop with Chrome that agents drive and you can take over, and audited logins and tokens for them |
 | [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent, call and bot steps, inputs and outputs, schedules, approvals, and runnable YAML |
 | [Workflow assistant](docs/assistant.md) | Draft workflows in a chat beside the editor, using your own agent CLI login |
+| [Bots](docs/bots.md) | Persistent agents you message from the web UI, the CLI or a workflow, each with its own login, memory, workspace and threads |
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
 | [MCP and skills](docs/agents.md) and [shared memory](docs/memory.md) | Agent setup, workflow authoring, project context, and handoffs |
 | [Installing and upgrading](docs/upgrading.md) | Signed releases, rollback, and startup services |

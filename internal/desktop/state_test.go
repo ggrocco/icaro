@@ -45,6 +45,10 @@ func TestFetch(t *testing.T) {
 		}
 	}
 
+	if len(st.BotFailed) != 0 || st.BotErr != "" {
+		t.Fatalf("no bot failures: %+v", st)
+	}
+
 	// One failed query keeps the rest and says so.
 	f.set(func(f *fakeAPI) { f.fail["GET /api/v1/previews"] = http.StatusInternalServerError })
 	st = Fetch(context.Background(), remoteDaemon(srv))
@@ -92,5 +96,43 @@ func TestUsageSummary(t *testing.T) {
 	f.set(func(f *fakeAPI) { f.fail["GET /api/v1/usage"] = http.StatusBadRequest })
 	if u := FetchUsage(context.Background(), remoteDaemon(srv), now); !strings.Contains(u.Err, "injected") {
 		t.Fatalf("%+v", u)
+	}
+}
+
+func TestFetchBotFailures(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.set(func(f *fakeAPI) {
+		f.botFailed = []apiclient.BotDelivery{
+			{ID: "d2", Bot: "billing", ThreadID: "t1", Status: apiclient.DeliveryInterrupted, Message: &apiclient.BotMessage{Body: "  Why was it charged twice?\nInvoice 1042"}},
+			{ID: "d1", Bot: "support", ThreadID: "t2", Status: apiclient.DeliveryFailed, Error: "start bot support: docker is not reachable"},
+		}
+	})
+	st := Fetch(context.Background(), remoteDaemon(srv))
+	if st.Err != "" || st.BotErr != "" || len(st.BotFailed) != 2 {
+		t.Fatalf("%+v", st)
+	}
+	want := BotDelivery{ID: "d2", Bot: "billing", Thread: "t1", Status: apiclient.DeliveryInterrupted, Text: "Why was it charged twice?"}
+	if st.BotFailed[0] != want || st.BotFailed[1].Error == "" || st.BotFailed[1].Text != "" {
+		t.Fatalf("%+v", st.BotFailed)
+	}
+	var q string
+	f.set(func(f *fakeAPI) { q = f.botQuery })
+	if q != "limit=10&origin=person&status=failed%2Cinterrupted" {
+		t.Fatalf("query %q", q)
+	}
+
+	// A daemon that runs no bots (503) or predates them (404) has none.
+	for _, code := range []int{http.StatusServiceUnavailable, http.StatusNotFound} {
+		f.set(func(f *fakeAPI) { f.fail["GET /api/v1/bot-deliveries"] = code })
+		st = Fetch(context.Background(), remoteDaemon(srv))
+		if st.BotErr != "" || st.BotFailed != nil || st.Err != "" {
+			t.Fatalf("%d: %+v", code, st)
+		}
+	}
+	// Any other failure is the bots' own error, not the poll's.
+	f.set(func(f *fakeAPI) { f.fail["GET /api/v1/bot-deliveries"] = http.StatusInternalServerError })
+	st = Fetch(context.Background(), remoteDaemon(srv))
+	if !strings.Contains(st.BotErr, "injected") || st.Err != "" || st.BotFailed != nil {
+		t.Fatalf("%+v", st)
 	}
 }

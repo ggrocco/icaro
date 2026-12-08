@@ -228,6 +228,10 @@ func TestEndpoints(t *testing.T) {
 			_, err := c.ListBotDeliveries(ctx, "billing", BotDeliveryFilter{Thread: "t_1", Statuses: []string{DeliveryQueued, DeliveryRunning}, Limit: 5})
 			return err
 		}, "GET", "/api/v1/bots/billing/deliveries?limit=5&status=queued%2Crunning&thread=t_1", ""},
+		{"ListAllBotDeliveries", func(ctx context.Context, c *Client) error {
+			_, err := c.ListAllBotDeliveries(ctx, BotDeliveryFilter{Statuses: []string{DeliveryFailed}, Origins: []string{"person"}, Limit: 10})
+			return err
+		}, "GET", "/api/v1/bot-deliveries?limit=10&origin=person&status=failed", ""},
 		{"GetBotDelivery", func(ctx context.Context, c *Client) error {
 			_, err := c.GetBotDelivery(ctx, "billing", "d_1")
 			return err

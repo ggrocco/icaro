@@ -3,6 +3,7 @@ import { api, ApiError, type Me } from "./api";
 import { ErrorBox, Loading, PageHeader, useLoad } from "./components/common";
 import { Icon, Logo, type IconName } from "./components/icons";
 import { Assistant, AssistantChat } from "./pages/Assistant";
+import { BotPage, Bots } from "./pages/Bots";
 import { Editor } from "./pages/Editor";
 import { Hosts } from "./pages/Hosts";
 import { Deliveries, Integrations, ManifestEditor } from "./pages/Integrations";
@@ -33,6 +34,7 @@ function Shell({ me }: { me: Me }) {
   const nav: [string, string, IconName][] = [
     ["workflows", "Workflows", "workflows"],
     ["assistant", "Assistant", "assistant"],
+    ["bots", "Bots", "bots"],
     ["runs", "Runs", "runs"],
     ["deliveries", "Deliveries", "deliveries"],
     ["integrations", "Integrations", "integrations"],
@@ -96,6 +98,8 @@ function Shell({ me }: { me: Me }) {
         )}
         {section === "assistant" && !a && <Assistant />}
         {section === "assistant" && a && <AssistantChat id={a} />}
+        {section === "bots" && !a && <Bots />}
+        {section === "bots" && a && <BotPage key={a} name={a} thread={b} />}
         {section === "runs" && !a && <AllRuns />}
         {section === "runs" && a && <RunDetail key={a} id={a} />}
         {section === "deliveries" && <Deliveries />}
@@ -105,7 +109,7 @@ function Shell({ me }: { me: Me }) {
         {section === "usage" && <Usage since={a} />}
         {section === "vault" && <Vault />}
         {section === "sessions" && a && b === "desktop" && <SessionDesktop key={a} id={a} />}
-        {!["workflows", "new", "assistant", "runs", "deliveries", "integrations", "hosts", "vault", "usage"].includes(section) &&
+        {!["workflows", "new", "assistant", "bots", "runs", "deliveries", "integrations", "hosts", "vault", "usage"].includes(section) &&
           !(section === "sessions" && a && b === "desktop") && <p>Page not found.</p>}
       </main>
     </div>

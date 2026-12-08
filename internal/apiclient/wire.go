@@ -137,6 +137,11 @@ const (
 	BotNewThread    = "new"
 
 	BotMessageReply = "reply"
+
+	// Origin kinds (BotDeliveryFilter.Origins): whose text a message is.
+	BotOriginPerson   = "person"
+	BotOriginBot      = "bot"
+	BotOriginWorkflow = "workflow"
 )
 
 // DeliveryEnded reports whether a delivery's status is final: it will not

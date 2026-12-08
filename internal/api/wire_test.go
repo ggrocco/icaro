@@ -289,6 +289,9 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		{"BotThreadClosed", apiclient.BotThreadClosed, bots.ThreadClosed},
 		{"BotNewThread", apiclient.BotNewThread, bots.NewThread},
 		{"BotMessageReply", apiclient.BotMessageReply, store.BotMessageReply},
+		{"BotOriginPerson", apiclient.BotOriginPerson, bots.OriginPerson},
+		{"BotOriginBot", apiclient.BotOriginBot, bots.OriginBot},
+		{"BotOriginWorkflow", apiclient.BotOriginWorkflow, bots.OriginWorkflow},
 		{"VaultToken", apiclient.VaultToken, vault.KindToken},
 		{"VaultNote", apiclient.VaultNote, vault.KindNote},
 	}

@@ -93,6 +93,16 @@ func TestBotDelegation(t *testing.T) {
 		if err != nil || len(ad) != 2 || ad[0].MessageID != got[0].ID || ad[0].ParentDeliveryID != b2.ID || ad[0].RootDeliveryID != root.ID || ad[0].Depth != 1 {
 			t.Fatalf("the answer's delivery does not deepen the chain: %+v %v", ad, err)
 		}
+		// Across bots, the origin filter tells a person's message from
+		// the bots' ones.
+		mine, err := s.ListBotDeliveries(ctx, BotDeliveryFilter{OriginKinds: []string{"person"}})
+		if err != nil || len(mine) != 1 || mine[0].ID != root.ID {
+			t.Fatalf("a person's deliveries: %+v %v", mine, err)
+		}
+		if theirs, err := s.ListBotDeliveries(ctx, BotDeliveryFilter{OriginKinds: []string{"bot", "workflow"}, Statuses: []string{DeliveryCompleted}}); err != nil ||
+			len(theirs) != 2 || theirs[0].BotID != bea.ID {
+			t.Fatalf("bots' deliveries: %+v %v", theirs, err)
+		}
 
 		// The chain's budget counts every delivery of the root, the answer
 		// included: four of them, so a budget of four posts nothing more.

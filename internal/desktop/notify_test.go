@@ -72,3 +72,56 @@ func TestWatcherDaemonReachability(t *testing.T) {
 		t.Fatalf("a TCP daemon cannot be started from the app: %+v", n)
 	}
 }
+
+func TestWatcherBotFailures(t *testing.T) {
+	var w Watcher
+	old := State{Reachable: true, BotFailed: []BotDelivery{{ID: "old", Bot: "billing", Thread: "t0", Status: "failed"}}}
+	if n := w.Observe(old); len(n) != 0 {
+		t.Fatalf("failures from before the app started are not news: %+v", n)
+	}
+	s := State{Reachable: true, BotFailed: []BotDelivery{
+		{ID: "d3", Bot: "billing", Thread: "t/1", Status: "interrupted", Text: "Why was it charged twice?", Error: "the daemon stopped"},
+		{ID: "d2", Bot: "support", Thread: "t2", Status: "failed", Error: "docker is not reachable"},
+		{ID: "d1", Bot: "support", Thread: "t2", Status: "failed", Text: "Triage ticket 77"},
+		{ID: "old", Bot: "billing", Thread: "t0", Status: "failed"},
+	}}
+	n := w.Observe(s)
+	if len(n) != 3 {
+		t.Fatalf("%+v", n)
+	}
+	want := Notification{ID: "bot-failed-d3", Title: "Message to billing was interrupted", Body: "Why was it charged twice?: the daemon stopped",
+		Action: Action{Kind: ActOpenUI, Arg: "bots/billing/t%2F1"}}
+	if n[0] != want {
+		t.Fatalf("%+v", n[0])
+	}
+	if n[1].Title != "Message to support failed" || n[1].Body != "docker is not reachable" || n[2].Body != "Triage ticket 77" {
+		t.Fatalf("%+v", n[1:])
+	}
+	if n := w.Observe(s); len(n) != 0 {
+		t.Fatal("each failure once")
+	}
+
+	// A bot listing that failed moves nothing, and holds back no run.
+	partial := State{Reachable: true, BotErr: "injected", Failed: []Run{{ID: "r1", Workflow: "deploy"}}}
+	if n := w.Observe(partial); len(n) != 1 || n[0].ID != "run-failed-r1" {
+		t.Fatalf("%+v", n)
+	}
+	if n := w.Observe(s); len(n) != 0 {
+		t.Fatal("still seen after a partial poll")
+	}
+	// Nor does a failed run listing hold back the bots.
+	s.Err = "injected"
+	s.BotFailed = append([]BotDelivery{{ID: "d4", Bot: "billing", Thread: "t1", Status: "failed", Text: "Again"}}, s.BotFailed...)
+	if n := w.Observe(s); len(n) != 1 || n[0].ID != "bot-failed-d4" {
+		t.Fatalf("%+v", n)
+	}
+
+	var many []BotDelivery
+	for i := range groupFailures + 1 {
+		many = append(many, BotDelivery{ID: fmt.Sprint("m", i), Bot: fmt.Sprint("b", i), Thread: "t"})
+	}
+	n = w.Observe(State{Reachable: true, BotFailed: many})
+	if len(n) != 1 || n[0].Title != "4 messages to bots got no answer" || n[0].Body != "b0 and 3 more" || n[0].Action != (Action{Kind: ActOpenUI, Arg: "bots"}) {
+		t.Fatalf("%+v", n)
+	}
+}

@@ -3,6 +3,9 @@ package desktop
 import (
 	"fmt"
 	"net/url"
+	"strings"
+
+	"icaro/internal/apiclient"
 )
 
 // Notification is a native notification the shell posts.
@@ -16,16 +19,41 @@ type Notification struct {
 }
 
 // Watcher turns successive states into notifications: a run that failed
-// since the last poll, and the daemon becoming unreachable (and back).
+// since the last poll, a person's message to a bot that failed or was
+// interrupted, and the daemon becoming unreachable (and back).
 type Watcher struct {
 	// Misses is how many failed polls in a row make the daemon count as
 	// unreachable; one slow answer is not an outage. Values below 1 mean 1.
 	Misses int
 
+	runs   diff
+	bots   diff
+	misses int
+	down   bool
+}
+
+// diff finds the IDs of a newest-first list that are new since the last
+// poll. The first poll is the baseline: what failed before the app
+// started is history, not news. A list item that drops off never
+// returns, so only the last poll's IDs are kept.
+type diff struct {
 	baseline bool
 	seen     map[string]bool
-	misses   int
-	down     bool
+}
+
+// fresh returns the indexes of ids not seen in the last poll, and keeps
+// ids for the next one.
+func (d *diff) fresh(ids []string) []int {
+	current := make(map[string]bool, len(ids))
+	var out []int
+	for i, id := range ids {
+		current[id] = true
+		if d.baseline && !d.seen[id] {
+			out = append(out, i)
+		}
+	}
+	d.baseline, d.seen = true, current
+	return out
 }
 
 // More new failures than this in one poll become a single notification.
@@ -51,26 +79,31 @@ func (w *Watcher) Observe(s State) []Notification {
 		w.down = false
 		out = append(out, Notification{ID: "daemon-back", Title: "Ícaro daemon is reachable again", Action: Action{Kind: ActOpenUI}})
 	}
-	// A partial poll may have missed the failed runs; an empty list then
+	// A partial poll may have missed some failures; an empty list then
 	// says nothing, so neither the baseline nor the diff moves.
-	if s.Err != "" {
-		return out
+	if s.Err == "" {
+		out = append(out, w.runFailures(s.Failed)...)
 	}
-	current := make(map[string]bool, len(s.Failed))
+	if s.BotErr == "" {
+		out = append(out, w.botFailures(s.BotFailed)...)
+	}
+	return out
+}
+
+func (w *Watcher) runFailures(failed []Run) []Notification {
+	ids := make([]string, len(failed))
+	for i, r := range failed {
+		ids[i] = r.ID
+	}
 	var fresh []Run
-	for _, r := range s.Failed {
-		current[r.ID] = true
-		if w.baseline && !w.seen[r.ID] {
-			fresh = append(fresh, r)
-		}
+	for _, i := range w.runs.fresh(ids) {
+		fresh = append(fresh, failed[i])
 	}
-	// Failures from before the app started are history, not news. The
-	// list is newest first, so a run that drops off it never returns.
-	w.baseline, w.seen = true, current
 	if len(fresh) > groupFailures {
-		return append(out, Notification{ID: "runs-failed", Title: fmt.Sprintf("%d runs failed", len(fresh)),
-			Body: fmt.Sprintf("%s and %d more", fresh[0].Workflow, len(fresh)-1), Action: Action{Kind: ActOpenUI, Arg: "runs"}})
+		return []Notification{{ID: "runs-failed", Title: fmt.Sprintf("%d runs failed", len(fresh)),
+			Body: fmt.Sprintf("%s and %d more", fresh[0].Workflow, len(fresh)-1), Action: Action{Kind: ActOpenUI, Arg: "runs"}}}
 	}
+	var out []Notification
 	for _, r := range fresh {
 		body := r.Error
 		if body == "" {
@@ -78,6 +111,37 @@ func (w *Watcher) Observe(s State) []Notification {
 		}
 		out = append(out, Notification{ID: "run-failed-" + r.ID, Title: "Run failed: " + r.Workflow, Body: clip(body, 200),
 			Action: Action{Kind: ActOpenUI, Arg: "runs/" + url.PathEscape(r.ID)}})
+	}
+	return out
+}
+
+// botFailures notifies of people's messages to bots that got no answer;
+// clicking one opens its thread.
+func (w *Watcher) botFailures(failed []BotDelivery) []Notification {
+	ids := make([]string, len(failed))
+	for i, d := range failed {
+		ids[i] = d.ID
+	}
+	var fresh []BotDelivery
+	for _, i := range w.bots.fresh(ids) {
+		fresh = append(fresh, failed[i])
+	}
+	if len(fresh) > groupFailures {
+		return []Notification{{ID: "bots-failed", Title: fmt.Sprintf("%d messages to bots got no answer", len(fresh)),
+			Body: fmt.Sprintf("%s and %d more", fresh[0].Bot, len(fresh)-1), Action: Action{Kind: ActOpenUI, Arg: "bots"}}}
+	}
+	var out []Notification
+	for _, d := range fresh {
+		title := "Message to " + d.Bot + " failed"
+		if d.Status == apiclient.DeliveryInterrupted {
+			title = "Message to " + d.Bot + " was interrupted"
+		}
+		body := d.Error
+		if d.Text != "" {
+			body = strings.TrimSuffix(clip(d.Text, 80)+": "+d.Error, ": ")
+		}
+		out = append(out, Notification{ID: "bot-failed-" + d.ID, Title: title, Body: clip(body, 200),
+			Action: Action{Kind: ActOpenUI, Arg: "bots/" + url.PathEscape(d.Bot) + "/" + url.PathEscape(d.Thread)}})
 	}
 	return out
 }

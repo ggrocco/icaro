@@ -23,6 +23,8 @@ type fakeAPI struct {
 	previews  []apiclient.Preview
 	workflows []*apiclient.Workflow
 	usage     apiclient.UsageReport
+	botFailed []apiclient.BotDelivery
+	botQuery  string         // the last bot-deliveries query
 	fail      map[string]int // path prefix -> HTTP status
 	calls     []string
 	pings     int // health checks of the local daemon
@@ -76,6 +78,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"workflows": f.workflows})
 	case p == "/api/v1/usage":
 		reply(f.usage)
+	case r.Method == http.MethodGet && p == "/api/v1/bot-deliveries":
+		f.botQuery = r.URL.RawQuery
+		reply(map[string]any{"deliveries": f.botFailed})
 	case r.Method == http.MethodPost && p == "/api/v1/ui/link":
 		reply(map[string]any{"url": "http://127.0.0.1:8787/ui/?token=one-time"})
 	default:

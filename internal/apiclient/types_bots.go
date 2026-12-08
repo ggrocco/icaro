@@ -76,8 +76,10 @@ type BotMessage struct {
 // BotDelivery is one inbound message a bot acts on.
 // It mirrors the JSON of bots.Delivery.
 type BotDelivery struct {
-	ID               string      `json:"id"`
-	BotID            string      `json:"bot_id"`
+	ID    string `json:"id"`
+	BotID string `json:"bot_id"`
+	// Bot is the bot's name, in a listing across bots.
+	Bot              string      `json:"bot,omitempty"`
 	ThreadID         string      `json:"thread_id"`
 	MessageID        string      `json:"message_id"`
 	Status           string      `json:"status"`

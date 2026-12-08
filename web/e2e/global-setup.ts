@@ -22,7 +22,20 @@ export default async function globalSetup() {
   mkdirSync(join(home, "config"), { recursive: true });
   writeFileSync(
     join(home, "config", "icaro.yaml"),
-    ["version: 1", "assistant:", "  profile: assistant-e2e", "profiles:", "  assistant-e2e:", "    agent: claude", "    image: icaro-e2e-fake-agent:dev", "    egress: []", ""].join("\n"),
+    [
+      "version: 1",
+      "assistant:",
+      "  profile: assistant-e2e",
+      "profiles:",
+      "  assistant-e2e:",
+      "    agent: claude",
+      "    image: icaro-e2e-fake-agent:dev",
+      "    egress: []",
+      // Bots (ADR 0051) may run under the same profile.
+      "bots:",
+      "  profiles: [assistant-e2e]",
+      "",
+    ].join("\n"),
   );
   execFileSync(bin, ["init"], { env, stdio: "inherit" });
   execFileSync(bin, ["serve", "--background"], { env, stdio: "inherit" });

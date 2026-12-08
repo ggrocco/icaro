@@ -38,6 +38,7 @@ type Bots interface {
 	Archive(ctx context.Context, ref string) (*bots.Bot, error)
 	Remove(ctx context.Context, ref string) error
 	ResetLogin(ctx context.Context, ref string) (*bots.LoginReset, error)
+	Profiles() []string
 }
 
 // Inbox is what the service needs of bots.Inbox (ADR 0052).
@@ -47,6 +48,7 @@ type Inbox interface {
 	Thread(ctx context.Context, ref, id string) (*bots.ThreadDetail, error)
 	CloseThread(ctx context.Context, ref, id, actor string) (*bots.Thread, error)
 	Deliveries(ctx context.Context, ref string, f bots.DeliveryFilter) ([]bots.Delivery, error)
+	AllDeliveries(ctx context.Context, f bots.DeliveryFilter) ([]bots.Delivery, error)
 	Delivery(ctx context.Context, ref, id string) (*bots.Delivery, error)
 	Cancel(ctx context.Context, ref, id, actor string) (*bots.Delivery, error)
 	Retry(ctx context.Context, ref, id, actor string) (*bots.SendResult, error)
@@ -130,6 +132,17 @@ func (s *Service) Deliveries(ctx context.Context, ref string, f DeliveryFilter) 
 	return out, mapErr(err)
 }
 
+// AllDeliveries lists the deliveries of every bot, newest first, each with
+// its bot's name.
+func (s *Service) AllDeliveries(ctx context.Context, f DeliveryFilter) ([]Delivery, error) {
+	in, err := s.inbox()
+	if err != nil {
+		return nil, err
+	}
+	out, err := in.AllDeliveries(ctx, f)
+	return out, mapErr(err)
+}
+
 // Delivery returns one of a bot's deliveries with its message and reply.
 func (s *Service) Delivery(ctx context.Context, ref, id string) (*Delivery, error) {
 	in, err := s.inbox()
@@ -184,6 +197,15 @@ func (s *Service) Get(ctx context.Context, ref string) (*Bot, error) {
 func (s *Service) List(ctx context.Context, all bool) ([]Bot, error) {
 	out, err := s.b.List(ctx, all)
 	return out, mapErr(err)
+}
+
+// Profiles returns the profiles bots may run under (bots.profiles), never
+// nil; with none, bots are off.
+func (s *Service) Profiles() []string {
+	if p := s.b.Profiles(); p != nil {
+		return p
+	}
+	return []string{}
 }
 
 // Update changes a bot's editable fields.
