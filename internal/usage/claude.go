@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"icaro/internal/safefile"
 )
 
 // Root is one directory tree the Claude Code provider scans.
@@ -75,20 +77,26 @@ func (c *ClaudeCode) Collect(ctx context.Context, since time.Time, loc *time.Loc
 	return out, nil
 }
 
+// collectRoot walks one root through an os.Root. A profile home holds
+// every session's home layer, which the agent wrote, and a running agent
+// can change it during the walk: nothing it does there can lead the walk
+// or a read out of the root.
 func (c *ClaudeCode) collectRoot(ctx context.Context, root Root, since time.Time, loc *time.Location) ([]Record, error) {
-	if _, err := os.Stat(root.Dir); err != nil {
+	r, err := os.OpenRoot(root.Dir)
+	if err != nil {
 		if errors.Is(err, os.ErrNotExist) && !root.Required {
 			return nil, nil
 		}
 		return nil, err
 	}
+	defer func() { _ = r.Close() }()
 	type key struct{ day, model string }
 	agg := map[key]*Record{}
 	// cost sums the estimate per response: a price can depend on a
 	// request's own prompt length, so it is not a function of the totals.
 	cost := map[key]float64{}
 	seen := map[string]bool{}
-	err := filepath.WalkDir(root.Dir, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable subtrees are skipped, not fatal
 		}
@@ -101,10 +109,10 @@ func (c *ClaudeCode) collectRoot(ctx context.Context, root Root, since time.Time
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".jsonl") || !inProjects(root.Dir, p) {
+		if !strings.HasSuffix(p, ".jsonl") || !inProjects(p) {
 			return nil
 		}
-		return scanFile(p, func(l *ccLine) {
+		return scanFile(r, p, func(l *ccLine) {
 			if l.Type != "assistant" || l.Message == nil || l.Message.Usage == nil || l.Message.Model == "" {
 				return
 			}
@@ -158,39 +166,36 @@ func (c *ClaudeCode) collectRoot(ctx context.Context, root Root, since time.Time
 	return out, nil
 }
 
-// inProjects keeps only transcripts under a Claude "projects" directory:
-// <root>/**/.claude/projects/** (a profile home), or <root>/projects/**
-// when root is itself a .claude directory.
-func inProjects(root, p string) bool {
-	rel, err := filepath.Rel(root, p)
-	if err != nil {
-		return false
-	}
-	rel = "/" + filepath.ToSlash(rel)
+// inProjects keeps only transcripts under a Claude "projects" directory,
+// given their slash path relative to the root: **/.claude/projects/** (a
+// profile home), or projects/** when the root is itself a .claude
+// directory.
+func inProjects(rel string) bool {
+	rel = "/" + rel
 	return strings.HasPrefix(rel, "/projects/") || strings.Contains(rel, "/.claude/projects/") || strings.Contains(rel, "/.config/claude/projects/")
 }
 
-// sessionLayer returns the session id of a profile home's
-// sessions/<id> directory.
-func sessionLayer(root Root, p string) (string, bool) {
+// sessionLayer returns the session id of a profile home's sessions/<id>
+// directory, given its slash path relative to the root.
+func sessionLayer(root Root, rel string) (string, bool) {
 	if !root.ProfileHome {
 		return "", false
 	}
-	rel, err := filepath.Rel(root.Dir, p)
-	if err != nil {
-		return "", false
-	}
-	dir, id, ok := strings.Cut(filepath.ToSlash(rel), "/")
+	dir, id, ok := strings.Cut(rel, "/")
 	if !ok || dir != "sessions" || id == "" || strings.Contains(id, "/") {
 		return "", false
 	}
 	return id, true
 }
 
-// scanFile feeds every well-formed line to fn; malformed lines are skipped
-// because transcripts may be mid-write.
-func scanFile(p string, fn func(*ccLine)) error {
-	f, err := os.Open(p)
+// scanFile feeds every well-formed line of the transcript name (a slash
+// path below root) to fn; malformed lines are skipped because transcripts
+// may be mid-write. A transcript that cannot be opened is skipped too, and
+// so is anything safefile refuses: a FIFO would block the open, a device
+// would never end, and a symlink out of the root would count usage that
+// is not this root's.
+func scanFile(root *os.Root, name string, fn func(*ccLine)) error {
+	f, _, err := safefile.Open(root, filepath.FromSlash(name))
 	if err != nil {
 		return nil
 	}
@@ -208,7 +213,7 @@ func scanFile(p string, fn func(*ccLine)) error {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return fmt.Errorf("%s: %w", p, err)
+		return fmt.Errorf("%s: %w", filepath.Join(root.Name(), filepath.FromSlash(name)), err)
 	}
 	return nil
 }

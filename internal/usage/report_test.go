@@ -143,25 +143,27 @@ func TestCollectRootEdges(t *testing.T) {
 	}
 
 	// An unreadable transcript is skipped, not fatal.
-	if err := scanFile(filepath.Join(dir, "absent.jsonl"), func(*ccLine) { t.Fatal("no lines") }); err != nil {
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := scanFile(r, "absent.jsonl", func(*ccLine) { t.Fatal("no lines") }); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestInProjectsAndProfileRoots(t *testing.T) {
 	for p, want := range map[string]bool{
-		"/r/projects/a/s.jsonl":                true,
-		"/r/home/.claude/projects/a/s.jsonl":   true,
-		"/r/x/.config/claude/projects/s.jsonl": true,
-		"/r/home/.claude/todos/s.jsonl":        false,
-		"/r/notprojects/s.jsonl":               false,
+		"projects/a/s.jsonl":                true,
+		"home/.claude/projects/a/s.jsonl":   true,
+		"x/.config/claude/projects/s.jsonl": true,
+		"home/.claude/todos/s.jsonl":        false,
+		"notprojects/s.jsonl":               false,
 	} {
-		if got := inProjects("/r", p); got != want {
+		if got := inProjects(p); got != want {
 			t.Errorf("%s: %v", p, got)
 		}
-	}
-	if inProjects("/r", "relative/projects/s.jsonl") {
-		t.Error("a path that cannot be made relative is outside")
 	}
 	if ProfileRoots(filepath.Join(t.TempDir(), "absent")) != nil {
 		t.Fatal("a missing homes dir has no roots")
@@ -172,20 +174,22 @@ func TestInProjectsAndProfileRoots(t *testing.T) {
 	if got := ProfileRoots(dir); len(got) != 1 || got[0].Label != "profile:codex" || !got[0].ProfileHome {
 		t.Fatalf("only directories are profiles: %+v", got)
 	}
+	// The walk passes slash paths relative to the root.
 	home := Root{Dir: "/h/claude", ProfileHome: true}
 	for p, want := range map[string]string{
-		"/h/claude/sessions/01ABC":                "01ABC",
-		"/h/claude/sessions/01ABC/upper":          "",
-		"/h/claude/sessions":                      "",
-		"/h/claude/seed/sessions/01ABC":           "",
-		"relative/sessions/01ABC":                 "",
-		"/h/claude/sessions/01ABC/upper/.claude/": "",
+		"sessions/01ABC":                "01ABC",
+		"sessions/01ABC/upper":          "",
+		"sessions":                      "",
+		"seed/sessions/01ABC":           "",
+		"other/sessions/01ABC":          "",
+		"sessions/01ABC/upper/.claude/": "",
+		"sessions/":                     "",
 	} {
 		if id, ok := sessionLayer(home, p); id != want || ok != (want != "") {
 			t.Errorf("%s: %q %v", p, id, ok)
 		}
 	}
-	if _, ok := sessionLayer(Root{Dir: "/h/.claude"}, "/h/.claude/sessions/01ABC"); ok {
+	if _, ok := sessionLayer(Root{Dir: "/h/.claude"}, "sessions/01ABC"); ok {
 		t.Error("only a profile home has session layers")
 	}
 }

@@ -97,7 +97,7 @@ Each container runs under the hardening baseline: non-root, no capabilities, `no
 | `json:<path>` | A value inside `/icaro/output.json`: `json:pr.url`, `json:items.0.id` or `json:items[0].id`. `json:$` is the whole document. The JSON type is kept. |
 | `stdout` | The whole stdout, trimmed, capped at 1 MiB |
 | `stdout:last-line` | The last non-empty stdout line |
-| `file:<path>` | A file under `/workspace`, trimmed, capped at 1 MiB. Escaping the workspace, including through a symlink, fails the step. |
+| `file:<path>` | A regular file under `/workspace`, trimmed, capped at 1 MiB. Escaping the workspace, including through a symlink, or naming a directory, FIFO or device fails the step. |
 
 Later steps read the values as `${{ steps.<id>.outputs.<name> }}`, but only from their `needs` ancestors and only outputs the step declares. Validation enforces both.
 

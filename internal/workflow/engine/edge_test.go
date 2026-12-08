@@ -168,7 +168,7 @@ func TestStepFailures(t *testing.T) {
 				_ = os.WriteFile(filepath.Join(c.Spec.HostConfig.Mounts[0].Source, "big.txt"), []byte("0123456789"), 0o600)
 				return docker.Behavior{}
 			}
-		}, wantMsg: "file big.txt exceeds 8 bytes"},
+		}, wantMsg: "output f: file big.txt: exceeds the size limit of 8 bytes"},
 		{name: "logs dir", setup: func(f *fixture) {
 			p := filepath.Join(t.TempDir(), "file")
 			_ = os.WriteFile(p, nil, 0o600)

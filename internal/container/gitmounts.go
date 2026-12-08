@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/moby/moby/api/types/mount"
+
+	"icaro/internal/safefile"
 )
 
 // gitMounts mounts the repository's common .git directory at its host
@@ -43,14 +45,19 @@ func gitMounts(workspace, gitDir string) []mount.Mount {
 	return g.mounts
 }
 
+// maxDotGitSize caps the worktree's .git file: one "gitdir: <path>" line.
+const maxDotGitSize = 64 << 10
+
 // worktreeAdmin returns the session worktree's admin directory (the
 // target of its .git file), or "" when workspace is not a linked worktree
-// of gitDir.
+// of gitDir. The worktree is the agent's, and a preview stack can mount it
+// writable, so .git is read through safefile: a FIFO, a device or a
+// symlink out of the worktree names no admin directory, and blocks nothing.
 func worktreeAdmin(workspace, gitDir string) string {
 	if workspace == "" {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(workspace, ".git")) //nolint:gosec // the session's own worktree
+	b, err := safefile.ReadFileIn(workspace, ".git", maxDotGitSize)
 	if err != nil {
 		return ""
 	}

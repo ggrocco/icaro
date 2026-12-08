@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -20,6 +20,7 @@ import (
 	"icaro/internal/container/sandbox"
 	"icaro/internal/expr"
 	"icaro/internal/logs"
+	"icaro/internal/safefile"
 	"icaro/internal/store"
 	"icaro/internal/workflow"
 	"icaro/internal/workflow/events"
@@ -420,35 +421,20 @@ func (rx *runExec) readOutputJSON(ctx context.Context, containerID string) (map[
 	return obj, nil
 }
 
-// readWorkspaceFile reads a capture file, refusing paths that escape the
-// workspace through symlinks.
+// readWorkspaceFile reads a file capture from the run's worktree on the
+// host. Steps write that tree, parallel ones while this runs, so the read
+// goes through safefile: it never leaves the worktree, whatever a symlink
+// is swapped to, and refuses anything but a regular file within the
+// output limit (a FIFO or /dev/zero would otherwise hang the engine).
 func (rx *runExec) readWorkspaceFile(dir, rel string) (string, error) {
-	root, err := filepath.EvalSymlinks(dir)
+	b, err := safefile.ReadFileIn(dir, filepath.FromSlash(rel), rx.e.cfg.OutputLimit)
 	if err != nil {
-		return "", err
-	}
-	p, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
-	if err != nil {
+		// The message names rel already; keep only the reason.
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
 		return "", fmt.Errorf("file %s: %w", rel, err)
-	}
-	if p != root && !strings.HasPrefix(p, root+string(filepath.Separator)) {
-		return "", fmt.Errorf("file %s resolves outside /workspace", rel)
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if fi.Size() > rx.e.cfg.OutputLimit {
-		return "", fmt.Errorf("file %s exceeds %d bytes", rel, rx.e.cfg.OutputLimit)
-	}
-	b := make([]byte, fi.Size())
-	if _, err := f.ReadAt(b, 0); err != nil && fi.Size() > 0 {
-		return "", err
 	}
 	return rx.redact.RedactString(strings.TrimSpace(string(b))), nil
 }

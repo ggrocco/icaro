@@ -15,7 +15,7 @@ The schema ([workflow contract](../schemas/workflow.schema.json)) fixes the shap
 | `json:<path>` | A value inside `/icaro/output.json`: dotted keys with numeric array indexes (`json:pr.url`, `json:items.0.id`, `json:items[0].id`). `json:$` is the whole document. The value keeps its JSON type. |
 | `stdout` | The step's whole stdout, trimmed, capped at 1 MiB |
 | `stdout:last-line` | The last non-empty stdout line, trimmed |
-| `file:<path>` | A file under `/workspace` (relative, or absolute under `/workspace`), trimmed, capped at 1 MiB. A path that escapes the workspace, including through a symlink, fails the step. |
+| `file:<path>` | A regular file under `/workspace` (relative, or absolute under `/workspace`), trimmed, capped at 1 MiB. A path that escapes the workspace, including through a symlink, or names a directory, FIFO or device fails the step. |
 
 Validation rejects any other form. A missing JSON path or file fails the step. `/icaro/output.json` must be a JSON object of at most 1 MiB even when no output reads it. Captured values pass through the same redactor as logs.
 
