@@ -33,7 +33,7 @@ Mutation testing makes one small change to the code at a time (`<` becomes `<=`,
   make mutation-web      # StrykerJS; HTML report in web/reports/mutation/index.html
   ```
 
-- To narrow a run to one package: `go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0 unleash ./internal/expr`. To one web file: `cd web && npx stryker run --mutate src/graph.ts`.
+- To narrow a run to one package: `go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0 unleash ./internal/expr` (Gremlins needs Go 1.27 or newer). To one web file: `cd web && npx stryker run --mutate src/graph.ts`.
 - A line that can't be tested usefully is marked `//nomutant` (Go) or `// Stryker disable next-line all` (TypeScript), with a reason.
 
 ## Rules

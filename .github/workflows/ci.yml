@@ -142,9 +142,11 @@ jobs:
         with:
           # The diff is taken from the merge base with the target branch.
           fetch-depth: 0
+      # Gremlins v0.8.0 needs Go 1.27 or newer to build, newer than go.mod's
+      # 1.26, so this job runs on current stable Go, as lint does.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: stable
       - run: make mutation-go-diff MUTATION_BASE="origin/$GITHUB_BASE_REF"
 
   mutation-web:
