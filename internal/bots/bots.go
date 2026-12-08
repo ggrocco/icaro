@@ -110,6 +110,8 @@ type Sessions interface {
 type InboxHooks interface {
 	Poke(botID string)
 	StopTurns(botID, reason string)
+	// Wake pokes every bot with queued work: the bots a change answered.
+	Wake(ctx context.Context)
 }
 
 // Manager applies the rules for bots.
@@ -241,6 +243,7 @@ func (m *Manager) Archive(ctx context.Context, ref string) (*Bot, error) {
 		return nil, err
 	}
 	m.stopTurns(b.ID, "the bot was archived")
+	m.wake(ctx) // its queue was cancelled, and the bots that asked answered
 	if err := m.stop(ctx, &store.BotRow{ID: b.ID, Name: b.Name}); err != nil {
 		return nil, err
 	}
@@ -261,7 +264,11 @@ func (m *Manager) Remove(ctx context.Context, ref string) error {
 			return fmt.Errorf("bot %q: remove its files: %w", row.Name, err)
 		}
 	}
-	return m.storeErr(m.st.DeleteBot(ctx, row.ID), row.Name)
+	if err := m.st.DeleteBot(ctx, row.ID); err != nil {
+		return m.storeErr(err, row.Name)
+	}
+	m.wake(ctx) // the bots that asked it were answered
+	return nil
 }
 
 // LoginReset is what ResetLogin changed in a bot's home layer.
@@ -299,6 +306,13 @@ func (m *Manager) ResetLogin(ctx context.Context, ref string) (*LoginReset, erro
 func (m *Manager) stopTurns(botID, reason string) {
 	if m.inbox != nil {
 		m.inbox.StopTurns(botID, reason)
+	}
+}
+
+// wake pokes the bots with queued work, if the inbox is attached.
+func (m *Manager) wake(ctx context.Context) {
+	if m.inbox != nil {
+		m.inbox.Wake(ctx)
 	}
 }
 

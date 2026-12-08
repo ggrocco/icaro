@@ -8,6 +8,7 @@ package session
 
 import (
 	"context"
+	"net/http"
 	"time"
 )
 
@@ -66,6 +67,8 @@ type Identity struct {
 	ProjectID string
 	Branch    string
 	Agent     string
+	// BotID is the bot a bot session runs (ADR 0051); empty otherwise.
+	BotID string
 }
 
 // RunWorkspace is what the workflow engine needs from a run session.
@@ -102,6 +105,15 @@ type PreviewHook interface {
 // session id, server-side.
 type AssistAttacher interface {
 	ServeAssist(ctx context.Context, id Identity, socketPath string) (stop func(), err error)
+}
+
+// BotAttacher serves a bot session's MCP tools (ADR 0051, ADR 0052): its
+// memory and the bot tools, scoped to the bot of id, server-side. On a
+// microVM runtime the same server is reached through the egress relay
+// with the session's token instead (BotHandler).
+type BotAttacher interface {
+	ServeBot(ctx context.Context, id Identity, socketPath string) (stop func(), err error)
+	BotHandler(id Identity) (http.Handler, error)
 }
 
 // MemoryAttacher serves the memory MCP server for one session on a Unix

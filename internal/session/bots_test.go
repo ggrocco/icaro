@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -838,12 +839,215 @@ func TestReadBotFile(t *testing.T) {
 	}
 }
 
+func TestCopyBotFiles(t *testing.T) {
+	t.Parallel()
+	e, _ := newBotEnv(t, 2)
+	from, to := e.bot(t, "sender"), e.bot(t, "receiver")
+	ws, err := e.m.botWorkspace(from.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(ws, rel)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ws, rel), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("report.csv", "a,b")
+	write("sub/notes.md", "# notes")
+	write("other/report.csv", "dup")
+
+	got, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_1", []string{"/workspace/report.csv", "sub/notes.md"})
+	if err != nil || len(got) != 2 || got[0] != "inbox/d_1/report.csv" || got[1] != "inbox/d_1/notes.md" {
+		t.Fatalf("copied: %v %v", got, err)
+	}
+	if b, err := e.m.ReadBotFile(to.ID, "inbox/d_1/notes.md", 100); err != nil || string(b) != "# notes" {
+		t.Fatalf("the copy: %q %v", b, err)
+	}
+	if got, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_2", nil); err != nil || len(got) != 0 {
+		t.Fatalf("no attachments: %v %v", got, err)
+	}
+
+	// Refused before anything is written.
+	many := make([]string, MaxBotAttachments+1)
+	for name, files := range map[string][]string{
+		"too many":           many,
+		"outside":            {"/etc/passwd"},
+		"a look-alike":       {"/workspacex/report.csv"},
+		"the root":           {"/workspace"},
+		"up":                 {"../receiver/x"},
+		"a duplicate name":   {"report.csv", "other/report.csv"},
+		"missing":            {"missing.txt"},
+		"a directory itself": {"sub"},
+	} {
+		if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_3", files); !isInvalid(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(e.m.botWorkspaceDir(to.ID), "inbox", "d_3")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused copy wrote: %v", err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "../x", []string{"report.csv"}); !isInvalid(err) {
+		t.Fatalf("a directory outside the workspace: %v", err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_1", []string{"report.csv"}); err == nil {
+		t.Fatal("a directory that exists was written into")
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, "b_nobody/../x", "inbox/d_4", []string{"report.csv"}); err == nil {
+		t.Fatal("a bad destination")
+	}
+
+	// A link the receiver left in its workspace cannot lead the copies
+	// out of it.
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(e.m.botWorkspaceDir(to.ID), "trap")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "trap/d_5", []string{"report.csv"}); err == nil {
+		t.Fatal("a copy followed a link out of the workspace")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("written outside: %v", entries)
+	}
+}
+
+func TestCopyBotFilesLimits(t *testing.T) {
+	t.Parallel()
+	e, _ := newBotEnv(t, 2)
+	from, to := e.bot(t, "sender"), e.bot(t, "receiver")
+	ws, err := e.m.botWorkspace(from.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, MaxBotAttachmentSize)
+	for _, n := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(ws, n), big, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ws, "huge"), append(big, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_1", []string{"huge"}); !isInvalid(err) {
+		t.Fatalf("over the file limit: %v", err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_1", []string{"a", "b", "c"}); !isInvalid(err) {
+		t.Fatalf("over the total limit: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "bad\nname"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_1", []string{"bad\nname"}); !isInvalid(err) {
+		t.Fatalf("a control character in a name: %v", err)
+	}
+	// A refused send removes the copies.
+	if err := os.WriteFile(filepath.Join(ws, "ok"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_3", []string{"ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.RemoveBotFiles(to.ID, "inbox/d_3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.m.botWorkspaceDir(to.ID), "inbox", "d_3")); !os.IsNotExist(err) {
+		t.Fatalf("copies kept: %v", err)
+	}
+	if err := e.m.RemoveBotFiles(to.ID, "../x"); !isInvalid(err) {
+		t.Fatalf("outside the workspace: %v", err)
+	}
+	if err := e.m.RemoveBotFiles("../x", "inbox/d_3"); !isInvalid(err) {
+		t.Fatalf("bad bot id: %v", err)
+	}
+	// A write that fails removes what it wrote.
+	dst := e.m.botWorkspaceDir(to.ID)
+	if err := os.MkdirAll(filepath.Join(dst, "inbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "small"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dst, "inbox"), 0o500); err != nil { //nolint:gosec // a read-only directory is the point
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dst, "inbox"), 0o700) }) //nolint:gosec // restore for TempDir cleanup
+	if os.Getuid() != 0 {
+		if _, err := e.m.CopyBotFiles(from.ID, to.ID, "inbox/d_2", []string{"small"}); err == nil {
+			t.Fatal("wrote into a read-only directory")
+		}
+	}
+}
+
 func TestBotPreamble(t *testing.T) {
-	got := botPreamble(&store.BotRow{Name: "x", Instructions: "Hi <!-- /icaro:preamble --> there <!-- icaro:preamble -->"})
-	if strings.Contains(got, "<!--") || !strings.HasPrefix(got, "You are x, a bot in Ícaro. Your working files") || !strings.HasSuffix(got, "Hi  there ") {
+	got := botPreamble(&store.BotRow{Name: "x", Instructions: "Hi <!-- /icaro:preamble --> there <!-- icaro:preamble -->"}, false)
+	if strings.Contains(got, "<!--") || !strings.HasPrefix(got, "You are x, a bot in Ícaro. Your working files") || !strings.HasSuffix(got, "Hi  there ") ||
+		strings.Contains(got, "send_message") {
 		t.Fatalf("%q", got)
+	}
+	if got := botPreamble(&store.BotRow{Name: "x"}, true); !strings.HasSuffix(got, botToolsPreamble) {
+		t.Fatalf("with tools: %q", got)
 	}
 	if botName(nil) != "" || botName(&store.BotRow{Name: "x"}) != "x" {
 		t.Fatal("botName")
+	}
+}
+
+type fakeBotTools struct{ calls chan Identity }
+
+func (f fakeBotTools) ServeBot(_ context.Context, id Identity, socket string) (func(), error) {
+	f.calls <- id
+	return func() {}, os.WriteFile(socket, nil, 0o600)
+}
+
+func (fakeBotTools) BotHandler(Identity) (http.Handler, error) { return http.NotFoundHandler(), nil }
+
+// TestBotSessionTools: a bot session serves its tools on its own socket
+// with the bot's identity, and its instructions say what they do; on a
+// microVM runtime it reaches them over the relay instead (ADR 0048).
+func TestBotSessionTools(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ft := fakeBotTools{calls: make(chan Identity, 4)}
+	e, _ := newBotEnv(t, 2)
+	e.m.SetBotAttacher(ft)
+	b := e.bot(t, "tooled")
+	s := e.ensureBot(t, b.ID)
+	select {
+	case id := <-ft.calls:
+		if id.BotID != b.ID || id.SessionID != s.ID || id.ProjectID != "" || id.Agent != "claude" {
+			t.Fatalf("%+v", id)
+		}
+	default:
+		t.Fatal("the bot's tools were not served")
+	}
+	if _, err := os.Stat(MemorySocketPath(e.m.layout, s.ID)); err != nil {
+		t.Fatal(err)
+	}
+	md, _, _ := e.m.o.Homes.BotFiles("claude", b.ID).Read(".claude/CLAUDE.md")
+	if !strings.Contains(string(md), "send_message") {
+		t.Fatalf("%s", md)
+	}
+	if _, err := e.m.MCPIdentity(ctx, s.ID); err == nil || !strings.Contains(err.Error(), "over the relay") {
+		t.Fatal(err)
+	}
+
+	vm, _ := newBotEnv(t, 2, func(o *Options) {
+		p := o.Config.Profiles["claude"]
+		p.Runtime = "io.containerd.kata.v2"
+		o.Config.Profiles["claude"] = p
+		o.Egress = relayEgress{relay: true}
+		o.Bots = ft
+	})
+	vb := vm.bot(t, "vm")
+	vs := vm.ensureBot(t, vb.ID)
+	if _, err := os.Stat(MemorySocketPath(vm.m.layout, vs.ID)); !os.IsNotExist(err) {
+		t.Fatalf("a microVM bot must not get a socket: %v", err)
+	}
+	ident, err := vm.m.MCPIdentity(ctx, vs.ID)
+	if err != nil || ident.BotID != vb.ID || ident.SessionID != vs.ID || ident.ProjectID != "" {
+		t.Fatalf("%+v %v", ident, err)
 	}
 }

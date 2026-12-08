@@ -164,6 +164,7 @@ func TestBotInboxFormatting(t *testing.T) {
 		{apiclient.BotMessage{Role: apiclient.BotMessageReply, Origin: "bot:b_1"}, "billing"},
 		{apiclient.BotMessage{Role: "in", Origin: "person", Actor: "ana"}, "ana"},
 		{apiclient.BotMessage{Role: "in", Origin: "workflow:r_1/notify"}, "workflow:r_1/notify"},
+		{apiclient.BotMessage{Role: "in", Origin: "bot:b_2", Actor: "triage"}, "triage (bot)"},
 	} {
 		if got := messageFrom("billing", &c.m); got != c.want {
 			t.Errorf("messageFrom(%+v) = %q, want %q", c.m, got, c.want)

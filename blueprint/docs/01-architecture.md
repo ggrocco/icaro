@@ -264,6 +264,7 @@ bot (bots table: name, profile, instructions, computer, status)
 
 - **Who manages bots.** Only people create bots, change their profile, computer or instructions, and grant them vault entries. No MCP tool does it.
 - **How work arrives.** Work reaches a bot as a message from a person, from another bot (asynchronously, with depth and budget brakes), or from a workflow's `bot` step. Schedules and webhooks reach bots only through workflows.
+- **Bots asking bots.** `send_message` posts to the other bot's thread for that request and returns. When the delivery ends, however it ends, the daemon posts the answer to the thread that asked, in the same transaction. The bot's MCP server takes the bot from its socket and checks the turn a call names against the bot's running turns, since all of them share one container.
 - **Authority follows the message's origin,** server-side. Text that did not come from a person is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory.
 - **How a computer differs from a session desktop.** A session desktop (ADR 0050) puts Chrome and its DevTools endpoint in the agent's own container, which suits interactive coding work. A computer moves the browser into its own container, so the agent cannot read into it. It shares nothing with other bots or with the bot's agent container:
   - its own network and egress proxy, which refuses private and metadata addresses after resolving;

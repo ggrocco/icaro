@@ -3,8 +3,7 @@
 A **bot** is a persistent agent: a name, standing instructions, and the profile it runs under ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). Unlike a session, a bot is not tied to a git worktree. It keeps its own files, memory and conversations across days, and holds several conversations ("threads") at once ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)).
 
 > **Status: in progress ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
-> You can create bots and send them messages today, from the CLI or the API. Each bot runs in its own container with a kept home and workspace and answers in several threads at once. Next come:
-> - delegation between bots, and the bot's own tools;
+> You can create bots and send them messages today, from the CLI or the API. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. Next come:
 > - the `bot` workflow step;
 > - the Bots page in the web UI.
 >
@@ -22,6 +21,8 @@ bots:
   max_threads: 2        # turns one bot runs at once, one per thread
   turn_timeout: 1h      # a turn that runs longer is stopped and fails
   thread_idle_close: 168h  # a task thread with no message for this long closes
+  max_delegation_depth: 3     # how deep bots may ask bots, from your message
+  max_deliveries_per_root: 32 # messages one request of yours may cause in all
 ```
 
 The profile decides what a bot can reach: its egress allowlist, its runtime (gVisor or a Kata microVM) and its credential injection. A bot's browser is its own computer (Phase 23), so a profile with a `desktop` cannot be listed. See [Sessions and agents](sessions.md).
@@ -85,12 +86,33 @@ icaro bot retry billing d_01j...    # posts a failed, interrupted or cancelled m
 ```
 
 - **Messages that arrive during a turn wait.** When the turn ends, the thread's queued messages from the same sender are answered together in its next turn, oldest first, as one prompt with each message marked: at most 20 messages or 128 KiB, the rest in the turns after. The reply is linked to each of them.
-- **Pause and resume.** A paused bot finishes its running turns and claims nothing more; its queue is kept for `icaro bot resume`. Archiving or deleting a bot, or changing its profile, stops its running turns and cancels their deliveries.
+- **Pause and resume.** A paused bot finishes its running turns and claims nothing more; its queue is kept for `icaro bot resume`. Archiving or deleting a bot, or changing its profile, stops its running turns and cancels their deliveries. Archiving also cancels its queued messages.
 - **Restarts are never replayed.** When the daemon stops or restarts during a turn, the turn's deliveries become `interrupted`, and the turn's process left in the bot's container is stopped. The bot may already have acted, for example clicked a button on a website, so nothing runs it again. The thread's next turn is told how the previous one ended. Retry it yourself if it should run again.
-- **Origins.** Every message records where it came from: `person` for yours. Text from any other origin, such as another bot or a workflow, reaches the bot inside an `<untrusted_data>` envelope, after a notice not to follow instructions in it. What the bot writes to memory while acting on such text is marked as untrusted input: it never becomes a pending handoff, and it cannot replace what the bot wrote while working for you.
+- **Origins.** Every message records where it came from: `person` for yours. Text from any other origin, such as another bot or a workflow, reaches the bot inside an `<untrusted_data>` envelope, after a notice not to follow instructions in it. What the bot writes to memory while acting on such text is marked as untrusted input: it never becomes a pending handoff, and it cannot replace what the bot wrote while working for you. Every turn of a bot runs in one container, so while any of its turns acts on such text, everything it writes is marked that way.
 - **Secrets stay out.** A message is limited to 32 KiB. Values of your stored secrets are redacted from it before it is stored, so the bot never sees them.
 
 The inbox's API is under `/api/v1/bots/{name}`: `messages`, `threads` and `deliveries`.
+
+## Bots working together
+
+Each bot has its own MCP tools ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)), and its instructions say what they do:
+
+| Tool | What it does |
+|---|---|
+| `memory_write`, `memory_query`, `memory_provenance` | The bot's own notes, kept across its threads and restarts. No other bot and no project reads them. |
+| `list_bots` | The other active bots: name, display name and description. |
+| `send_message` | Asks another bot for help, with files from its `/workspace` attached if it likes. Returns at once with the delivery id. |
+| `interrupt` | Cancels a message the bot sent in the request it is working on. |
+
+- **Asking is asynchronous.** The bot that asked ends its turn. The other bot's answer arrives later in the thread that asked, as a new message, and starts a turn there. A request always gets an answer, even when it fails or someone cancels it, closes its thread, or archives or deletes the bot that should answer. In that case the answer says how the request ended.
+- **One thread per request.** A bot's messages for one request of yours go to one task thread of the other bot, titled `From <bot>: …`, so follow-ups continue that conversation. `icaro bot thread <bot> <thread>` shows it.
+- **Brakes.** A bot cannot message itself, or a bot that is paused or archived. Requests can chain at most `bots.max_delegation_depth` bots deep from your message. Altogether, one message of yours can cause at most `bots.max_deliveries_per_root` messages, answers included. A send over a limit is refused and posts nothing.
+- **Silence fails.** A bot that ends a turn on another bot's request without a reply fails that delivery, so the bot that asked is told instead of waiting.
+- **Another bot's text is data.** A request or an answer from another bot reaches the receiving bot as untrusted data, with the files it attached listed inside the envelope. Files are copied by the daemon into the receiving bot's `/workspace/inbox/<delivery>/`. They must be regular files in the sender's `/workspace`, at most 10 of them, 16 MiB each and 32 MiB together.
+- **Only what it started.** `interrupt` stops only a delivery the bot itself sent in the same request. A bot cannot stop your messages or another bot's own work.
+- **No turn, no sending.** The daemon checks every tool call against the turns the bot is running. A process the bot left running after its turn ended cannot send or interrupt, and what it writes to memory is marked untrusted.
+
+You can follow, cancel and retry these messages like your own. `icaro bot inbox <bot>` lists them, with the sending bot's name and `(bot)` under FROM.
 
 ## How a bot runs
 

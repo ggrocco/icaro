@@ -40,6 +40,9 @@ type machine struct {
 	services autostart.Runner
 	// images opens the image engine setup pins profile images with.
 	images func(ctx context.Context, dockerHost string, pins container.PinStore) (imagePinner, error)
+	// proc is the process filesystem, where `icaro mcp` inside a bot's
+	// container finds the turn it runs under.
+	proc string
 }
 
 // imagePinner pulls and pins images by digest (container.Images over the
@@ -60,6 +63,7 @@ var host = machine{
 	userHome:   os.UserHomeDir,
 	services:   autostart.ExecRunner,
 	images:     dockerImages,
+	proc:       "/proc",
 }
 
 // runAttached runs name with this process's stdio and env appended to the

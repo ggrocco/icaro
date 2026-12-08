@@ -95,26 +95,70 @@ func (s *Store) UpdateBot(ctx context.Context, b *BotRow) error {
 }
 
 // SetBotStatus moves a bot to status with a compare-and-set from one of
-// from, so a concurrent change cannot be overwritten. A bot in another
-// status is ErrConflict; a missing one ErrNotFound.
+// from, so a concurrent change cannot be overwritten. Archiving a bot
+// cancels its queued deliveries with archiveReason, answering the callers
+// of delegated ones (ADR 0052), in the same transaction: an archived bot
+// claims nothing again. A bot in another status is ErrConflict; a missing
+// one ErrNotFound.
 func (s *Store) SetBotStatus(ctx context.Context, id, status string, from ...string) error {
 	if len(from) == 0 {
 		return errors.New("SetBotStatus needs at least one status to move from")
 	}
-	args := []any{status, ts(Now()), id}
+	now := Now()
+	args := []any{status, ts(now), id}
 	for _, f := range from {
 		args = append(args, f)
 	}
-	res, err := s.exec(ctx, `UPDATE bots SET status = ?, updated_at = ? WHERE id = ? AND status IN (`+placeholders(len(from))+`)`, args...)
+	var res sql.Result
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		res, err = tx.ExecContext(ctx, s.rebind(`UPDATE bots SET status = ?, updated_at = ? WHERE id = ? AND status IN (`+placeholders(len(from))+`)`), args...)
+		if err != nil || status != BotArchived {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return s.cancelBotQueue(ctx, tx, id, archiveReason, now)
+	})
 	if err != nil {
 		return err
 	}
 	return s.botChanged(ctx, res, id)
 }
 
-// DeleteBot removes a bot with its inbox.
+// archiveReason and deleteReason end what a bot left queued.
+const (
+	archiveReason = "the bot was archived"
+	deleteReason  = "the bot was deleted"
+)
+
+// cancelBotQueue cancels a bot's queued deliveries with reason, in tx,
+// answering the callers of delegated ones.
+func (s *Store) cancelBotQueue(ctx context.Context, tx *sql.Tx, botID, reason string, now time.Time) error {
+	ended, err := s.delegatedIn(ctx, tx, `d.bot_id = ? AND d.status = ?`, botID, DeliveryQueued)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE bot_id = ? AND status = ?`),
+		DeliveryCancelled, reason, ts(now), botID, DeliveryQueued); err != nil {
+		return err
+	}
+	return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now)
+}
+
+// DeleteBot removes a bot with its inbox. The callers of its unfinished
+// delegated deliveries are answered first: it was deleted.
 func (s *Store) DeleteBot(ctx context.Context, id string) error {
+	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		ended, err := s.delegatedIn(ctx, tx, `d.bot_id = ? AND d.status IN (?, ?, ?, ?)`, id, DeliveryQueued, DeliveryStarting, DeliveryRunning, DeliveryWaiting)
+		if err != nil {
+			return err
+		}
+		if err := s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: deleteReason}, now); err != nil {
+			return err
+		}
 		// Children first, as DeleteChat does, so both backends behave alike.
 		for _, q := range []string{`DELETE FROM bot_deliveries WHERE bot_id = ?`, `DELETE FROM bot_messages WHERE bot_id = ?`, `DELETE FROM bot_threads WHERE bot_id = ?`} {
 			if _, err := tx.ExecContext(ctx, s.rebind(q), id); err != nil {

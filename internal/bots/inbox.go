@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -292,6 +293,11 @@ func (in *Inbox) sweep(ctx context.Context) {
 	} else if n > 0 {
 		in.o.Log.Info("bot inbox: closed idle threads", "threads", n)
 	}
+	in.Wake(ctx)
+}
+
+// Wake pokes every bot with queued work.
+func (in *Inbox) Wake(ctx context.Context) {
 	ids, err := in.o.Store.BotsWithQueuedDeliveries(ctx)
 	if err != nil {
 		in.o.Log.Error("bot inbox: list bots with work", "err", err)
@@ -299,6 +305,16 @@ func (in *Inbox) sweep(ctx context.Context) {
 	}
 	for _, id := range ids {
 		in.Poke(id)
+	}
+}
+
+// pokeCallers wakes the bots that sent msgs with send_message: ending
+// their deliveries answered them (ADR 0052).
+func (in *Inbox) pokeCallers(msgs ...*store.BotMessage) {
+	for _, m := range msgs {
+		if delegatedMessage(m) {
+			in.Poke(m.OriginRef)
+		}
 	}
 }
 
@@ -501,13 +517,20 @@ func (in *Inbox) turn(ctx context.Context, l *loop, c *store.BotTurnClaim) {
 	default:
 		e.Status, e.Error = DeliveryFailed, out.Error
 	}
+	if e.Status == DeliveryCompleted && out.Reply == "" && slices.ContainsFunc(c.Messages, delegatedMessage) {
+		// A silent bot must not stall the chain that asked it (ADR 0052).
+		e.Status, e.Error = DeliveryFailed, emptyReply
+	}
 	if out.Reply != "" {
 		e.Reply = &store.BotMessage{BotID: l.botID, Body: out.Reply, ReplyTo: c.Messages[0].ID, OriginKind: OriginBot, OriginRef: l.botID}
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	// A conflict means the deliveries are gone: the bot was deleted.
-	if err := in.o.Store.FinishBotTurn(wctx, e); err != nil && !errors.Is(err, store.ErrConflict) {
+	switch err := in.o.Store.FinishBotTurn(wctx, e); {
+	case err == nil:
+		in.pokeCallers(c.Messages...)
+	case !errors.Is(err, store.ErrConflict):
 		in.o.Log.Error("bot inbox: record turn", "turn", c.TurnID, "err", err)
 	}
 }
@@ -527,14 +550,42 @@ func turnText(msgs []*store.BotMessage) string {
 	return b.String()
 }
 
+// emptyReply fails a delegated delivery whose turn said nothing.
+const emptyReply = "the bot ended its turn without a reply, and a request from another bot needs one"
+
+// delegatedMessage reports whether m is another bot's send_message: an
+// answer posted back has reply_to set.
+func delegatedMessage(m *store.BotMessage) bool {
+	return m.OriginKind == OriginBot && m.ReplyTo == ""
+}
+
 // messageText is a message's body as the bot reads it: a person's as it
-// is, anything else's in an untrusted-data envelope.
+// is, anything else's in an untrusted-data envelope, with the files
+// attached to it. Another bot's message says whether it is a request,
+// which the reply answers, or the answer to one the bot sent.
 func messageText(m *store.BotMessage) string {
 	from := origin.Join(m.OriginKind, m.OriginRef)
 	if origin.Trusted(from) {
 		return m.Body
 	}
-	return origin.Wrap(from, m.Body)
+	body := m.Body
+	var files []string
+	_ = json.Unmarshal([]byte(m.Attachments), &files) // written by the daemon
+	if len(files) > 0 {
+		body += "\n\nAttached files, copied into your workspace:\n- " + strings.Join(files, "\n- ")
+	}
+	wrapped := origin.Wrap(from, body)
+	if m.OriginKind != OriginBot {
+		return wrapped
+	}
+	who := "Another bot"
+	if nameRe.MatchString(m.Actor) {
+		who = "Bot " + m.Actor
+	}
+	if m.ReplyTo != "" {
+		return who + " answered a message you sent it with send_message:\n" + wrapped
+	}
+	return who + " sent you this with send_message. Your reply goes back to it as the answer.\n" + wrapped
 }
 
 // Send posts a person's message to a bot. A paused bot keeps it queued;
@@ -664,6 +715,7 @@ func (in *Inbox) CloseThread(ctx context.Context, ref, id, actor string) (*Threa
 	for _, d := range active {
 		in.cancelTurn(bot.ID, d.TurnID, errors.New(reason))
 	}
+	in.Wake(ctx) // the bots that asked in it were answered
 	th.Status = ThreadClosed
 	return ptr(toThread(th)), nil
 }
@@ -761,7 +813,13 @@ func (in *Inbox) Cancel(ctx context.Context, ref, id, actor string) (*Delivery, 
 			if err != nil {
 				return nil, err
 			}
-			return in.Delivery(ctx, bot.ID, d.ID)
+			out, err := in.Delivery(ctx, bot.ID, d.ID)
+			if err == nil && out.Message != nil && out.Message.ReplyTo == "" {
+				if kind, ref := origin.Split(out.Message.Origin); kind == OriginBot {
+					in.Poke(ref) // it was answered
+				}
+			}
+			return out, err
 		}
 		// Claimed meanwhile: cancel its turn.
 		if d, err = in.o.Store.GetBotDelivery(ctx, d.ID); err != nil {
@@ -799,8 +857,14 @@ func (in *Inbox) Retry(ctx context.Context, ref, id, actor string) (*SendResult,
 	if err != nil {
 		return nil, err
 	}
+	// The message keeps its origin, and an answer stays an answer. It
+	// names who retried it, except another bot's, which keeps that bot's
+	// name.
+	if m.OriginKind == OriginBot {
+		actor = m.Actor
+	}
 	again := &store.BotMessage{BotID: bot.ID, Role: store.BotMessageIn, Body: m.Body, Attachments: m.Attachments,
-		OriginKind: m.OriginKind, OriginRef: m.OriginRef, Actor: actor}
+		ReplyTo: m.ReplyTo, OriginKind: m.OriginKind, OriginRef: m.OriginRef, Actor: actor}
 	nd := &store.BotDelivery{ParentDeliveryID: d.ParentDeliveryID, Depth: d.Depth}
 	if d.RootDeliveryID != d.ID {
 		nd.RootDeliveryID = d.RootDeliveryID

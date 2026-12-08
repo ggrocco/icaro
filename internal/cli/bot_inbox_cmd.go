@@ -304,6 +304,8 @@ func messageFrom(bot string, m *apiclient.BotMessage) string {
 	switch {
 	case m.Role == apiclient.BotMessageReply:
 		return bot
+	case m.Actor != "" && strings.HasPrefix(m.Origin, "bot:"):
+		return m.Actor + " (bot)"
 	case m.Actor != "":
 		return m.Actor
 	}

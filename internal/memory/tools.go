@@ -22,7 +22,7 @@ const (
 // ScopeFromCaller derives the memory scope from an authenticated MCP
 // caller. Tool arguments never contribute to it.
 func ScopeFromCaller(c mcp.Caller) Scope {
-	return Scope{ProjectID: c.ProjectID, Branch: c.Branch, Worktree: c.Worktree, Agent: c.Agent, SessionID: c.SessionID, Origin: OriginAgent}
+	return Scope{ProjectID: c.ProjectID, Branch: c.Branch, Worktree: c.Worktree, Agent: c.Agent, SessionID: c.SessionID, Origin: OriginAgent, Input: c.Input}
 }
 
 func callerScope(ctx context.Context) (Scope, mcp.Caller, error) {

@@ -75,18 +75,27 @@ func RelayProfiles(cfg *config.Config) map[string]map[string]string {
 	return out
 }
 
-// relayMCP serves a microVM session's MCP server on the relay: the
-// session's memory server (with the vault tools), scoped like its socket.
-// Memory is wired after this (40), so it is read per request.
+// relayMCP serves a microVM session's MCP server on the relay, scoped
+// like its socket: an agent session's memory server (with the vault
+// tools), and a bot session's bot server. Memory (40) and bots (42) are
+// wired after this, so they are read per request.
 type relayMCP struct{ a *App }
 
 func (r relayMCP) SessionMCP(ctx context.Context, sessionID string) (http.Handler, error) {
-	if r.a.Memory == nil {
+	if r.a.Memory == nil && r.a.BotTools == nil {
 		return nil, inject.ErrNoMCP
 	}
 	id, err := r.a.Sessions.MCPIdentity(ctx, sessionID)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, err
+	case id.BotID != "":
+		if r.a.BotTools == nil {
+			return nil, inject.ErrNoMCP
+		}
+		return r.a.BotTools.BotHandler(id)
+	case r.a.Memory == nil:
+		return nil, inject.ErrNoMCP
 	}
 	return r.a.Memory.SessionHandler(id)
 }

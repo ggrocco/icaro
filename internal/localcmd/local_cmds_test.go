@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"icaro/internal/app"
 	"icaro/internal/cli"
 	"icaro/internal/daemon"
+	"icaro/internal/mcp"
 	"icaro/internal/serial"
 )
 
@@ -365,7 +368,75 @@ func TestMCPBridgeOverRelay(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"result"`) || auth != "Bearer icaro-injected.S.x" || path != "/mcp/" {
 		t.Fatalf("relay bridge: %v auth=%q path=%q\n%s", err, auth, path, out)
 	}
+	// Under a bot turn, the bridge names it.
+	t.Setenv("ICARO_TURN", "d_turn1")
+	var turn string
+	turnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		turn = r.Header.Get(mcp.HeaderTurn)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+	}))
+	defer turnSrv.Close()
+	restore = withStdio(t, `{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n")
+	_, err = runCLI(t, "", "mcp", "--url", turnSrv.URL+"/mcp/", "--token-file", tok)
+	if out := restore(); err != nil || turn != "d_turn1" {
+		t.Fatalf("relay bridge under a turn: %v turn=%q\n%s", err, turn, out)
+	}
 	failCLI(t, "mcp token", "mcp", "--url", srv.URL, "--token-file", filepath.Join(dir, "missing"))
 	failCLI(t, "is empty", "mcp", "--url", srv.URL, "--token-file", writeFile(t, dir, "empty", " \n"))
 	failCLI(t, "token-file", "mcp", "--url", srv.URL)
+}
+
+// TestTurnHeader: the bridge names the bot turn it runs under, from its
+// own environment or its nearest ancestor's, and nothing else.
+func TestTurnHeader(t *testing.T) {
+	proc := t.TempDir()
+	proc1 := func(pid, ppid int, comm, env string) {
+		dir := filepath.Join(proc, strconv.Itoa(pid))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, dir, "stat", fmt.Sprintf("%d (%s) S %d 1 1 0", pid, comm, ppid))
+		if env != "" {
+			writeFile(t, dir, "environ", env)
+		}
+	}
+	// 40 (the CLI) under 30 (the turn's leader, which has ICARO_TURN)
+	// under 20 (docker exec's shell).
+	proc1(20, 1, "sh", "PATH=/bin\x00")
+	proc1(30, 20, "sh", "PATH=/bin\x00ICARO_TURN=d_turn7\x00")
+	proc1(40, 30, "claude (code) x", "PATH=/bin\x00")
+	withMachine(t, func(m *machine) { m.proc = proc })
+
+	if got := ancestorEnv(proc, 40, "ICARO_TURN"); got != "d_turn7" {
+		t.Fatalf("from an ancestor: %q", got)
+	}
+	for name, pid := range map[string]int{"init": 1, "no turn up the tree": 20, "missing process": 99} {
+		if got := ancestorEnv(proc, pid, "ICARO_TURN"); got != "" {
+			t.Fatalf("%s: %q", name, got)
+		}
+	}
+	proc1(50, 0, "bad", "")
+	writeFile(t, filepath.Join(proc, "50"), "stat", "50 (bad")
+	proc1(60, 0, "bad", "")
+	writeFile(t, filepath.Join(proc, "60"), "stat", "60 (bad) S x")
+	proc1(70, 70, "loop", "")
+	for _, pid := range []int{50, 60, 70} {
+		if got := ancestorEnv(proc, pid, "ICARO_TURN"); got != "" {
+			t.Fatalf("pid %d: %q", pid, got)
+		}
+	}
+
+	h := http.Header{}
+	t.Setenv("ICARO_TURN", "d_own")
+	turnHeader(h)
+	if h.Get(mcp.HeaderTurn) != "d_own" {
+		t.Fatalf("own environment: %v", h)
+	}
+	h = http.Header{}
+	t.Setenv("ICARO_TURN", "not a turn")
+	turnHeader(h)
+	if _, ok := h[mcp.HeaderTurn]; ok {
+		t.Fatalf("a malformed turn was sent: %v", h)
+	}
 }

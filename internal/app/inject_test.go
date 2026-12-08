@@ -3,13 +3,20 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
+	"icaro/internal/bots"
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/doctor"
 	"icaro/internal/inject"
+	"icaro/internal/mcp"
+	"icaro/internal/session"
+	"icaro/internal/store"
 )
 
 func injectConfig(c *config.Config) {
@@ -105,6 +112,7 @@ func TestMicroVMRelayWiring(t *testing.T) {
 		p := c.Profiles["claude"]
 		p.Runtime = "io.containerd.kata.v2"
 		c.Profiles["claude"] = p
+		c.Bots.Profiles = []string{"claude"}
 	})
 	if got := a.Egress.InjectDir("claude"); got == "" {
 		t.Fatal("a microVM profile needs the relay")
@@ -123,10 +131,58 @@ func TestMicroVMRelayWiring(t *testing.T) {
 	if _, err := rm.SessionMCP(ctx, "NOPE"); err == nil {
 		t.Fatal("unknown session")
 	}
-	mem := a.Memory
+	// A bot session's relay serves the bot server (ADR 0052).
+	b, err := a.Bots.Create(ctx, "ana", bots.CreateRequest{Name: "vm", Profile: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The test app runs no session loop: the bot's session row stands in.
+	s := &store.SessionRow{ID: store.NewID(), Kind: session.KindBot, Profile: "claude", BotID: b.ID, Status: session.StatusRunning}
+	if err := a.Store.CreateSession(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	h, err := rm.SessionMCP(ctx, s.ID)
+	if err != nil {
+		t.Fatalf("bot relay: %v", err)
+	}
+	// It serves the bot's memory and the bot tools, and nothing of a
+	// coding session's server (no vault or authoring tools).
+	hs := httptest.NewServer(h)
+	defer hs.Close()
+	c := mcp.HTTPClient(hs.Client(), hs.URL, nil)
+	ir, err := c.Initialize(ctx)
+	if err != nil || ir.Instructions != bots.BotInstructions {
+		t.Fatalf("%+v %v", ir, err)
+	}
+	listed, err := c.ListTools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tl := range listed {
+		names = append(names, tl.Name)
+	}
+	sort.Strings(names)
+	if want := []string{"interrupt", "list_bots", "memory_provenance", "memory_query", "memory_write", "send_message"}; !slices.Equal(names, want) {
+		t.Fatalf("bot tools %v, want %v", names, want)
+	}
+	mem, tools := a.Memory, a.BotTools
 	a.Memory = nil
+	if h, err := rm.SessionMCP(ctx, s.ID); err != nil || h == nil {
+		t.Fatalf("a bot's server does not need the memory facet wired: %v", err)
+	}
+	a.BotTools = nil
 	if _, err := rm.SessionMCP(ctx, "NOPE"); !errors.Is(err, inject.ErrNoMCP) {
 		t.Fatal(err)
+	}
+	a.Memory = mem
+	if _, err := rm.SessionMCP(ctx, s.ID); !errors.Is(err, inject.ErrNoMCP) {
+		t.Fatalf("no bot tools: %v", err)
+	}
+	a.BotTools = tools
+	a.Memory = nil
+	if _, err := rm.SessionMCP(ctx, "NOPE"); err == nil || errors.Is(err, inject.ErrNoMCP) {
+		t.Fatalf("with bot tools, an unknown session is looked up: %v", err)
 	}
 	a.Memory = mem
 }

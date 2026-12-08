@@ -78,6 +78,14 @@ type BotsConfig struct {
 	// ThreadIdleClose closes a bot's task thread after this long without
 	// a delivery (ADR 0052); its main thread never closes.
 	ThreadIdleClose time.Duration `yaml:"thread_idle_close"`
+	// MaxDelegationDepth caps how deep a chain of send_message calls goes
+	// (ADR 0052): a person's message is depth 0, and each bot it reaches
+	// through another bot is one deeper. A send past it posts nothing.
+	MaxDelegationDepth int `yaml:"max_delegation_depth"`
+	// MaxDeliveriesPerRoot caps the deliveries one chain makes, across
+	// every bot it reaches, its messages and the answers posted back
+	// alike. A send past it posts nothing.
+	MaxDeliveriesPerRoot int `yaml:"max_deliveries_per_root"`
 }
 
 // VaultConfig tunes the vault (ADR 0049).
@@ -416,47 +424,49 @@ func DefaultProfiles() map[string]ProfileConfig {
 // Defaults returns the baseline configuration as flat keys.
 func Defaults() map[string]any {
 	return map[string]any{
-		"version":                     CurrentVersion,
-		"home":                        paths.Default().Root,
-		"database.driver":             "sqlite",
-		"daemon.ui_listen":            "127.0.0.1:8787",
-		"limits.timeout":              "30m",
-		"limits.memory_mb":            2048,
-		"limits.cpus":                 2.0,
-		"limits.pids":                 512,
-		"limits.nofile":               4096,
-		"sessions.max_active":         0,
-		"sessions.default_profile":    "claude",
-		"workflows.concurrency":       4,
-		"workflows.profile":           "workflow",
-		"workflows.max_call_depth":    DefaultMaxCallDepth,
-		"workflows.max_runs_per_root": DefaultMaxRunsPerRoot,
-		"previews.enabled":            true,
-		"previews.http_port":          8780,
-		"previews.traefik_image":      "traefik:v3.1",
-		"previews.debounce":           "2s",
-		"memory.preamble":             DefaultPreamble,
-		"assistant.max_active":        2,
-		"assistant.idle_timeout":      "15m",
-		"assistant.turn_timeout":      "10m",
-		"assistant.approval_timeout":  "5m",
-		"assistant.memory_budget":     2000,
-		"bots.max_active":             2,
-		"bots.idle_timeout":           "15m",
-		"bots.max_threads":            2,
-		"bots.turn_timeout":           "1h",
-		"bots.thread_idle_close":      "168h",
-		"memory.distill.enabled":      true,
-		"memory.distill.model":        "auto",
-		"memory.distill.cpus":         2.0,
-		"memory.distill.ttl":          "2160h",
-		"memory.distill.timeout":      "10m",
-		"webhooks.max_body_bytes":     1 << 20,
-		"webhooks.max_skew":           "5m",
-		"webhooks.rate_per_min":       120,
-		"webhooks.retention":          "720h",
-		"webhooks.max_rejected":       1000,
-		"usage.timezone":              "Local",
+		"version":                      CurrentVersion,
+		"home":                         paths.Default().Root,
+		"database.driver":              "sqlite",
+		"daemon.ui_listen":             "127.0.0.1:8787",
+		"limits.timeout":               "30m",
+		"limits.memory_mb":             2048,
+		"limits.cpus":                  2.0,
+		"limits.pids":                  512,
+		"limits.nofile":                4096,
+		"sessions.max_active":          0,
+		"sessions.default_profile":     "claude",
+		"workflows.concurrency":        4,
+		"workflows.profile":            "workflow",
+		"workflows.max_call_depth":     DefaultMaxCallDepth,
+		"workflows.max_runs_per_root":  DefaultMaxRunsPerRoot,
+		"previews.enabled":             true,
+		"previews.http_port":           8780,
+		"previews.traefik_image":       "traefik:v3.1",
+		"previews.debounce":            "2s",
+		"memory.preamble":              DefaultPreamble,
+		"assistant.max_active":         2,
+		"assistant.idle_timeout":       "15m",
+		"assistant.turn_timeout":       "10m",
+		"assistant.approval_timeout":   "5m",
+		"assistant.memory_budget":      2000,
+		"bots.max_active":              2,
+		"bots.idle_timeout":            "15m",
+		"bots.max_threads":             2,
+		"bots.turn_timeout":            "1h",
+		"bots.thread_idle_close":       "168h",
+		"bots.max_delegation_depth":    3,
+		"bots.max_deliveries_per_root": 32,
+		"memory.distill.enabled":       true,
+		"memory.distill.model":         "auto",
+		"memory.distill.cpus":          2.0,
+		"memory.distill.ttl":           "2160h",
+		"memory.distill.timeout":       "10m",
+		"webhooks.max_body_bytes":      1 << 20,
+		"webhooks.max_skew":            "5m",
+		"webhooks.rate_per_min":        120,
+		"webhooks.retention":           "720h",
+		"webhooks.max_rejected":        1000,
+		"usage.timezone":               "Local",
 	}
 }
 
@@ -599,6 +609,13 @@ func (c *Config) Validate() error {
 	}
 	if c.Bots.ThreadIdleClose <= 0 {
 		errs = append(errs, errors.New("bots.thread_idle_close must be > 0"))
+	}
+	if c.Bots.MaxDelegationDepth < 1 {
+		errs = append(errs, errors.New("bots.max_delegation_depth must be >= 1"))
+	}
+	if c.Bots.MaxDeliveriesPerRoot < 2 {
+		// A chain's first delivery counts, so 1 would let no bot delegate.
+		errs = append(errs, errors.New("bots.max_deliveries_per_root must be >= 2"))
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {

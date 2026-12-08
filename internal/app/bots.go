@@ -6,6 +6,8 @@ import (
 
 	"icaro/internal/api"
 	"icaro/internal/bots"
+	"icaro/internal/mcp"
+	"icaro/internal/memory"
 	"icaro/internal/service/botsvc"
 )
 
@@ -16,7 +18,8 @@ func init() {
 	// bot runs in one session of the spine (ADR 0052), which stops its
 	// container on a profile change or archive and removes its files.
 	// The inbox (ADR 0052) delivers people's messages to them, a turn per
-	// thread at a time, and runs as a component.
+	// thread at a time, and runs as a component. Memory (40) is wired
+	// before this, for the bots' own MCP server.
 	RegisterWirer(42, "bots", func(_ context.Context, a *App) error {
 		a.Bots = bots.New(a.Store, a.Cfg.Bots.Profiles)
 		var inbox botsvc.Inbox
@@ -39,6 +42,15 @@ func init() {
 			a.Bots.SetInbox(a.BotInbox)
 			a.Add(a.BotInbox)
 			inbox = a.BotInbox
+			// Each bot session gets its own MCP server (ADR 0052): its
+			// memory in the scope bot:<id> and the bot tools, and nothing
+			// of a coding session's (no vault or authoring tools).
+			srv := mcp.NewServer("icaro-bot", buildVersion(), bots.BotInstructions)
+			if a.Memory != nil {
+				memory.RegisterTools(srv, a.Memory)
+			}
+			a.BotTools = bots.NewTools(srv, a.BotInbox, a.Store, a.Sessions)
+			a.Sessions.SetBotAttacher(a.BotTools)
 		}
 		api.RegisterBots(a.API, botsvc.New(a.Bots, inbox))
 		return nil

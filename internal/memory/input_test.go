@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"icaro/internal/mcp"
 )
 
 // TestUntrustedInput: a bot's write records the origin of the delivery it
@@ -75,4 +77,16 @@ func TestUntrustedInput(t *testing.T) {
 			t.Fatalf("a session's task: %+v %v", plain, err)
 		}
 	})
+}
+
+// TestScopeFromCallerInput: a bot's server sets the caller's input, and
+// the memory tools write under it.
+func TestScopeFromCallerInput(t *testing.T) {
+	c := mcp.Caller{ProjectID: "bot:b_01", Agent: "claude", SessionID: "s1", Bot: "b_01", Turn: "d_1", Input: "bot:b_02"}
+	if s := ScopeFromCaller(c); s.Input != "bot:b_02" || !s.untrusted() || s.ProjectID != "bot:b_01" || s.Origin != OriginAgent {
+		t.Fatalf("scope: %+v", s)
+	}
+	if s := ScopeFromCaller(mcp.Caller{ProjectID: "p"}); s.Input != "" || s.untrusted() {
+		t.Fatalf("outside bots: %+v", s)
+	}
 }
