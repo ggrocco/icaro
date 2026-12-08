@@ -80,4 +80,16 @@ func TestAllDeliveries(t *testing.T) {
 		}
 		show()
 	}
+
+	// With no limit, the listing stops at 50.
+	it.bot(t, "queue")
+	if _, err := it.m.Pause(ctx, "queue"); err != nil {
+		t.Fatal(err)
+	}
+	for range 49 {
+		it.send(t, "queue", "later")
+	}
+	if all, err := it.in.AllDeliveries(ctx, DeliveryFilter{}); err != nil || len(all) != 50 {
+		t.Fatalf("default limit: %d %v", len(all), err)
+	}
 }
