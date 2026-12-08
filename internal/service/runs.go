@@ -62,6 +62,7 @@ type StepInfo struct {
 	Agent      *AgentStepInfo  `json:"agent,omitempty"`
 	Call       *CallStepInfo   `json:"call,omitempty"`
 	Await      *AwaitInfo      `json:"await,omitempty"`
+	Bot        *BotStepInfo    `json:"bot,omitempty"`
 }
 
 // AwaitInfo is the API view of an await step that started: the event it
@@ -87,6 +88,17 @@ type CallStepInfo struct {
 	RunID    string `json:"run_id,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Version  int    `json:"version,omitempty"`
+}
+
+// BotStepInfo is the API view of a bot step (ADR 0052): the bot it
+// messages and its thread key, and the delivery of its latest attempt
+// with that delivery's status and thread. Its reply is outputs.reply.
+type BotStepInfo struct {
+	Bot        string `json:"bot"`
+	Thread     string `json:"thread,omitempty"`
+	DeliveryID string `json:"delivery_id,omitempty"`
+	Status     string `json:"status,omitempty"`
+	ThreadID   string `json:"thread_id,omitempty"`
 }
 
 // AgentStepInfo is the API view of an agent step (ADR 0037): what ran it,
@@ -436,10 +448,11 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 	timeouts := map[string]string{}
 	agents := map[string]*workflow.AgentSpec{}
 	calls := map[string]*workflow.CallSpec{}
+	bots := map[string]*workflow.BotSpec{}
 	if v, err := s.store.GetWorkflowVersion(ctx, r.WorkflowID, r.WorkflowVersion); err == nil {
 		if spec, _, err := workflow.Parse([]byte(v.SpecYAML), workflow.Options{}); err == nil && spec != nil {
 			for _, st := range spec.Steps {
-				needs[st.ID], timeouts[st.ID], agents[st.ID], calls[st.ID] = st.Needs, st.Timeout, st.Agent, st.Call
+				needs[st.ID], timeouts[st.ID], agents[st.ID], calls[st.ID], bots[st.ID] = st.Needs, st.Timeout, st.Agent, st.Call, st.Bot
 			}
 		}
 	}
@@ -486,6 +499,9 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 				}
 			}
 		}
+		if st.Kind == workflow.KindBot {
+			si.Bot = s.botStepInfo(ctx, st, bots[st.StepID])
+		}
 		if a := awaitBy[st.StepID]; a != nil {
 			si.Await = &AwaitInfo{Integration: a.Integration, Event: a.Event, Key: a.Key, State: a.State,
 				Deadline: a.Deadline.UTC().Format(time.RFC3339), DeliveryID: a.DeliveryID, Actor: a.Actor, DecidedAt: tsp(a.DecidedAt)}
@@ -493,6 +509,21 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 		info.Steps = append(info.Steps, si)
 	}
 	return info, nil
+}
+
+// botStepInfo is a bot step's view: its bot and thread key from the
+// spec, and its latest delivery's status and thread.
+func (s *Service) botStepInfo(ctx context.Context, st *store.StepRun, spec *workflow.BotSpec) *BotStepInfo {
+	info := &BotStepInfo{DeliveryID: st.BotDeliveryID}
+	if spec != nil {
+		info.Bot, info.Thread = spec.Name, spec.Thread
+	}
+	if st.BotDeliveryID != "" {
+		if d, err := s.store.GetBotDelivery(ctx, st.BotDeliveryID); err == nil {
+			info.Status, info.ThreadID = d.Status, d.ThreadID
+		}
+	}
+	return info
 }
 
 // DeliverAwait resolves a waiting await step by hand with an event

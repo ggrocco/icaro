@@ -128,6 +128,9 @@ type StepRun struct {
 	// latest attempt and the called workflow's version (ADR 0038).
 	ChildRunID   string
 	ChildVersion int
+	// BotDeliveryID is the delivery a bot step posted for its latest
+	// attempt (ADR 0052).
+	BotDeliveryID string
 }
 
 // StepUsage is an agent step's token count; CostMicro is the CLI's own

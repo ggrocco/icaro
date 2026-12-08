@@ -806,31 +806,37 @@ func (in *Inbox) Cancel(ctx context.Context, ref, id, actor string) (*Delivery, 
 	if err != nil {
 		return nil, err
 	}
-	reason := "cancelled by " + actorName(actor)
+	queued, err := in.cancel(ctx, d, "cancelled by "+actorName(actor))
+	if err != nil {
+		return nil, err
+	}
+	out, err := in.Delivery(ctx, bot.ID, d.ID)
+	if queued && err == nil && out.Message != nil && out.Message.ReplyTo == "" {
+		if kind, ref := origin.Split(out.Message.Origin); kind == OriginBot {
+			in.Poke(ref) // it was answered
+		}
+	}
+	return out, err
+}
+
+// cancel cancels d with reason: a queued one at once, reporting so, and
+// a running one by stopping its turn. One that ended is ErrConflict.
+func (in *Inbox) cancel(ctx context.Context, d *store.BotDelivery, reason string) (queued bool, err error) {
 	if d.Status == DeliveryQueued {
 		err := in.o.Store.CancelQueuedBotDelivery(ctx, d.ID, reason)
-		if err == nil || !errors.Is(err, store.ErrConflict) {
-			if err != nil {
-				return nil, err
-			}
-			out, err := in.Delivery(ctx, bot.ID, d.ID)
-			if err == nil && out.Message != nil && out.Message.ReplyTo == "" {
-				if kind, ref := origin.Split(out.Message.Origin); kind == OriginBot {
-					in.Poke(ref) // it was answered
-				}
-			}
-			return out, err
+		if !errors.Is(err, store.ErrConflict) {
+			return err == nil, err
 		}
 		// Claimed meanwhile: cancel its turn.
 		if d, err = in.o.Store.GetBotDelivery(ctx, d.ID); err != nil {
-			return nil, err
+			return false, err
 		}
 	}
 	if !store.DeliveryActive(d.Status) {
-		return nil, fmt.Errorf("%w: delivery %s is %s and cannot be cancelled", ErrConflict, d.ID, d.Status)
+		return false, fmt.Errorf("%w: delivery %s is %s and cannot be cancelled", ErrConflict, d.ID, d.Status)
 	}
-	in.cancelTurn(bot.ID, d.TurnID, errors.New(reason))
-	return in.Delivery(ctx, bot.ID, d.ID)
+	in.cancelTurn(d.BotID, d.TurnID, errors.New(reason))
+	return false, nil
 }
 
 // Retry posts a failed, interrupted or cancelled delivery's message again,

@@ -34,6 +34,20 @@ type delegated struct {
 	caller              string
 }
 
+// ending is called in the transaction that ends the deliveries where
+// selects (a condition on d), before they end. It wakes the parked runs
+// whose bot steps wait on one of them, as a child run's end wakes its
+// caller (ADRs 0038, 0052), and returns the delegated ones, whose
+// callers the same transaction answers.
+func (s *Store) ending(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]delegated, error) {
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE runs SET wake_at = ? WHERE status = ? AND id IN (
+		SELECT sr.run_id FROM step_runs sr JOIN bot_deliveries d ON d.id = sr.bot_delivery_id WHERE `+where+`)`),
+		append([]any{ts(Now()), RunWaiting}, args...)...); err != nil {
+		return nil, err
+	}
+	return s.delegatedIn(ctx, tx, where, args...)
+}
+
 // delegatedIn returns the delegated deliveries among those where selects
 // (a condition on d), oldest first, with the callers' deliveries that
 // sent them. A delegated message is another bot's send_message: origin

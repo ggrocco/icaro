@@ -169,26 +169,16 @@ func (v *validator) checkPrompt(path, s string, step int) {
 }
 
 // Warnings reports what is valid but worth a second look: today, agent
-// steps whose prompt carries text from an integration trigger, which an
-// outsider may have written (ADR 0037). They never block a save.
+// and bot steps whose prompt or message carries text from an integration
+// trigger, which an outsider may have written (ADRs 0037, 0052). They
+// never block a save.
 func Warnings(s *Spec, opts Options) Issues {
 	var out Issues
 	if s == nil || len(s.IntegrationTriggers()) == 0 {
 		return out
 	}
 	for i, st := range s.Steps {
-		if st.Agent == nil || !expr.Contains(st.Agent.Prompt) {
-			continue
-		}
-		t, err := expr.ParseTemplate(st.Agent.Prompt)
-		if err != nil {
-			continue
-		}
-		reads := false
-		for _, r := range t.Refs() {
-			reads = reads || (len(r.Path) > 0 && r.Path[0] == "trigger")
-		}
-		if !reads {
+		if st.Agent == nil || !readsTrigger(st.Agent.Prompt) {
 			continue
 		}
 		name := st.Agent.Profile
@@ -205,5 +195,5 @@ func Warnings(s *Spec, opts Options) Issues {
 			Hint:    "treat the trigger text as untrusted: keep the profile's allowlist narrow and pass only what the step needs",
 		})
 	}
-	return out
+	return append(out, botWarnings(s)...)
 }

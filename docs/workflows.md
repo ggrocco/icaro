@@ -51,12 +51,13 @@ steps:
 
 ## Steps
 
-A step has an `id` (`^[a-z][a-z0-9-]{1,62}$`) and exactly one of seven forms.
+A step has an `id` (`^[a-z][a-z0-9-]{1,62}$`) and exactly one of eight forms.
 
 - An **`image` step** runs a container. `command` runs as `/bin/sh -c <command>`; without it, the image's entrypoint runs.
 - An **`agent` step** runs an agent CLI (Claude Code or Codex) headless, under a profile the operator allows; see [Agent steps](#agent-steps).
 - A **`uses` step** calls an integration action, such as `uses: slack.post-message`, inside the daemon over HTTP. No container runs. `input` is checked against the action's typed inputs, and its outputs come from the manifest. Use `icaro integration show <name>` to list them.
 - A **`call` step** runs another workflow as a child run, waits for it and returns its workflow outputs; see [Calling workflows](#calling-workflows).
+- A **`bot` step** sends a message to a [bot](bots.md) and waits for its reply; see [Bot steps](#bot-steps).
 - An **`approval` step** waits until a person approves or rejects it; see [Approvals and waits](#approvals-and-waits).
 - A **`wait` step** waits for a duration, such as `wait: 2h`.
 - An **`await` step** waits for an integration event that matches it, such as the CI result for a commit an earlier step pushed; see [Await steps](#await-steps).
@@ -67,8 +68,8 @@ Every form takes the same scheduling fields, except as noted:
 |---|---|
 | `needs` | Step ids that must finish first. Independent steps run in parallel, within the [parallelism limits](#parallelism). |
 | `when` | A boolean expression; false records the step as `skipped`. It is evaluated once, after every need is final. |
-| `retry` | 0–5 extra attempts. The backoff before attempt k+1 is 2s·2^(k−1), capped at 1 minute; a call step starts its next child at once. Not on approval, wait or await steps. |
-| `timeout` | Per attempt, for example `90s`, `10m` or `1h`. The default and ceiling is `limits.timeout` (30m). On an approval step it is the decision deadline instead, on a call step a deadline for the child run, both with no ceiling, and on an await step the required deadline for the event, at most `720h`; a wait step has none. |
+| `retry` | 0–5 extra attempts. The backoff before attempt k+1 is 2s·2^(k−1), capped at 1 minute; a call step starts its next child, and a bot step posts its next message, at once. Not on approval, wait or await steps. |
+| `timeout` | Per attempt, for example `90s`, `10m` or `1h`. The default and ceiling is `limits.timeout` (30m). Three forms read it differently, with no ceiling: on an approval step it is the decision deadline, on a call step a deadline for the child run, and on a bot step a deadline for the bot's reply. On an await step it is the required deadline for the event, at most `720h`; a wait step has none. |
 | `repository` | `{ref, revision}`. The repository is fetched once per run into the repository cache, checked out as a worktree, and mounted at `/workspace` for this step and any other step of the run with the same ref and revision. Both fields may use `${{ }}` (for example `https://github.com/${{ trigger.repo }}.git`) with the same root and `needs` rules as other fields, but not `secrets`. A rendered value that is empty (ref), starts with `-`, contains whitespace or carries a secret fails the step before git runs. |
 | `env` | Image and agent steps. Merged over the workflow `env`. |
 | `input` | Inputs. Image steps receive them as `/icaro/input.json` and `ICARO_INPUT_<NAME>`; for `uses` steps they are the action's typed inputs. |
@@ -282,6 +283,41 @@ steps:
   | `workflows.max_runs_per_root` | `64` | Runs in one tree, retries included; a call past it fails the step and starts nothing |
 
 - **Seeing it.** `icaro runs get` shows a call step's child run (id, status, version) and, on a child, its caller and root. `icaro runs list --root ID` lists a tree, indented by depth. The run page links caller and child, and the run graph's call box opens the child's run. Logs stay per run: the call step's log records the enqueue, the child's id and its outcome.
+
+## Bot steps
+
+A `bot` step sends a message to a [bot](bots.md) and waits for its reply ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)). Use it for work that needs the bot's own memory, files and logins, such as a nightly task it keeps notes about:
+
+```yaml workflow
+version: 1
+name: nightly-invoices
+triggers:
+  - type: cron
+    cron: "15 6 * * *"
+steps:
+  - id: reconcile
+    bot:
+      name: billing
+      thread: invoices
+      message: |
+        Reconcile yesterday's invoices against the bank export.
+        Reply with the invoices that are still missing, one per line.
+    timeout: 2h
+  - id: report
+    needs: [reconcile]
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    env:
+      MISSING: ${{ steps.reconcile.outputs.reply }}
+    command: printf '%s\n' "$MISSING"
+```
+
+- **Validation.** `name` must name an existing bot. `message` is required and at most 32 KiB. It may use `${{ }}` with the `steps`, `trigger`, `env`, `run` and `workflow` roots, but not `secrets`: it is stored in the bot's thread. `command`, `image`, `env`, `input`, `outputs` and `repository` are not allowed on a bot step. In a workflow with an integration trigger, a message that reads `trigger.*` gets a warning, since the bot acts on that text with its own tools and egress. Pass it only what the step needs.
+- **Threads.** Without `thread`, each attempt opens a new task thread of the bot, titled `<workflow> / <step>`. With `thread: KEY` (lowercase letters, digits, `.`, `_` and `-`), every run's message goes to one thread keyed `<workflow>/<KEY>`, so the bot continues the same conversation from run to run. When that thread has been closed, the next message opens a new one with the same key.
+- **Running.** The message is posted with the origin `workflow:<run>/<step>`. The bot reads it as untrusted data, like any text that is not yours ([Origins](bots.md#talk-to-a-bot)), and values of your secrets are redacted from it. The post and its record on the step are written in one transaction, under a key per attempt, so a daemon restart never posts a message twice. While the bot works, the run is parked as on a call step: it holds no `workflows.max_runs` slot. The delivery's end wakes it.
+- **Outcome.** A delivery that completes succeeds the step, with three outputs: `reply`, the bot's reply with secret values redacted, at most 1 MiB; `status`, `completed`; and `delivery`, its id. A delivery that fails, is cancelled or is interrupted fails the attempt, and `retry` posts the message again as a new delivery. A bot that is paused, archived or gone fails the step when it starts.
+- **Deadline.** `timeout` bounds the wait for the reply, per attempt, with no default and no ceiling. Past it, the delivery is cancelled, which stops a running turn, and the attempt fails. Without one, the step waits as long as the delivery does; `bots.turn_timeout` bounds each turn, but a message to a bot that is paused later waits in its queue until you resume or cancel it.
+- **Cancelling.** Cancelling the run, or its ending for another reason while the step waits, cancels the delivery.
+- **Seeing it.** `icaro runs get` shows the bot, the delivery and its status, and the command that prints its thread. The run page shows the same. The step's log records the post and how the delivery ended, and `icaro bot inbox <bot>` lists the message with `run:<run id>` under FROM.
 
 ## Expressions
 

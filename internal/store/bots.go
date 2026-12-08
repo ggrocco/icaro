@@ -136,7 +136,7 @@ const (
 // cancelBotQueue cancels a bot's queued deliveries with reason, in tx,
 // answering the callers of delegated ones.
 func (s *Store) cancelBotQueue(ctx context.Context, tx *sql.Tx, botID, reason string, now time.Time) error {
-	ended, err := s.delegatedIn(ctx, tx, `d.bot_id = ? AND d.status = ?`, botID, DeliveryQueued)
+	ended, err := s.ending(ctx, tx, `d.bot_id = ? AND d.status = ?`, botID, DeliveryQueued)
 	if err != nil {
 		return err
 	}
@@ -152,7 +152,7 @@ func (s *Store) cancelBotQueue(ctx context.Context, tx *sql.Tx, botID, reason st
 func (s *Store) DeleteBot(ctx context.Context, id string) error {
 	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		ended, err := s.delegatedIn(ctx, tx, `d.bot_id = ? AND d.status IN (?, ?, ?, ?)`, id, DeliveryQueued, DeliveryStarting, DeliveryRunning, DeliveryWaiting)
+		ended, err := s.ending(ctx, tx, `d.bot_id = ? AND d.status IN (?, ?, ?, ?)`, id, DeliveryQueued, DeliveryStarting, DeliveryRunning, DeliveryWaiting)
 		if err != nil {
 			return err
 		}

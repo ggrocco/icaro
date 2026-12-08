@@ -58,6 +58,10 @@ func wireWorkflows(_ context.Context, a *App) error {
 	}
 	// Call steps enqueue their children through the service (ADR 0038).
 	deps.Calls = a.Service
+	// Bot steps post to the bot inbox (ADR 0052), wired before this.
+	if a.BotInbox != nil {
+		deps.Bots = a.BotInbox
+	}
 	w.Engine = engine.New(engine.Config{
 		Concurrency:    cfg.Workflows.Concurrency,
 		MaxRuns:        cfg.Workflows.MaxRuns,

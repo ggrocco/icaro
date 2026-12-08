@@ -9,8 +9,9 @@ description: Author, validate, run and debug Ícaro workflows through the icaro 
 container), an `agent` step (an agent CLI such as Claude Code does a task
 under an operator-approved profile), a `uses` step (an integration action
 the daemon runs over HTTP), a `call` step (another workflow runs as a
-child run and returns its outputs), an `approval` step (a person approves
-or rejects), a `wait` step (a pause, such as `wait: 2h`) or an `await`
+child run and returns its outputs), a `bot` step (a message to a
+persistent bot, whose reply is the step's output), an `approval` step (a
+person approves or rejects), a `wait` step (a pause, such as `wait: 2h`) or an `await`
 step (a matching integration event, such as CI finishing on a commit). You work through the `icaro` MCP server's tools; the
 schema and the validator are the source of truth, not your memory.
 
@@ -79,10 +80,11 @@ steps:
 
 ## Rules the validator enforces
 
-- A step has exactly one of `image`, `agent`, `uses`, `call`, `approval`,
-  `wait` or `await`. `command` is for image steps only; `env` and `outputs` are for
-  image and agent steps; a `uses` step's outputs come from the action, and
-  a `call` step's from the called workflow.
+- A step has exactly one of `image`, `agent`, `uses`, `call`, `bot`,
+  `approval`, `wait` or `await`. `command` is for image steps only; `env` and `outputs` are for
+  image and agent steps; a `uses` step's outputs come from the action, a
+  `call` step's from the called workflow, and a `bot` step's are `reply`,
+  `status` and `delivery`.
 - **Reuse before you copy.** Before writing a sequence of steps another
   workflow already has (checkout and test, deploy and wait for health,
   post a summary), call `list_workflows`: one with `callable: true` can be
@@ -99,6 +101,16 @@ steps:
   (`outputs: {passed: "${{ steps.test.outputs.passed }}"}`). Saving one
   can warn that a caller would break (a dropped output, a new required
   input): tell the human which callers to update next.
+- **Bot steps.** A bot is a persistent agent that a person created
+  (`icaro bot create`); no tool creates one, and the validator names the
+  bots that exist. Write `bot: {name: <bot>, message: "..."}`, and add
+  `thread: <key>` to keep one conversation with the bot across runs. The
+  message may read `steps`, `trigger`, `env`, `run` and `workflow`, never
+  `secrets`, and the bot treats it as untrusted text. The reply is the
+  output `reply`: pass it to a later step through `env`, never inside
+  `command`. `timeout` is a deadline that cancels the message; `retry`
+  posts it again. Not `command`, `env`, `input`, `outputs` or
+  `repository`.
 - **Agent steps.** Before writing one, call `list_agent_profiles`: it
   lists the profiles the operator allows (`workflows.agent_profiles`, the
   first is the default) and each one's params. If it is empty, agent steps

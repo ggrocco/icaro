@@ -211,7 +211,9 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                   ? "call"
                   : doc.hasIn(p("await"))
                     ? "await"
-                    : "image";
+                    : doc.hasIn(p("bot"))
+                      ? "bot"
+                      : "image";
         const pauses = kind === "approval" || kind === "wait" || kind === "await";
         const aw = (k: string) => ["steps", i, "await", k];
         const awaitIntg = String(getIn(doc, aw("integration")) ?? "");
@@ -242,7 +244,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                     onChange={(e) =>
                       mutate((d) => {
                         // Each form has its own fields; switching drops the old ones.
-                        for (const k of ["image", "command", "env", "outputs", "uses", "input", "approval", "wait", "agent", "call", "await", "repository"]) d.deleteIn(["steps", i, k]);
+                        for (const k of ["image", "command", "env", "outputs", "uses", "input", "approval", "wait", "agent", "call", "await", "bot", "repository"]) d.deleteIn(["steps", i, k]);
                         if (e.target.value === "approval" || e.target.value === "wait" || e.target.value === "await") d.deleteIn(["steps", i, "retry"]);
                         if (e.target.value === "wait") d.deleteIn(["steps", i, "timeout"]);
                         if (e.target.value === "uses") d.setIn(["steps", i, "uses"], [...actions.keys()][0] ?? "webhook.post");
@@ -250,6 +252,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                         else if (e.target.value === "wait") d.setIn(["steps", i, "wait"], "10m");
                         else if (e.target.value === "agent") d.setIn(["steps", i, "agent"], { prompt: "Describe the task for the agent." });
                         else if (e.target.value === "call") d.setIn(["steps", i, "call"], { workflow: workflows.find((w) => w.callable)?.name ?? "" });
+                        else if (e.target.value === "bot") d.setIn(["steps", i, "bot"], { name: "", message: "Describe the task for the bot." });
                         else if (e.target.value === "await") {
                           d.setIn(["steps", i, "await"], { integration: "github", event: "check_suite.completed", key: "", match: "event.head_sha" });
                           if (!d.hasIn(["steps", i, "timeout"])) d.setIn(["steps", i, "timeout"], "2h");
@@ -262,6 +265,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                     <option value="agent">agent (an agent CLI does the task)</option>
                     <option value="uses">uses (integration action)</option>
                     <option value="call">call (run another workflow)</option>
+                    <option value="bot">bot (ask a bot and wait for its reply)</option>
                     <option value="approval">approval (a person decides)</option>
                     <option value="wait">wait (pause for a time)</option>
                     <option value="await">await (wait for an integration event)</option>
@@ -299,6 +303,22 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                     input={(getIn<Record<string, unknown>>(doc, ["steps", i, "call", "input"]) ?? {}) as Record<string, unknown>}
                     update={(k, v) => update(["steps", i, "call", ...k], v)}
                   />
+                ) : kind === "bot" ? (
+                  <>
+                    <Field label="Bot" hint="the bot's name (icaro bot ls)">
+                      <input value={String(getIn(doc, ["steps", i, "bot", "name"]) ?? "")} onChange={(e) => update(["steps", i, "bot", "name"], e.target.value)} />
+                    </Field>
+                    <Field label="Thread key" hint="optional: reuse one thread across runs; empty opens a new thread each time">
+                      <input value={String(getIn(doc, ["steps", i, "bot", "thread"]) ?? "")} onChange={(e) => update(["steps", i, "bot", "thread"], e.target.value || undefined)} />
+                    </Field>
+                    <Field label="Message" hint="may use ${{ trigger.* }} and ${{ steps.*.outputs.* }}; the bot sees it as untrusted text">
+                      <textarea
+                        rows={4}
+                        value={String(getIn(doc, ["steps", i, "bot", "message"]) ?? "")}
+                        onChange={(e) => update(["steps", i, "bot", "message"], e.target.value)}
+                      />
+                    </Field>
+                  </>
                 ) : kind === "await" ? (
                   <>
                     <Field label="Integration">
@@ -406,7 +426,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                 <div className="row">
                   {kind !== "wait" && (
                     <Field
-                      label={kind === "approval" || kind === "await" ? "Deadline" : "Timeout"}
+                      label={kind === "approval" || kind === "await" || kind === "bot" ? "Deadline" : "Timeout"}
                       hint={
                         kind === "approval"
                           ? "undecided after this, it fails"
@@ -414,7 +434,9 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                             ? "required, at most 720h; with no event by then, it fails"
                             : kind === "call"
                               ? "the child run is cancelled after this"
-                              : undefined
+                              : kind === "bot"
+                                ? "optional; the delivery is cancelled after this"
+                                : undefined
                       }
                     >
                       <input placeholder={kind === "approval" ? "24h" : kind === "await" ? "2h" : "10m"} value={String(getIn(doc, p("timeout")) ?? "")} onChange={(e) => update(p("timeout"), e.target.value)} />

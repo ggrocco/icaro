@@ -186,6 +186,7 @@ export function RunDetail({ id }: { id: string }) {
               {step.agent && <AgentFacts agent={step.agent} />}
               {step.call && <CallFacts call={step.call} />}
               {step.await && <AwaitFacts await={step.await} />}
+              {step.bot && <BotFacts bot={step.bot} />}
               <dl className="kv">
                 <dt>Attempts</dt>
                 <dd>{step.attempt}</dd>
@@ -416,6 +417,43 @@ function CallFacts({ call: c }: { call: NonNullable<StepInfo["call"]> }) {
           <span className="muted">not started</span>
         )}
       </dd>
+    </dl>
+  );
+}
+
+// BotFacts shows the bot a bot step messages and the delivery its latest
+// attempt posted (ADR 0052); the bot keeps the conversation.
+function BotFacts({ bot: b }: { bot: NonNullable<StepInfo["bot"]> }) {
+  return (
+    <dl className="kv" aria-label="Bot step">
+      <dt>Bot</dt>
+      <dd>{b.bot}</dd>
+      {b.thread && (
+        <>
+          <dt>Thread key</dt>
+          <dd>
+            <code>{b.thread}</code>
+          </dd>
+        </>
+      )}
+      <dt>Delivery</dt>
+      <dd>
+        {b.delivery_id ? (
+          <>
+            <code>{b.delivery_id}</code> {b.status && <Status status={b.status} />}
+          </>
+        ) : (
+          <span className="muted">not posted</span>
+        )}
+      </dd>
+      {b.thread_id && (
+        <>
+          <dt>Thread</dt>
+          <dd>
+            <code>{b.thread_id}</code>
+          </dd>
+        </>
+      )}
     </dl>
   );
 }

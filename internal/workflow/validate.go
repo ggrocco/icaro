@@ -49,6 +49,9 @@ type Options struct {
 	// Workflows resolves the workflows call steps name (ADR 0038). Nil
 	// skips the callee, input, output and call-graph checks.
 	Workflows WorkflowCatalog
+	// Bots lists the bots' names, for bot steps (ADR 0052). Nil skips the
+	// check that a step's bot exists.
+	Bots []string
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -239,12 +242,14 @@ func (v *validator) checkStepShape(i int, st *StepSpec) {
 			v.add(base+"/image", "image is not valid on agent steps", "the agent profile supplies the image")
 			return
 		}
-		v.add(base, "a step must have exactly one of: image, agent, uses, call, approval, wait, await")
+		v.add(base, "a step must have exactly one of: image, agent, uses, call, bot, approval, wait, await")
 		return
 	case KindAgent:
 		v.checkAgent(i, st)
 	case KindCall:
 		v.checkCall(i, st)
+	case KindBot:
+		v.checkBot(i, st)
 	case KindApproval, KindWait, KindAwait:
 		for _, f := range []struct {
 			set  bool
@@ -299,9 +304,10 @@ func (v *validator) checkStepShape(i int, st *StepSpec) {
 			v.add(base+"/timeout", "must be a positive duration such as 90s, 10m or 1h")
 		case st.Kind() == KindAwait && d > MaxWait:
 			v.add(base+"/timeout", fmt.Sprintf("exceeds the maximum await deadline of %s", MaxWait))
-		case st.Kind() == KindApproval || st.Kind() == KindCall || st.Kind() == KindAwait:
+		case st.Kind() == KindApproval || st.Kind() == KindCall || st.Kind() == KindAwait || st.Kind() == KindBot:
 			// A decision deadline, an event deadline or a deadline for a
-			// child run holds no container, so limits.timeout does not cap it.
+			// child run or a bot's reply holds no container, so
+			// limits.timeout does not cap it.
 		case v.opts.MaxTimeout > 0 && d > v.opts.MaxTimeout:
 			v.add(base+"/timeout", fmt.Sprintf("exceeds the configured maximum of %s", v.opts.MaxTimeout), "lower it or raise limits.timeout in the config")
 		}
@@ -552,6 +558,9 @@ func (v *validator) checkExpressions() {
 		if st.Await != nil && st.Await.Key != "" {
 			v.checkTemplate(base+"/await/key", st.Await.Key, RootsAwaitKey, i)
 		}
+		if st.Bot != nil {
+			v.checkBotMessage(base+"/bot/message", st.Bot.Message, i)
+		}
 		if strings.TrimSpace(st.When) != "" {
 			e, err := expr.ParseCondition(st.When)
 			if err != nil {
@@ -735,6 +744,8 @@ func (v *validator) checkStepRef(path string, r expr.Ref, step int) {
 		declared = info.Outputs
 	case KindApproval:
 		declared = ApprovalOutputs
+	case KindBot:
+		declared = BotOutputs
 	case KindWait:
 		v.add(path, fmt.Sprintf("step %s is a wait step and has no outputs", id))
 		return
@@ -971,7 +982,7 @@ func oneOfIssues(e *jsonschema.ValidationError, path string, doc map[string]any)
 	switch {
 	case len(loc) == 2 && loc[0] == "steps":
 		var set []string
-		for _, k := range []string{"image", "agent", "uses", "call", "approval", "wait", "await"} {
+		for _, k := range []string{"image", "agent", "uses", "call", "bot", "approval", "wait", "await"} {
 			if _, ok := obj[k]; ok {
 				set = append(set, k)
 			}
@@ -980,9 +991,9 @@ func oneOfIssues(e *jsonschema.ValidationError, path string, doc map[string]any)
 			return Issues{{Path: path + "/image", Message: "image is not valid on agent steps", Hint: "the agent profile supplies the image; remove image"}}
 		}
 		if len(set) > 1 {
-			return Issues{{Path: path, Message: "a step has exactly one of image, agent, uses, call, approval, wait or await, not both " + strings.Join(set, " and ")}}
+			return Issues{{Path: path, Message: "a step has exactly one of image, agent, uses, call, bot, approval, wait or await, not both " + strings.Join(set, " and ")}}
 		}
-		return Issues{{Path: path, Message: "a step needs exactly one of: image, agent, uses, call, approval, wait, await", Hint: "image: <container image> runs a container; agent: {prompt: ...} runs an agent CLI; uses: <integration>.<action> calls an integration; call: {workflow: <name>} runs another workflow; approval: {message: ...} waits for a person; wait: 10m pauses; await: {integration, event, key, match} waits for an event"}}
+		return Issues{{Path: path, Message: "a step needs exactly one of: image, agent, uses, call, bot, approval, wait, await", Hint: "image: <container image> runs a container; agent: {prompt: ...} runs an agent CLI; uses: <integration>.<action> calls an integration; call: {workflow: <name>} runs another workflow; bot: {name: <bot>, message: ...} asks a bot; approval: {message: ...} waits for a person; wait: 10m pauses; await: {integration, event, key, match} waits for an event"}}
 	case len(loc) == 2 && loc[0] == "triggers":
 		branch := 1 // integration
 		if _, ok := obj["type"]; ok {

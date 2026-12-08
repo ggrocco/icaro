@@ -263,6 +263,8 @@ func TestGetRunView(t *testing.T) {
 			{ID: "d", Status: "failed", LogSize: 5},
 			{ID: "e", Status: "waiting", Approval: &service.ApprovalInfo{Message: "ship?"}},
 			{ID: "f", Status: "waiting", Await: &service.AwaitInfo{Integration: "github", Event: "push", Key: "k", State: "waiting"}},
+			{ID: "g", Status: "waiting", Bot: &service.BotStepInfo{Bot: "billing", Thread: "invoices", DeliveryID: "d1", Status: "running", ThreadID: "t1"}},
+			{ID: "h", Status: "pending", Bot: &service.BotStepInfo{Bot: "billing"}},
 		}},
 		logs: map[string]*service.LogPage{
 			"a": {Data: []byte("all of a")},
@@ -276,7 +278,7 @@ func TestGetRunView(t *testing.T) {
 		Steps []map[string]any `json:"steps"`
 	}
 	e.callJSON(ToolGetRun, map[string]any{"id": "r1", "log_tail_bytes": 1 << 20}, &got)
-	if got.Error != "step b failed" || len(got.Steps) != 6 {
+	if got.Error != "step b failed" || len(got.Steps) != 8 {
 		t.Fatalf("run: %+v", got)
 	}
 	a, b, c, d := got.Steps[0], got.Steps[1], got.Steps[2], got.Steps[3]
@@ -297,6 +299,13 @@ func TestGetRunView(t *testing.T) {
 	}
 	if aw, _ := got.Steps[5]["await"].(map[string]any); aw["key"] != "k" || aw["state"] != "waiting" || aw["deliver_with"] != "icaro runs deliver r1 f --payload FILE" {
 		t.Fatalf("f: %+v", got.Steps[5])
+	}
+	if bot, _ := got.Steps[6]["bot"].(map[string]any); bot["bot"] != "billing" || bot["thread"] != "invoices" || bot["delivery_id"] != "d1" ||
+		bot["status"] != "running" || bot["read_with"] != "icaro bot thread billing t1" {
+		t.Fatalf("g: %+v", got.Steps[6])
+	}
+	if bot, _ := got.Steps[7]["bot"].(map[string]any); bot["bot"] != "billing" || bot["delivery_id"] != "" || bot["read_with"] != nil {
+		t.Fatalf("h: an unposted bot step has no thread to read: %+v", got.Steps[7])
 	}
 	for _, tail := range w.logTails {
 		if tail != maxTail {

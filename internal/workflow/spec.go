@@ -15,6 +15,7 @@ const (
 	KindAgent    = "agent"
 	KindCall     = "call"
 	KindAwait    = "await"
+	KindBot      = "bot"
 )
 
 // Kind returns the step form, or "" when none or more than one is set.
@@ -23,7 +24,7 @@ func (s *StepSpec) Kind() string {
 	for _, f := range []struct {
 		set  bool
 		kind string
-	}{{s.Image != "", KindImage}, {s.Uses != "", KindUses}, {s.Approval != nil, KindApproval}, {s.Wait != "", KindWait}, {s.Agent != nil, KindAgent}, {s.Call != nil, KindCall}, {s.Await != nil, KindAwait}} {
+	}{{s.Image != "", KindImage}, {s.Uses != "", KindUses}, {s.Approval != nil, KindApproval}, {s.Wait != "", KindWait}, {s.Agent != nil, KindAgent}, {s.Call != nil, KindCall}, {s.Await != nil, KindAwait}, {s.Bot != nil, KindBot}} {
 		if f.set {
 			kind, n = f.kind, n+1
 		}
@@ -36,11 +37,11 @@ func (s *StepSpec) Kind() string {
 
 // Pauses reports whether the step runs no container or action: it waits
 // for a person (approval), for time to pass (wait), for a child run
-// (call) or for an integration event (await), and its run is parked
-// meanwhile (ADRs 0030, 0032, 0038).
+// (call), for an integration event (await) or for a bot's reply (bot),
+// and its run is parked meanwhile (ADRs 0030, 0032, 0038, 0052).
 func (s *StepSpec) Pauses() bool {
 	k := s.Kind()
-	return k == KindApproval || k == KindWait || k == KindCall || k == KindAwait
+	return k == KindApproval || k == KindWait || k == KindCall || k == KindAwait || k == KindBot
 }
 
 // AwaitOutputs are the outputs an await step adds to its event's payload

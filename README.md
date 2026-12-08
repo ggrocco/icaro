@@ -138,7 +138,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | --- | --- |
 | [Sessions](docs/sessions.md) and [previews](docs/previews.md) | Profiles, worktrees, provider logins, network policy, isolation levels, and per-session preview URLs |
 | [Browser sessions](docs/browser.md) and the [vault](docs/vault.md) | A desktop with Chrome that agents drive and you can take over, and audited logins and tokens for them |
-| [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent and call steps, inputs and outputs, schedules, approvals, and runnable YAML |
+| [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent, call and bot steps, inputs and outputs, schedules, approvals, and runnable YAML |
 | [Workflow assistant](docs/assistant.md) | Draft workflows in a chat beside the editor, using your own agent CLI login |
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
 | [MCP and skills](docs/agents.md) and [shared memory](docs/memory.md) | Agent setup, workflow authoring, project context, and handoffs |
