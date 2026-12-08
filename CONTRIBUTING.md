@@ -20,6 +20,22 @@ Thanks for helping. Ícaro is built against one design: [`blueprint/`](blueprint
 - `go run ./hack/linkcheck .` checks the relative links in every Markdown and HTML file.
 - Parsers of untrusted input have fuzz targets (`FuzzParse` in `internal/expr`, `internal/workflow`, `internal/integration`, `internal/assist/stream`; `FuzzParseSummary` in `internal/assist/distill`; `FuzzParseCompose` in `internal/preview`; `FuzzReadFrame` in `internal/wsock`; `FuzzFindSecret` in `internal/memory`; `FuzzParseRule` in `internal/netguard`, the egress allowlist grammar and matcher; `FuzzWrap`, the untrusted-data envelope, in `internal/origin`). Their seeds run with the unit tests; CI fuzzes each for 20 seconds. Run one longer with `go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 5m ./internal/workflow`, and commit any crasher it writes under `testdata/fuzz/` with the fix.
 
+### Mutation testing
+
+Mutation testing makes one small change to the code at a time (`<` becomes `<=`, a condition is negated) and checks that some test fails; a change no test notices is code the tests run but don't check ([ADR 0059](blueprint/docs/adr/0059-mutation-testing.md)). Go uses [Gremlins](https://gremlins.dev), pinned in the Makefile and run through `go run`; `web/` uses [StrykerJS](https://stryker-mutator.io) on Vitest.
+
+- On a pull request, CI mutates only the code it changed and fails when fewer than 70% of those mutants are killed. Run the same check before pushing with `make mutation-go-diff` and `make mutation-web-diff` (against `origin/main`; pass `MUTATION_BASE=` for another base).
+- The full suite runs every package and every web source file. It is slow and only reports:
+
+  ```sh
+  make mutation          # both, or:
+  make mutation-go       # Gremlins over the root module; results print as it goes
+  make mutation-web      # StrykerJS; HTML report in web/reports/mutation/index.html
+  ```
+
+- To narrow a run to one package: `go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0 unleash ./internal/expr` (Gremlins needs Go 1.27 or newer). To one web file: `cd web && npx stryker run --mutate src/graph.ts`.
+- A line that can't be tested usefully is marked `//nomutant` (Go) or `// Stryker disable next-line all` (TypeScript), with a reason.
+
 ## Rules
 
 The [engineering standards](blueprint/docs/05-engineering.md) are binding. In short:
@@ -34,7 +50,7 @@ The [engineering standards](blueprint/docs/05-engineering.md) are binding. In sh
 ## Pull requests
 
 - Keep one concern per PR, and describe the user-visible effect and how you tested it.
-- CI must be green: gofmt, vet, golangci-lint, unit tests on Linux and macOS, cross-builds, integration tests, the agent image build, the desktop app on Linux and macOS, and link checks.
+- CI must be green: gofmt, vet, golangci-lint, unit tests on Linux and macOS, mutation tests on the changed code, cross-builds, integration tests, the agent image build, the desktop app on Linux and macOS, and link checks.
 - Tick the phase checkboxes your change completes.
 
 ## Releases

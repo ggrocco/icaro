@@ -19,6 +19,9 @@ make lint                      # golangci-lint (gosec, staticcheck, errcheck, un
 make fmt                       # gofmt -s -w (CI fails on unformatted files)
 make web-test                  # tsc --noEmit + vitest
 make app-test                  # desktop app (separate module, cgo; GTK4/WebKitGTK6 headers on Linux)
+make mutation-go-diff          # mutation tests on Go changed since origin/main, as CI runs them (ADR 0059)
+make mutation-web-diff         # the same for web/ (StrykerJS)
+make mutation                  # full mutation suite, Go and web; slow, reports only
 ```
 
 Single tests:

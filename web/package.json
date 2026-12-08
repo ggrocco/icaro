@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && rm -rf dist/assets dist/index.html && vite build --emptyOutDir false",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "mutation": "stryker run"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -26,6 +27,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

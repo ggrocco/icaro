@@ -1,0 +1,10 @@
+# Mutation testing for the root Go module (Gremlins, ADR 0059). `make mutation-go` runs it over
+# every package; CI runs it on the Go files a pull request changed (`make mutation-go-diff`).
+# Thresholds are set by the make targets, not here, so a full local run only reports.
+unleash:
+  exclude-files:
+    # Developer and CI tooling, not the product.
+    - "^hack/"
+    # The desktop app is its own module (ADR 0027); examples are workflows, not code.
+    - "^desktop/"
+    - "^examples/"

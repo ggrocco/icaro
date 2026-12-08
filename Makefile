@@ -45,6 +45,32 @@ cover-e2e:
 	go tool covdata textfmt -i=$(COVERDIR)/unit,$(COVERDIR)/integration,$(COVERDIR)/bin -o $(COVERDIR)/all.out
 	@echo "merged profile: $(COVERDIR)/all.out (go tool cover -html=$(COVERDIR)/all.out)"
 
+# Mutation testing (ADR 0059). Gremlins is pinned and run through go run, so it
+# is not a module dependency; StrykerJS is a web devDependency. The full suite
+# (mutation) is slow and only reports. The -diff targets are what CI runs on a
+# pull request: only the code changed since MUTATION_BASE, failing when fewer
+# than MUTATION_THRESHOLD percent of its mutants are caught.
+GREMLINS_VERSION   := v0.8.0
+GREMLINS           ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@$(GREMLINS_VERSION)
+MUTATION_BASE      ?= origin/main
+MUTATION_THRESHOLD ?= 70
+
+.PHONY: mutation mutation-go mutation-go-diff mutation-web mutation-web-diff
+mutation: mutation-go mutation-web
+
+mutation-go:
+	$(GREMLINS) unleash .
+
+mutation-go-diff:
+	GREMLINS="$(GREMLINS)" ./hack/mutation-changed-go.sh "$(MUTATION_BASE)" $(MUTATION_THRESHOLD)
+
+mutation-web:
+	cd web && npm ci && npm run mutation
+
+mutation-web-diff:
+	cd web && npm ci
+	MUTATION_BREAK=$(MUTATION_THRESHOLD) hack/mutation-changed-web.sh "$(MUTATION_BASE)"
+
 lint:
 	golangci-lint run ./...
 
