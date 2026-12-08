@@ -21,3 +21,6 @@ web/playwright-report/
 /build/
 # Compiled test binaries (go test -c).
 *.test
+# Mutation testing reports (make mutation, ADR 0059).
+web/reports/
+web/.stryker-tmp/

@@ -21,6 +21,7 @@ Allowed only at the edges: clock, filesystem, process runner, and external HTTP 
 ### Tools
 
 - `go test`, `-race`, fuzz on parsers/schema, `go vet`, staticcheck.
+- Mutation testing on the code a pull request changes: Gremlins for Go, StrykerJS for `web/` ([ADR 0059](adr/0059-mutation-testing.md)).
 - Testcontainers or the Docker CLI in CI for integration; pick a single approach after a spike.
 
 ## Concurrency
