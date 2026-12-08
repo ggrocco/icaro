@@ -16,4 +16,9 @@ export default {
   htmlReporter: { fileName: "reports/mutation/index.html" },
   thresholds: { high: 80, low: 60, break: breakAt },
   tempDirName: ".stryker-tmp",
+  // Stryker rewrites the tsconfig's `extends` and `references` that point out of its sandbox, using
+  // the TypeScript JS API, which TypeScript 7 no longer ships (the run fails with
+  // "ts.parseConfigFileTextToJson is not a function"). Ours has neither, so it names a file that
+  // does not exist, which skips the rewrite.
+  tsconfigFile: "no-tsconfig-rewrite.json",
 };
