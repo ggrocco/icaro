@@ -62,7 +62,7 @@ mutation-go:
 	$(GREMLINS) unleash .
 
 mutation-go-diff:
-	$(GREMLINS) unleash --diff "$(MUTATION_BASE)" --threshold-efficacy $(MUTATION_THRESHOLD) .
+	GREMLINS="$(GREMLINS)" ./hack/mutation-changed-go.sh "$(MUTATION_BASE)" $(MUTATION_THRESHOLD)
 
 mutation-web:
 	cd web && npm ci && npm run mutation
