@@ -50,3 +50,19 @@ func TestTreeOrder(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPrintBotStep(t *testing.T) {
+	run := &apiclient.Run{ID: "r1", Workflow: "nightly", Status: "waiting", Outputs: json.RawMessage(`{}`),
+		Steps: []apiclient.Step{
+			{ID: "ask", Kind: "bot", Status: "waiting", Attempt: 1, Outputs: json.RawMessage(`{}`),
+				Bot: &apiclient.BotStep{Bot: "billing", Thread: "invoices", DeliveryID: "d_1", Status: "running", ThreadID: "t_1"}},
+			{ID: "later", Kind: "bot", Status: "pending", Outputs: json.RawMessage(`{}`), Bot: &apiclient.BotStep{Bot: "billing"}},
+		}}
+	var b strings.Builder
+	printRun(&b, run)
+	for _, want := range []string{"bot step ask: bot billing, delivery d_1 (running)\n  icaro bot thread billing t_1", "bot step later: bot billing, not posted"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+}

@@ -81,6 +81,33 @@
       ],
       "type": "object"
     },
+    "bot": {
+      "additionalProperties": false,
+      "description": "A bot step (ADR 0052): a message posted to a persistent bot's inbox, with origin workflow:<run>/<step>, and the bot's reply.",
+      "properties": {
+        "message": {
+          "description": "What the bot is asked. Supports interpolation over steps, trigger, env, run and workflow; secrets are not allowed, since the message is stored in the bot's thread, shown and sent to the provider. The bot sees it as untrusted text.",
+          "maxLength": 32768,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "The literal name of the bot to message.",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$",
+          "type": "string"
+        },
+        "thread": {
+          "description": "Optional thread key. The step continues the bot's open thread with the key <workflow>/<thread>, or opens it, so a recurring job keeps one conversation across runs. Without it each attempt opens a new task thread titled with the workflow and step.",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "message"
+      ],
+      "type": "object"
+    },
     "builtinTrigger": {
       "additionalProperties": false,
       "properties": {
@@ -168,7 +195,7 @@
     },
     "step": {
       "additionalProperties": false,
-      "description": "A step takes exactly one of seven forms. `image` runs a container image — the general compute primitive (a shell command, a JS runtime, any tool); `agent` runs an agent profile's CLI headless under the operator's login and network policy (ADR 0037); `uses` invokes a declarative integration action (e.g. slack.post-message) executed in-process by the daemon — no container (ADR 0007); `call` runs another workflow as a child run and returns its workflow outputs (ADR 0038). `approval` waits for a person to approve or reject the run, `wait` pauses it for a duration, and `await` waits for a matching integration event; none of them runs anything, and the run is parked while they wait (ADRs 0030, 0032), as it is while a call step waits for its child. All forms are full DAG citizens of needs and when; retry applies to image, agent, uses and call steps, env and outputs to image and agent steps, input to uses steps, and command to image steps only. Conditional execution is expressed with `when` rather than a dedicated step type.",
+      "description": "A step takes exactly one of eight forms. `image` runs a container image — the general compute primitive (a shell command, a JS runtime, any tool); `agent` runs an agent profile's CLI headless under the operator's login and network policy (ADR 0037); `uses` invokes a declarative integration action (e.g. slack.post-message) executed in-process by the daemon — no container (ADR 0007); `call` runs another workflow as a child run and returns its workflow outputs (ADR 0038); `bot` posts a message to a bot and returns its reply (ADR 0052). `approval` waits for a person to approve or reject the run, `wait` pauses it for a duration, and `await` waits for a matching integration event; none of them runs anything, and the run is parked while they wait (ADRs 0030, 0032), as it is while a call step waits for its child or a bot step for its reply. All forms are full DAG citizens of needs and when; retry applies to image, agent, uses, call and bot steps, env and outputs to image and agent steps, input to uses steps, and command to image steps only. Conditional execution is expressed with `when` rather than a dedicated step type.",
       "oneOf": [
         {
           "required": [
@@ -204,6 +231,11 @@
           "required": [
             "await"
           ]
+        },
+        {
+          "required": [
+            "bot"
+          ]
         }
       ],
       "properties": {
@@ -218,6 +250,10 @@
         "await": {
           "$ref": "#/$defs/await",
           "description": "Waits for a verified integration event that matches the step's key (ADR 0032). The step's timeout is required (at most 720h) and is the deadline; past it the step fails. Outputs are the event's payload fields plus delivery_id."
+        },
+        "bot": {
+          "$ref": "#/$defs/bot",
+          "description": "Posts a message to a bot and waits for its reply (ADR 0052). The run is parked meanwhile and holds no slot. The step succeeds with outputs reply, status and delivery when the delivery completes, and fails when it ends otherwise; retry posts a new message. The step's timeout, when set, is a deadline past which the delivery is cancelled. A paused or archived bot fails the step at start."
         },
         "call": {
           "$ref": "#/$defs/call",

@@ -107,6 +107,7 @@ type Step struct {
 	Agent      *AgentStep      `json:"agent,omitempty"`
 	Call       *CallStep       `json:"call,omitempty"`
 	Await      *StepAwait      `json:"await,omitempty"`
+	Bot        *BotStep        `json:"bot,omitempty"`
 }
 
 // TriggerFields lists referenced trigger payload keys.
@@ -152,6 +153,18 @@ type CallStep struct {
 	RunID    string `json:"run_id,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Version  int    `json:"version,omitempty"`
+}
+
+// BotStep is the API view of a bot step (ADR 0052): the bot it messages
+// and its thread key, and the delivery of its latest attempt with that
+// delivery's status and thread. Its reply is outputs.reply.
+// It mirrors the JSON of service.BotStepInfo.
+type BotStep struct {
+	Bot        string `json:"bot"`
+	Thread     string `json:"thread,omitempty"`
+	DeliveryID string `json:"delivery_id,omitempty"`
+	Status     string `json:"status,omitempty"`
+	ThreadID   string `json:"thread_id,omitempty"`
 }
 
 // StepAwait is the API view of an await step that started: the event it

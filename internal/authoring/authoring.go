@@ -337,7 +337,7 @@ func register(srv *mcp.Server, d Deps, keep func(string) bool) {
 	s.AddTool(mcp.Tool{
 		Name: ToolGetRun, Title: "Get a run", Annotations: readOnly,
 		InputSchema: schema(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"},"log_tail_bytes":{"type":"integer","minimum":0,"maximum":32768,"description":"Bytes of each step's log tail to include (default 4096)."},"step":{"type":"string","description":"Only include this step's log."}}}`),
-		Description: "Return a run's status, per-step status, outputs and errors, and a size-capped tail of each step's log (secret values are redacted). A call step names its child run (get_run it for the child's logs); a child run names its parent and root.",
+		Description: "Return a run's status, per-step status, outputs and errors, and a size-capped tail of each step's log (secret values are redacted). A call step names its child run (get_run it for the child's logs); a child run names its parent and root. A bot step names its bot, its delivery and the thread to read.",
 		Handler: func(ctx context.Context, args json.RawMessage) (*mcp.ToolResult, error) {
 			var in struct {
 				ID       string `json:"id"`
@@ -373,6 +373,15 @@ func register(srv *mcp.Server, d Deps, keep func(string) bool) {
 				if a := st.Await; a != nil {
 					entry["await"] = map[string]any{"integration": a.Integration, "event": a.Event, "key": a.Key, "state": a.State,
 						"deadline": a.Deadline, "delivery_id": a.DeliveryID, "deliver_with": "icaro runs deliver " + run.ID + " " + st.ID + " --payload FILE"}
+				}
+				// The bot's side of a bot step is its thread, which a
+				// person reads; no tool here reads a bot's threads.
+				if b := st.Bot; b != nil {
+					bot := map[string]any{"bot": b.Bot, "thread": b.Thread, "delivery_id": b.DeliveryID, "status": b.Status}
+					if b.ThreadID != "" {
+						bot["read_with"] = "icaro bot thread " + b.Bot + " " + b.ThreadID
+					}
+					entry["bot"] = bot
 				}
 				if tail > 0 && st.LogSize > 0 && (in.OnlyStep == "" || in.OnlyStep == st.ID) {
 					if page, err := d.Workflows.StepLogs(ctx, run.ID, st.ID, 0, 0, tail); err == nil {

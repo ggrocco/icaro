@@ -96,8 +96,10 @@ func (e *Engine) executeRun(ctx context.Context, cancel context.CancelCauseFunc,
 // settleLeftovers gives every step still pending or running a terminal
 // state with a reason (ADR 0013). After a normal schedule there are none;
 // a run that fails or is cancelled before its DAG starts (bad stored
-// version, session, egress, secrets, workflow env) leaves them all. A
-// step left running by a previous daemon has its container killed.
+// version, session, egress, secrets, workflow env, or a parked run woken
+// by a cancel) leaves them all. A step left running by a previous daemon
+// has its container killed, and a waiting bot step its delivery
+// cancelled.
 func (e *Engine) settleLeftovers(ctx context.Context, runID, status, errMsg string) {
 	rows, err := e.d.Store.GetStepRuns(ctx, runID)
 	if err != nil {
@@ -111,6 +113,9 @@ func (e *Engine) settleLeftovers(ctx context.Context, runID, status, errMsg stri
 		if row.Status == store.StepRunning && row.ContainerID != "" {
 			_ = e.d.Docker.Kill(ctx, row.ContainerID)
 			_ = e.d.Docker.RemoveContainer(ctx, row.ContainerID)
+		}
+		if row.Status == store.StepWaiting && row.BotDeliveryID != "" {
+			e.cancelDelivery(ctx, runID, row.StepID, row.BotDeliveryID, "the workflow run ended "+status)
 		}
 		switch {
 		case status == store.RunCancelled:
@@ -460,6 +465,7 @@ func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
 		fctx := context.WithoutCancel(ctx)
 		for _, id := range rx.plan.Order {
 			if row := rx.rows[id]; row.Status == store.StepPending || row.Status == store.StepWaiting {
+				rx.stopBotStep(fctx, id)
 				rx.settle(fctx, row, store.StepCancelled, "run cancelled")
 			}
 		}

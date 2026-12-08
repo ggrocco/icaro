@@ -20,8 +20,12 @@ import (
 
 // startPause makes an approval, wait or await step start waiting.
 func (rx *runExec) startPause(ctx context.Context, st *workflow.StepSpec) {
-	if st.Kind() == workflow.KindCall {
+	switch st.Kind() {
+	case workflow.KindCall:
 		rx.startCall(ctx, st, 1)
+		return
+	case workflow.KindBot:
+		rx.startBot(ctx, st, 1)
 		return
 	}
 	row := rx.rows[st.ID]
@@ -138,6 +142,8 @@ func (rx *runExec) checkPause(ctx context.Context, st *workflow.StepSpec) (settl
 	switch st.Kind() {
 	case workflow.KindCall:
 		return rx.checkCall(ctx, st)
+	case workflow.KindBot:
+		return rx.checkBot(ctx, st)
 	case workflow.KindWait:
 		d, _ := time.ParseDuration(st.Wait) // validated
 		until := started.Add(d)
@@ -259,7 +265,8 @@ func (rx *runExec) anyWaiting() bool {
 }
 
 // park gives the run's engine slot back until due (nil: until a decision,
-// a matched event, a child run's end or a cancel request). One of those
+// a matched event, a child run's or a bot delivery's end, or a cancel
+// request). One of those
 // recorded while the run was still running set no wake time, so it is
 // looked for again once parked.
 func (rx *runExec) park(ctx context.Context, due *time.Time) error {
@@ -277,13 +284,15 @@ func (rx *runExec) park(ctx context.Context, due *time.Time) error {
 }
 
 // resolved reports whether a waiting approval was decided, a waiting
-// await resolved, or a call step's child run ended, without the engine
-// having seen it yet.
+// await resolved, a call step's child run ended or a bot step's delivery
+// ended, without the engine having seen it yet.
 func (rx *runExec) resolved(ctx context.Context, id string) bool {
 	switch rx.spec.Step(id).Kind() {
 	case workflow.KindCall:
 		c, err := rx.e.d.Store.GetRun(ctx, rx.rows[id].ChildRunID)
 		return err == nil && terminalRun(c.Status)
+	case workflow.KindBot:
+		return rx.botEnded(ctx, id)
 	case workflow.KindApproval:
 		a, err := rx.e.d.Store.GetApproval(ctx, rx.run.ID, id)
 		return err == nil && a.Decision != ""

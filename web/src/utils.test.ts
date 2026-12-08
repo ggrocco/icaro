@@ -81,6 +81,24 @@ describe("graph", () => {
       ["call", "call"],
     ]);
   });
+  it("marks bot steps with the bot they message", () => {
+    const steps = stepsFromSpec({
+      steps: [
+        { id: "ask", bot: { name: "billing", message: "x" } },
+        { id: "bare", bot: {} },
+        { id: "null", bot: null },
+        { id: "odd", bot: { name: 5 } },
+        { id: "none" },
+      ],
+    });
+    expect(steps.map((s) => [s.kind, s.label])).toEqual([
+      ["bot", "bot · billing"],
+      ["bot", "bot"],
+      ["bot", "bot"],
+      ["bot", "bot"],
+      ["image", ""],
+    ]);
+  });
   it("shortens pinned image references and keeps other labels", () => {
     expect(shortLabel({ kind: "image", label: "mirror.gcr.io/library/alpine:3.24@sha256:" + "a".repeat(64) })).toBe("alpine:3.24");
     expect(shortLabel({ kind: "uses", label: "github/create-issue" })).toBe("github/create-issue");

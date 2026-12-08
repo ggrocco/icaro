@@ -41,6 +41,7 @@ var (
 	typeAgent      = reflect.TypeOf(AgentSpec{})
 	typeCall       = reflect.TypeOf(CallSpec{})
 	typeAwait      = reflect.TypeOf(AwaitSpec{})
+	typeBot        = reflect.TypeOf(BotSpec{})
 )
 
 // triggerVariants splits TriggerSpec into the builtin and integration forms.
@@ -55,7 +56,8 @@ var objectDefs = []defSpec{
 	{name: "agent", typ: typeAgent, required: []string{"prompt"}, description: agentDescription},
 	{name: "call", typ: typeCall, required: []string{"workflow"}, description: callDescription},
 	{name: "await", typ: typeAwait, required: []string{"integration", "event", "key", "match"}, description: awaitDescription},
-	{name: "step", typ: typeStep, required: []string{"id"}, description: stepDescription, oneOfRequired: []string{"image", "uses", "approval", "wait", "agent", "call", "await"}},
+	{name: "bot", typ: typeBot, required: []string{"name", "message"}, description: botDescription},
+	{name: "step", typ: typeStep, required: []string{"id"}, description: stepDescription, oneOfRequired: []string{"image", "uses", "approval", "wait", "agent", "call", "await", "bot"}},
 }
 
 // refName maps a Go type to its $defs entry.
@@ -75,6 +77,8 @@ func refName(t reflect.Type) string {
 		return "call"
 	case typeAwait:
 		return "await"
+	case typeBot:
+		return "bot"
 	}
 	return ""
 }

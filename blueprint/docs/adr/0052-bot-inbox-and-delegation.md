@@ -228,3 +228,15 @@ Building `list_bots`, `send_message` and `interrupt` settled what "the caller's 
   - They are read and written through `os.Root` and copied before the message is posted. If the post is refused, they are removed again.
   - The prompt lists them inside the untrusted-data envelope, since their names come from the caller.
 - **A bot's MCP server is its own.** It serves the memory tools in the scope `bot:<id>` and the three bot tools. It has none of a coding session's other tools, such as the vault's. On a microVM profile, the relay serves the same server ([ADR 0048](0048-microvm-runtime.md)).
+
+## Amendment: the `bot` step as built
+
+Building the step settled a few details the decision left open.
+
+- **Validation needs a known bot.** When the daemon validates a workflow, `bot.name` must name a bot that is not deleted, with a nearest-name hint. Offline validation has no bot list and skips the check. The message is at most 32 KiB and cannot read `secrets`, since it is stored in the bot's thread. A bot step takes none of `command`, `env`, `input`, `outputs` or `repository`.
+- **Idempotent post.** A post under an idempotency key already used returns that key's delivery and books it on the step again. A restart between the post and the step's own row therefore finds the first delivery. A step row that never recorded its delivery posts again under the same key.
+- **Every end wakes the run.** The transactions that end a delivery wake the run that waits on it. That covers a finished turn, a cancel, a restart's interruption, a closed thread, and an archived or deleted bot. A delivery that is gone because its bot was deleted fails the attempt.
+- **Threads.** A thread a step opens is titled `<workflow> / <step>`, or `<workflow> / <key>` with a key. Once a keyed thread closes, the next run opens a new one with the same key. A unique index refuses two open threads with one key, so a concurrent open loses and posts again into the winner's thread. The message's actor is `run:<run>`.
+- **`status` is `completed` whenever there are outputs.** Any other end fails the attempt, so dependents never read another status. How the delivery ended is in the step's error and log.
+- **Deadline.** `timeout` is per attempt, with no default and no ceiling, as on a call step. Without it, the step waits as long as the delivery does. A bot paused after the post keeps the message queued until it resumes or someone cancels it.
+- **The run's end cancels the delivery.** Cancelling a run, or its ending early while the step waits, cancels the step's delivery, which stops a running turn. The bot is not left working for a run that no longer reads the reply.

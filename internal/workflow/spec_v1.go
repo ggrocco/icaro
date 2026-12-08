@@ -77,7 +77,27 @@ type StepSpec struct {
 	Agent      *AgentSpec        `json:"agent,omitempty" yaml:"agent,omitempty"`
 	Call       *CallSpec         `json:"call,omitempty" yaml:"call,omitempty"`
 	Await      *AwaitSpec        `json:"await,omitempty" yaml:"await,omitempty"`
+	Bot        *BotSpec          `json:"bot,omitempty" yaml:"bot,omitempty"`
 }
+
+// BotSpec posts a message to a bot and waits for its reply (ADR 0052).
+// The run is parked meanwhile; the step's timeout, when set, is a
+// deadline past which the delivery is cancelled.
+type BotSpec struct {
+	// Name is the bot's literal name.
+	Name string `json:"name" yaml:"name"`
+	// Thread, when set, continues the bot's open thread with the key
+	// <workflow>/<thread>, or opens it, so a recurring job keeps one
+	// conversation. Without it each attempt opens a new task thread.
+	Thread string `json:"thread,omitempty" yaml:"thread,omitempty"`
+	// Message is a template over steps, trigger, env, run and workflow.
+	// The bot sees it as untrusted text.
+	Message string `json:"message" yaml:"message"`
+}
+
+// BotOutputs are the outputs of a bot step: the bot's reply, how its
+// delivery ended and the delivery's id.
+var BotOutputs = []string{"delivery", "reply", "status"}
 
 // CallSpec runs another workflow as a child run and waits for it
 // (ADR 0038). Its outputs are the child's workflow outputs.
@@ -145,6 +165,10 @@ var (
 	// outputs may reference: no secrets, since both are stored with runs
 	// and shown wherever runs are (ADR 0038).
 	RootsCall = []string{"steps", "trigger", "env", "run", "workflow"}
+	// RootsBot are the names a bot step's message may reference: no
+	// secrets, since the message is stored in the bot's thread, shown and
+	// sent to the provider (ADR 0052).
+	RootsBot = RootsPrompt
 	// RootsFilter are the names a trigger filter may reference.
 	RootsFilter = []string{"trigger"}
 	// RootsAwaitKey are the names an await step's key may reference: no
@@ -276,6 +300,32 @@ type EnqueueResult struct {
 // scheduler depend only on this.
 type Enqueuer interface {
 	EnqueueRun(ctx context.Context, req EnqueueRequest) (EnqueueResult, error)
+}
+
+// BotStepPost is a bot step's message (ADR 0052).
+type BotStepPost struct {
+	// Bot is the bot's name.
+	Bot string
+	// Workflow, RunID and StepID name the step: the message's origin is
+	// workflow:<run>/<step>, and a new thread is titled with the workflow
+	// and step.
+	Workflow, RunID, StepID string
+	// Thread is the step's thread key ("" opens a new thread); the bot's
+	// thread key is <workflow>/<thread>.
+	Thread string
+	// Message is the rendered message.
+	Message string
+	// IdempotencyKey makes a post repeated after a restart find the
+	// delivery it made: bot:<run>:<step>:<attempt>.
+	IdempotencyKey string
+}
+
+// BotSteps posts bot steps' messages and cancels their deliveries: the
+// bot inbox. A post books its delivery on the step run in the same
+// transaction, and the delivery's end wakes the run.
+type BotSteps interface {
+	PostStep(ctx context.Context, p BotStepPost) (deliveryID string, err error)
+	CancelStep(ctx context.Context, deliveryID, reason string) error
 }
 
 // SpecSource lists the active workflows, for trigger routing and cron.

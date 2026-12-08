@@ -104,7 +104,10 @@ type Deps struct {
 	// service, which applies the callee's policy, the depth cap and the
 	// per-root budget. Nil fails call steps.
 	Calls workflow.Enqueuer
-	Log   *slog.Logger
+	// Bots posts bot steps' messages and cancels their deliveries (ADR
+	// 0052): the bot inbox. Nil fails bot steps.
+	Bots workflow.BotSteps
+	Log  *slog.Logger
 }
 
 // RunnerID is the claim owner recorded on runs (one daemon, ADR 0001).

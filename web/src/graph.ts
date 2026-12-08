@@ -2,7 +2,7 @@
 export interface GraphStep {
   id: string;
   needs?: string[];
-  kind: "image" | "uses" | "approval" | "wait" | "agent" | "call" | "await";
+  kind: "image" | "uses" | "approval" | "wait" | "agent" | "call" | "await" | "bot";
   label: string;
 }
 
@@ -32,7 +32,9 @@ export function stepsFromSpec(spec: unknown): GraphStep[] {
                 ? "call"
                 : s.await !== undefined
                   ? "await"
-                  : "image",
+                  : s.bot !== undefined
+                    ? "bot"
+                    : "image",
       label:
         s.approval !== undefined
           ? "approval"
@@ -44,7 +46,9 @@ export function stepsFromSpec(spec: unknown): GraphStep[] {
                 ? callLabel(s.call)
                 : s.await !== undefined
                   ? `await ${awaitLabel(s.await)}`
-                  : String(s.uses ?? s.image ?? ""),
+                  : s.bot !== undefined
+                    ? botLabel(s.bot)
+                    : String(s.uses ?? s.image ?? ""),
     }));
 }
 
@@ -67,6 +71,12 @@ export function stepSummary(step: unknown): string {
 export function callLabel(c: unknown): string {
   const w = c && typeof c === "object" ? (c as { workflow?: unknown }).workflow : undefined;
   return typeof w === "string" && w ? `call · ${w}` : "call";
+}
+
+// botLabel names a bot step by the bot it messages (ADR 0052).
+function botLabel(b: unknown): string {
+  const n = b && typeof b === "object" ? (b as { name?: unknown }).name : undefined;
+  return typeof n === "string" && n ? `bot · ${n}` : "bot";
 }
 
 // agentLabel names an agent step by its profile (ADR 0037).

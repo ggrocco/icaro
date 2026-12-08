@@ -3,11 +3,7 @@
 A **bot** is a persistent agent: a name, standing instructions, and the profile it runs under ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). Unlike a session, a bot is not tied to a git worktree. It keeps its own files, memory and conversations across days, and holds several conversations ("threads") at once ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)).
 
 > **Status: in progress ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
-> You can create bots and send them messages today, from the CLI or the API. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. Next come:
-> - the `bot` workflow step;
-> - the Bots page in the web UI.
->
-> Each part is added in its own release.
+> You can create bots and send them messages today, from the CLI, the API or a workflow's `bot` step. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. The Bots page in the web UI comes next, in its own release.
 
 ## Turn bots on
 
@@ -113,6 +109,24 @@ Each bot has its own MCP tools ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-
 - **No turn, no sending.** The daemon checks every tool call against the turns the bot is running. A process the bot left running after its turn ended cannot send or interrupt, and what it writes to memory is marked untrusted.
 
 You can follow, cancel and retry these messages like your own. `icaro bot inbox <bot>` lists them, with the sending bot's name and `(bot)` under FROM.
+
+## Bots in workflows
+
+A workflow reaches a bot through a [`bot` step](workflows.md#bot-steps): it sends the bot a message and waits for the reply, which later steps read as `${{ steps.<id>.outputs.reply }}`.
+
+```yaml
+  - id: reconcile
+    bot:
+      name: billing
+      thread: invoices      # optional: one thread across runs, keyed <workflow>/invoices
+      message: Reconcile yesterday's invoices and list the missing ones.
+    timeout: 2h             # optional deadline; past it the delivery is cancelled
+```
+
+- The message comes from the workflow, so the bot reads it as untrusted data, and `icaro bot inbox` shows it from `run:<run id>`.
+- Without `thread`, each attempt opens a new task thread titled `<workflow> / <step>`.
+- The run waits without holding a run slot. A delivery that does not complete fails the attempt, and `retry` posts the message again.
+- A paused or archived bot fails the step when it starts.
 
 ## How a bot runs
 

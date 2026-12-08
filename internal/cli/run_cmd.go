@@ -271,6 +271,9 @@ func printRun(w io.Writer, run *apiclient.Run) {
 		if st.Call != nil {
 			printCallStep(w, st.ID, st.Call)
 		}
+		if st.Bot != nil {
+			printBotStep(w, st.ID, st.Bot)
+		}
 		if a := st.Await; a != nil {
 			fmt.Fprintf(w, "  %s awaits %s.%s key=%q  state=%s  deadline=%s", st.ID, a.Integration, a.Event, a.Key, a.State, a.Deadline)
 			if a.DeliveryID != "" {
@@ -291,6 +294,18 @@ func printCallStep(w io.Writer, id string, c *apiclient.CallStep) {
 		return
 	}
 	fmt.Fprintf(w, "\ncall step %s: workflow %s v%d, child run %s (%s)\n  icaro runs get %s\n", id, c.Workflow, c.Version, c.RunID, c.Status, c.RunID)
+}
+
+// printBotStep shows the delivery a bot step posted (ADR 0052).
+func printBotStep(w io.Writer, id string, b *apiclient.BotStep) {
+	if b.DeliveryID == "" {
+		fmt.Fprintf(w, "\nbot step %s: bot %s, not posted\n", id, b.Bot)
+		return
+	}
+	fmt.Fprintf(w, "\nbot step %s: bot %s, delivery %s (%s)\n", id, b.Bot, b.DeliveryID, b.Status)
+	if b.ThreadID != "" {
+		fmt.Fprintf(w, "  icaro bot thread %s %s\n", b.Bot, b.ThreadID)
+	}
 }
 
 func compactJSON(raw json.RawMessage) string {

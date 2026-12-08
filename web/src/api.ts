@@ -103,6 +103,18 @@ export interface StepInfo {
   agent?: AgentStepInfo;
   call?: CallStepInfo;
   await?: AwaitInfo;
+  bot?: BotStepInfo;
+}
+
+// A bot step (ADR 0052): the bot it messages, its thread key, and the
+// delivery of its latest attempt with that delivery's status and thread.
+// Its reply is outputs.reply.
+export interface BotStepInfo {
+  bot: string;
+  thread?: string;
+  delivery_id?: string;
+  status?: string;
+  thread_id?: string;
 }
 
 // A call step (ADR 0038): the workflow it calls and the child run of its

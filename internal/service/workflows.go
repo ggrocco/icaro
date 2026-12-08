@@ -64,6 +64,14 @@ func (s *Service) validateOptions(ctx context.Context) workflow.Options {
 		} else {
 			s.log.Warn("list workflows for call checks", "err", err)
 		}
+		if bots, err := s.store.ListBots(ctx, true); err == nil {
+			opts.Bots = make([]string, 0, len(bots))
+			for _, b := range bots {
+				opts.Bots = append(opts.Bots, b.Name)
+			}
+		} else {
+			s.log.Warn("list bots for bot step checks", "err", err)
+		}
 	}
 	if s.secrets != nil {
 		if names, err := s.secrets.Names(ctx); err == nil {

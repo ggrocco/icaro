@@ -144,8 +144,9 @@ func (rx *runExec) callAttemptFailed(ctx context.Context, st *workflow.StepSpec,
 	return true
 }
 
-// callLog appends lines to a call step attempt's log: the enqueue, the
-// child's id and version, and its outcome. The child keeps its own logs.
+// callLog appends lines to a call or bot step attempt's log: the enqueue
+// or post, the child run or delivery, and its outcome. The child and the
+// bot keep their own logs.
 func (rx *runExec) callLog(ctx context.Context, row *store.StepRun, lines ...string) {
 	lc, err := rx.e.openLog(ctx, rx, row, row.Attempt, true)
 	if err != nil {

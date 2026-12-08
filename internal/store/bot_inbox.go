@@ -195,6 +195,16 @@ type BotPost struct {
 	// MaxPerRoot, when > 0, bounds the deliveries of Delivery's chain
 	// (its RootDeliveryID), this one included.
 	MaxPerRoot int
+	// IdempotencyKey, when set, makes a post under a key already used
+	// return that post's delivery, storing nothing new.
+	IdempotencyKey string
+	// Step, when set, books the delivery on a bot step's run (ADR 0052).
+	Step *BotStepBooking
+}
+
+// BotStepBooking is the bot step whose delivery a post is.
+type BotStepBooking struct {
+	RunID, StepID string
 }
 
 // PostBotMessage stores a message and its queued delivery in one
@@ -202,11 +212,26 @@ type BotPost struct {
 // key continues the bot's open thread with that key instead, when there
 // is one, and p.Thread becomes it. A closed thread, or a thread of
 // another bot, is ErrConflict. The delivery keeps an id it was given. A
-// post past p.MaxPerRoot is ErrBotRootBudget and stores nothing.
+// post past p.MaxPerRoot is ErrBotRootBudget and stores nothing. A post
+// under a used p.IdempotencyKey fills p.Delivery with that post's
+// delivery instead. p.Step's step run records the delivery in the same
+// transaction either way. A concurrent post that opened the same keyed
+// thread, or used the same key, first is ErrConflict too: posting again
+// finds them.
 func (s *Store) PostBotMessage(ctx context.Context, p BotPost) error {
 	now := Now()
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
 		t, d := p.Thread, p.Delivery
+		if p.IdempotencyKey != "" {
+			old, err := scanBotDelivery(tx.QueryRowContext(ctx, s.rebind(`SELECT `+botDeliveryCols+` FROM bot_deliveries WHERE idempotency_key = ?`), p.IdempotencyKey))
+			switch {
+			case err == nil:
+				*d = *old
+				return s.bookBotStep(ctx, tx, p.Step, d.ID)
+			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+		}
 		if p.MaxPerRoot > 0 && d.RootDeliveryID != "" {
 			if err := s.rootBudget(ctx, tx, d.RootDeliveryID, p.MaxPerRoot); err != nil {
 				return err
@@ -248,10 +273,25 @@ func (s *Store) PostBotMessage(ctx context.Context, p BotPost) error {
 		if d.RootDeliveryID == "" {
 			d.RootDeliveryID = d.ID
 		}
-		_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO bot_deliveries (id, message_id, bot_id, thread_id, status, parent_delivery_id, root_delivery_id, depth, created_at)
-			VALUES (?,?,?,?,?,?,?,?,?)`), d.ID, d.MessageID, d.BotID, d.ThreadID, d.Status, d.ParentDeliveryID, d.RootDeliveryID, d.Depth, ts(now))
-		return err
+		if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO bot_deliveries (id, message_id, bot_id, thread_id, status, parent_delivery_id, root_delivery_id, depth, created_at, idempotency_key)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`), d.ID, d.MessageID, d.BotID, d.ThreadID, d.Status, d.ParentDeliveryID, d.RootDeliveryID, d.Depth, ts(now), nullStr(p.IdempotencyKey)); err != nil {
+			return err
+		}
+		return s.bookBotStep(ctx, tx, p.Step, d.ID)
 	})
+	if isUniqueViolation(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+// bookBotStep records a bot step's delivery on its step run, in tx.
+func (s *Store) bookBotStep(ctx context.Context, tx *sql.Tx, b *BotStepBooking, deliveryID string) error {
+	if b == nil {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE step_runs SET bot_delivery_id = ? WHERE run_id = ? AND step_id = ?`), deliveryID, b.RunID, b.StepID)
+	return wrote(res, err)
 }
 
 func (s *Store) insertBotMessage(ctx context.Context, tx *sql.Tx, m *BotMessage, t *BotThread, now time.Time) error {
@@ -499,7 +539,7 @@ type BotTurnEnd struct {
 func (s *Store) FinishBotTurn(ctx context.Context, e BotTurnEnd) error {
 	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		ended, err := s.delegatedIn(ctx, tx, `d.turn_id = ? AND d.status IN (?, ?)`, e.TurnID, DeliveryStarting, DeliveryRunning)
+		ended, err := s.ending(ctx, tx, `d.turn_id = ? AND d.status IN (?, ?)`, e.TurnID, DeliveryStarting, DeliveryRunning)
 		if err != nil {
 			return err
 		}
@@ -549,7 +589,7 @@ func (s *Store) LastBotTurnEnding(ctx context.Context, threadID string) (*BotDel
 func (s *Store) CancelQueuedBotDelivery(ctx context.Context, id, reason string) error {
 	now := Now()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		ended, err := s.delegatedIn(ctx, tx, `d.id = ? AND d.status = ?`, id, DeliveryQueued)
+		ended, err := s.ending(ctx, tx, `d.id = ? AND d.status = ?`, id, DeliveryQueued)
 		if err != nil {
 			return err
 		}
@@ -575,7 +615,7 @@ func (s *Store) CancelQueuedBotDelivery(ctx context.Context, id, reason string) 
 func (s *Store) InterruptBotDeliveries(ctx context.Context, reason string) (int, error) {
 	now, n := Now(), int64(0)
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		ended, err := s.delegatedIn(ctx, tx, `d.status IN (?, ?)`, DeliveryStarting, DeliveryRunning)
+		ended, err := s.ending(ctx, tx, `d.status IN (?, ?)`, DeliveryStarting, DeliveryRunning)
 		if err != nil {
 			return err
 		}
@@ -610,7 +650,7 @@ func (s *Store) CloseBotThread(ctx context.Context, id, reason string) error {
 			}
 			return err
 		}
-		ended, err := s.delegatedIn(ctx, tx, `d.thread_id = ? AND d.status = ?`, id, DeliveryQueued)
+		ended, err := s.ending(ctx, tx, `d.thread_id = ? AND d.status = ?`, id, DeliveryQueued)
 		if err != nil {
 			return err
 		}

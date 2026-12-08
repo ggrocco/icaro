@@ -516,7 +516,7 @@ func (s *Store) CountRunsByStatus(ctx context.Context) (map[string]int, error) {
 }
 
 const stepCols = `run_id, step_id, idx, kind, status, attempt, session_id, container_id, exit_code, outputs_json, log_path, log_size, log_lines, started_at, finished_at, error,
-	profile, image_digest, input_tokens, output_tokens, cache_read, cache_write, cost_micro, child_run_id, child_version`
+	profile, image_digest, input_tokens, output_tokens, cache_read, cache_write, cost_micro, child_run_id, child_version, bot_delivery_id`
 
 func scanStep(sc interface{ Scan(...any) error }) (*StepRun, error) {
 	var st StepRun
@@ -525,7 +525,7 @@ func scanStep(sc interface{ Scan(...any) error }) (*StepRun, error) {
 	u := &st.Usage
 	err := sc.Scan(&st.RunID, &st.StepID, &st.Idx, &st.Kind, &st.Status, &st.Attempt, &st.SessionID, &st.ContainerID, &exit,
 		&st.OutputsJSON, &st.LogPath, &st.LogSize, &st.LogLines, &started, &finished, &st.Error,
-		&st.Profile, &st.ImageDigest, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &u.CostMicro, &st.ChildRunID, &st.ChildVersion)
+		&st.Profile, &st.ImageDigest, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &u.CostMicro, &st.ChildRunID, &st.ChildVersion, &st.BotDeliveryID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -576,11 +576,11 @@ func (s *Store) UpdateStepRun(ctx context.Context, st *StepRun) error {
 	res, err := s.exec(ctx, `UPDATE step_runs SET status = ?, attempt = ?, session_id = ?, container_id = ?, exit_code = ?, outputs_json = ?,
 		log_path = ?, log_size = ?, log_lines = ?, started_at = ?, finished_at = ?, error = ?,
 		profile = ?, image_digest = ?, input_tokens = ?, output_tokens = ?, cache_read = ?, cache_write = ?, cost_micro = ?,
-		child_run_id = ?, child_version = ?
+		child_run_id = ?, child_version = ?, bot_delivery_id = ?
 		WHERE run_id = ? AND step_id = ?`,
 		st.Status, st.Attempt, st.SessionID, st.ContainerID, exit, st.OutputsJSON, st.LogPath, st.LogSize, st.LogLines,
 		tsPtr(st.StartedAt), tsPtr(st.FinishedAt), st.Error,
-		st.Profile, st.ImageDigest, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostMicro, st.ChildRunID, st.ChildVersion, st.RunID, st.StepID)
+		st.Profile, st.ImageDigest, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostMicro, st.ChildRunID, st.ChildVersion, st.BotDeliveryID, st.RunID, st.StepID)
 	if err != nil {
 		return err
 	}
