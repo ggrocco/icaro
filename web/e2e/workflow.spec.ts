@@ -47,6 +47,11 @@ test("create a workflow in the form editor, run it, and watch it succeed", async
   await expect(page.locator("h1 .badge")).toHaveText("succeeded", { timeout: 90_000 });
   await page.getByRole("button", { name: /hello/ }).first().click();
   await expect(page.getByLabel("Logs for hello")).toContainText("hello", { timeout: 15_000 });
+  // The selected step is ringed in the graph. React Flow 13's layered
+  // selected shadow once lost to the app's own node shadow.
+  const node = page.getByRole("figure", { name: "Workflow graph" }).locator(".react-flow__node.selected");
+  await expect(node).toHaveCount(1);
+  await expect(node).toHaveCSS("box-shadow", /0px 0px 0px 2px/);
 });
 
 test("an invalid edit shows inline issues and cannot be saved", async ({ page }) => {
@@ -85,6 +90,15 @@ test("step cards collapse to one line, flag their issues, and open from the grap
   // A click on a graph node opens that step.
   await page.getByRole("figure", { name: "Workflow graph" }).getByLabel("hello", { exact: false }).first().click();
   await expect(hello).toHaveAttribute("aria-expanded", "true");
+
+  // The graph's zoom buttons show their icons. React Flow 13 moved its
+  // styles into a cascade layer, and the app's button padding then
+  // squeezed each icon to nothing.
+  const icons = page.locator(".graph .react-flow__controls-button svg");
+  await expect(icons).toHaveCount(3);
+  for (const icon of await icons.all()) {
+    expect((await icon.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(10);
+  }
 });
 
 test("a stored workflow's collapsed steps stay collapsed on the next visit", async ({ page }) => {
