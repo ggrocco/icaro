@@ -49,9 +49,10 @@ On macOS, the number next to the icon is the number of active runs. A `!` means 
 The app posts a notification when:
 
 - **A run fails.** Failures from before the app started are not repeated. A run that failed while the daemon was down still counts, for example one the daemon marked failed when it restarted. More than three failures at once become a single notification.
+- **A message you sent to a [bot](bots.md) gets no answer**: its delivery failed or was interrupted. As with runs, earlier ones are not repeated, and more than three at once become a single notification. A daemon that runs no bots has none.
 - **The daemon stops answering**, after two polls in a row (about 6 seconds). It posts again when the daemon is back.
 
-Clicking a run notification opens the run. Clicking the outage notification starts the daemon. macOS asks for permission the first time; you can change it later in **System Settings → Notifications**.
+Clicking a run notification opens the run, and clicking a bot notification opens the thread. Clicking the outage notification starts the daemon. macOS asks for permission the first time; you can change it later in **System Settings → Notifications**.
 
 ## Launch at login and tray-only mode
 

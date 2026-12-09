@@ -32,6 +32,9 @@ func RegisterBots(s *Server, b *botsvc.Service) {
 	m.Handle("GET /api/v1/bots/{name}/deliveries/{delivery}", s.Auth(service.ScopeRead, h.delivery))
 	m.Handle("POST /api/v1/bots/{name}/deliveries/{delivery}/cancel", s.Auth(service.ScopeWrite, h.cancel))
 	m.Handle("POST /api/v1/bots/{name}/deliveries/{delivery}/retry", s.Auth(service.ScopeWrite, h.retry))
+	// Every bot's deliveries at once, for what a person watches. It is
+	// not under /bots/, where any name is a bot's.
+	m.Handle("GET /api/v1/bot-deliveries", s.Auth(service.ScopeRead, h.allDeliveries))
 }
 
 type botHandlers struct {
@@ -48,7 +51,9 @@ func (h *botHandlers) list(w http.ResponseWriter, r *http.Request) {
 	if out == nil {
 		out = []botsvc.Bot{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"bots": out})
+	// The profiles bots may run under come along, for a form that creates
+	// one; with none, bots are off.
+	writeJSON(w, http.StatusOK, map[string]any{"bots": out, "profiles": h.b.Profiles()})
 }
 
 func (h *botHandlers) create(w http.ResponseWriter, r *http.Request) {
@@ -161,16 +166,19 @@ func (h *botHandlers) closeThread(w http.ResponseWriter, r *http.Request) {
 // deliveries lists a bot's deliveries: ?status= (repeated or
 // comma-separated), ?thread= and ?limit=.
 func (h *botHandlers) deliveries(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f := botsvc.DeliveryFilter{Thread: q.Get("thread"), Limit: queryInt(r, "limit", 0)}
-	for _, v := range q["status"] {
-		for _, st := range strings.Split(v, ",") {
-			if st = strings.TrimSpace(st); st != "" {
-				f.Statuses = append(f.Statuses, st)
-			}
-		}
-	}
-	out, err := h.b.Deliveries(r.Context(), r.PathValue("name"), f)
+	out, err := h.b.Deliveries(r.Context(), r.PathValue("name"), deliveryFilter(r))
+	h.writeDeliveries(w, out, err)
+}
+
+// allDeliveries lists every bot's deliveries, each with its bot's name:
+// ?status=, ?origin= (person, bot or workflow; repeated or
+// comma-separated) and ?limit=.
+func (h *botHandlers) allDeliveries(w http.ResponseWriter, r *http.Request) {
+	out, err := h.b.AllDeliveries(r.Context(), deliveryFilter(r))
+	h.writeDeliveries(w, out, err)
+}
+
+func (h *botHandlers) writeDeliveries(w http.ResponseWriter, out []botsvc.Delivery, err error) {
 	if err != nil {
 		h.s.writeError(w, err)
 		return
@@ -179,6 +187,26 @@ func (h *botHandlers) deliveries(w http.ResponseWriter, r *http.Request) {
 		out = []botsvc.Delivery{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deliveries": out})
+}
+
+// deliveryFilter reads ?thread=, ?limit=, and the lists ?status= and
+// ?origin=.
+func deliveryFilter(r *http.Request) botsvc.DeliveryFilter {
+	q := r.URL.Query()
+	return botsvc.DeliveryFilter{Thread: q.Get("thread"), Limit: queryInt(r, "limit", 0), Statuses: queryList(q["status"]), Origins: queryList(q["origin"])}
+}
+
+// queryList splits repeated, comma-separated query values.
+func queryList(vs []string) []string {
+	var out []string
+	for _, v := range vs {
+		for _, s := range strings.Split(v, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 func (h *botHandlers) delivery(w http.ResponseWriter, r *http.Request) {

@@ -61,7 +61,7 @@ func TestBotRoutes(t *testing.T) {
 		code                    int
 		want                    string
 	}{
-		{"GET", "/api/v1/bots", f.read, "", 200, `{"bots":[]}`},
+		{"GET", "/api/v1/bots", f.read, "", 200, `{"bots":[],"profiles":["claude","codex"]}`},
 		// Only write scope manages bots.
 		{"POST", "/api/v1/bots", f.read, `{"name":"billing","profile":"claude"}`, 403, ""},
 		{"POST", "/api/v1/bots", f.write, `{"name":"billing","display_name":"Billing","profile":"claude","instructions":"Be brief."}`, 201, `"name":"billing"`},
@@ -164,6 +164,10 @@ func TestBotInboxRoutes(t *testing.T) {
 		{"GET", "/api/v1/bots/billing/deliveries?status=done", f.read, "", 400, "unknown delivery status"},
 		{"GET", "/api/v1/bots/billing/deliveries?status=cancelled", f.read, "", 200, `{"deliveries":[]}`},
 		{"GET", "/api/v1/bots/nope/deliveries", f.read, "", 404, ""},
+		{"GET", "/api/v1/bot-deliveries?origin=person&status=queued&status=running", f.read, "", 200, `"bot":"billing"`},
+		{"GET", "/api/v1/bot-deliveries?origin=workflow", f.read, "", 200, `{"deliveries":[]}`},
+		{"GET", "/api/v1/bot-deliveries?origin=robot", f.read, "", 400, "unknown origin"},
+		{"GET", "/api/v1/bot-deliveries?thread=main", f.read, "", 400, "through its bot"},
 		{"GET", d, f.read, "", 200, `"body":"hello"`},
 		{"GET", "/api/v1/bots/billing/deliveries/d_none", f.read, "", 404, ""},
 		{"POST", d + "/cancel", f.read, "", 403, ""},

@@ -20,7 +20,7 @@ export class ApiError extends Error {
 
 export const CSRF_HEADER = "X-Icaro-CSRF";
 
-async function request<T>(method: string, path: string, body?: unknown, raw = false): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown, raw = false): Promise<T> {
   const headers: Record<string, string> = {};
   let payload: BodyInit | undefined;
   if (body !== undefined) {
@@ -353,7 +353,7 @@ export interface VaultAuditQuery {
   limit?: number;
 }
 
-const query = (q: Record<string, string | number | undefined>) => {
+export const query = (q: Record<string, string | number | undefined>) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
   const s = p.toString();

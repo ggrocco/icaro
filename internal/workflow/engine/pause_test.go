@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -282,5 +283,35 @@ steps:
 	rx2.rows["gate"].Status = store.StepWaiting
 	if settled, _ := rx2.checkPause(f.ctx, rx2.spec.Step("gate")); !settled || !strings.Contains(rx2.rows["gate"].Error, "load approval") {
 		t.Fatalf("%+v", rx2.rows["gate"])
+	}
+}
+
+// A pause step whose state cannot be read because the run's context ended
+// (a cancel or a shutdown) stays waiting; the scheduler settles it. Before,
+// it failed in memory only, so a cancelled run's bot delivery was cancelled
+// as "run ended" and a shutdown could fail the run instead of re-attaching.
+func TestPauseCheckAfterContextEnds(t *testing.T) {
+	f := newFixture(t)
+	rx := pauseRx(t, f, `
+version: 1
+name: ended
+steps:
+  - {id: gate, approval: {}}
+  - {id: sub, call: {workflow: other}}
+  - id: ask
+    bot: {name: billing, message: x}
+`)
+	rx.rows["sub"].ChildRunID = "r_gone"
+	rx.rows["ask"].BotDeliveryID = "d_gone"
+	ctx, cancel := context.WithCancel(f.ctx)
+	cancel()
+	for _, id := range []string{"gate", "sub", "ask"} {
+		rx.rows[id].Status = store.StepWaiting
+		if settled, due := rx.checkPause(ctx, rx.spec.Step(id)); settled || due != nil {
+			t.Errorf("%s: settled %v, due %v", id, settled, due)
+		}
+		if row := rx.rows[id]; row.Status != store.StepWaiting || row.Error != "" {
+			t.Errorf("%s: %+v", id, row)
+		}
 	}
 }

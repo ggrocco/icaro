@@ -98,8 +98,7 @@ func (rx *runExec) checkCall(ctx context.Context, st *workflow.StepSpec) (settle
 	}
 	child, err := rx.e.d.Store.GetRun(ctx, row.ChildRunID)
 	if err != nil {
-		rx.finishStep(ctx, row, store.StepFailed, nil, "load child run: "+err.Error())
-		return true, nil
+		return rx.loadFailed(ctx, row, "load child run", err)
 	}
 	switch child.Status {
 	case store.RunSucceeded:

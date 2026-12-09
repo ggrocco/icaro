@@ -3,7 +3,9 @@ package desktop
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"icaro/internal/apiclient"
@@ -26,6 +28,13 @@ type State struct {
 	Previews  []Preview
 	Workflows []Workflow
 	Usage     *Usage // nil until the first usage poll
+	// BotFailed is people's messages to bots that failed or were
+	// interrupted, the most recent first: a bot that needs a person (ADR
+	// 0051). BotErr is why they could not be listed; it is kept apart from
+	// Err so a bot problem never holds back the run notifications. A
+	// daemon that runs no bots lists none, without an error.
+	BotFailed []BotDelivery
+	BotErr    string
 }
 
 // Run is a run as the tray lists it.
@@ -51,6 +60,16 @@ type Workflow struct {
 	// NeedsInput is set when a manual run must supply trigger fields;
 	// the tray then opens the workflow in the UI instead of running it.
 	NeedsInput bool
+}
+
+// BotDelivery is a person's message to a bot that got no answer.
+type BotDelivery struct {
+	ID     string
+	Bot    string
+	Thread string
+	Status string // failed or interrupted
+	Error  string
+	Text   string // the message's first line
 }
 
 // Usage is today's usage in the report's time zone.
@@ -106,7 +125,38 @@ func Fetch(ctx context.Context, d *Daemon) State {
 			st.Workflows = append(st.Workflows, Workflow{Name: w.Name, NeedsInput: len(w.TriggerFields.Required) > 0})
 		}
 	}
+	st.BotFailed, err = botFailures(ctx, c)
+	if err != nil {
+		st.BotErr = err.Error()
+	}
 	return st
+}
+
+// botFailures lists people's messages to bots that failed or were
+// interrupted. A daemon without a session runtime answers 503 and one
+// from before bots 404: neither runs bots, so there are none.
+func botFailures(ctx context.Context, c *apiclient.Client) ([]BotDelivery, error) {
+	ds, err := c.ListAllBotDeliveries(ctx, apiclient.BotDeliveryFilter{
+		Statuses: []string{apiclient.DeliveryFailed, apiclient.DeliveryInterrupted},
+		Origins:  []string{apiclient.BotOriginPerson},
+		Limit:    failedLimit,
+	})
+	var ae *apiclient.Error
+	if errors.As(err, &ae) && (ae.Status == http.StatusServiceUnavailable || ae.Status == http.StatusNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BotDelivery, 0, len(ds))
+	for _, d := range ds {
+		bd := BotDelivery{ID: d.ID, Bot: d.Bot, Thread: d.ThreadID, Status: d.Status, Error: d.Error}
+		if d.Message != nil {
+			bd.Text, _, _ = strings.Cut(strings.TrimSpace(d.Message.Body), "\n")
+		}
+		out = append(out, bd)
+	}
+	return out, nil
 }
 
 func runs(ctx context.Context, c *apiclient.Client, status string, limit int) ([]Run, error) {

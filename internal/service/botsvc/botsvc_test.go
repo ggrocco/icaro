@@ -128,6 +128,13 @@ func TestInbox(t *testing.T) {
 	if ds, err := s.Deliveries(ctx, "billing", DeliveryFilter{Statuses: []string{bots.DeliveryQueued}}); err != nil || len(ds) != 2 {
 		t.Fatalf("deliveries: %+v %v", ds, err)
 	}
+	if ds, err := s.AllDeliveries(ctx, DeliveryFilter{Origins: []string{bots.OriginPerson}}); err != nil || len(ds) != 2 || ds[0].Bot != "billing" {
+		t.Fatalf("every bot's deliveries: %+v %v", ds, err)
+	}
+	var bad *service.BadRequest
+	if _, err := s.AllDeliveries(ctx, DeliveryFilter{Origins: []string{"robot"}}); !errors.As(err, &bad) {
+		t.Fatalf("unknown origin: %v", err)
+	}
 	if d, err := s.Delivery(ctx, "billing", sent.Delivery.ID); err != nil || d.Message.Body != "hello" {
 		t.Fatalf("delivery: %+v %v", d, err)
 	}
@@ -150,6 +157,12 @@ func TestInbox(t *testing.T) {
 
 	// A daemon with no session runtime runs no bots.
 	off := New(bots.New(nil, nil), nil)
+	if p := s.Profiles(); len(p) != 1 || p[0] != "claude" {
+		t.Fatalf("profiles: %v", p)
+	}
+	if p := off.Profiles(); p == nil || len(p) != 0 {
+		t.Fatalf("no profiles: %#v", p)
+	}
 	var un *service.Unavailable
 	for name, call := range map[string]func() error{
 		"send":    func() error { _, err := off.Send(ctx, "b", "", SendRequest{}); return err },
@@ -157,6 +170,7 @@ func TestInbox(t *testing.T) {
 		"thread":  func() error { _, err := off.Thread(ctx, "b", "t"); return err },
 		"close":   func() error { _, err := off.CloseThread(ctx, "b", "t", ""); return err },
 		"list":    func() error { _, err := off.Deliveries(ctx, "b", DeliveryFilter{}); return err },
+		"all":     func() error { _, err := off.AllDeliveries(ctx, DeliveryFilter{}); return err },
 		"get":     func() error { _, err := off.Delivery(ctx, "b", "d"); return err },
 		"cancel":  func() error { _, err := off.Cancel(ctx, "b", "d", ""); return err },
 		"retry":   func() error { _, err := off.Retry(ctx, "b", "d", ""); return err },

@@ -75,6 +75,12 @@ const paths: Record<string, React.ReactNode> = {
       <path d="M3 12h5.5M15.5 12H21" />
     </>
   ),
+  bots: (
+    <>
+      <rect x="4" y="8" width="16" height="12" rx="3" />
+      <path d="M12 8V4M9 14h.01M15 14h.01M2 13v3M22 13v3" />
+    </>
+  ),
   vault: (
     <>
       <rect x="4" y="10" width="16" height="11" rx="2" />

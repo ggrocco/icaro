@@ -107,8 +107,10 @@ type Message struct {
 
 // Delivery is one inbound message the bot acts on.
 type Delivery struct {
-	ID               string     `json:"id"`
-	BotID            string     `json:"bot_id"`
+	ID    string `json:"id"`
+	BotID string `json:"bot_id"`
+	// Bot is the bot's name, in a listing across bots.
+	Bot              string     `json:"bot,omitempty"`
 	ThreadID         string     `json:"thread_id"`
 	MessageID        string     `json:"message_id"`
 	Status           string     `json:"status"`
@@ -157,6 +159,9 @@ type SendResult struct {
 type DeliveryFilter struct {
 	Thread   string
 	Statuses []string
+	// Origins selects deliveries whose message has one of these origin
+	// kinds: person, bot or workflow.
+	Origins []string
 	// Limit caps the listing, newest first: 50 by default, MaxListed at most.
 	Limit int
 }
@@ -726,16 +731,11 @@ func (in *Inbox) Deliveries(ctx context.Context, ref string, f DeliveryFilter) (
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range f.Statuses {
-		if !deliveryStatus(s) {
-			return nil, fmt.Errorf("%w: unknown delivery status %q", ErrInvalid, s)
-		}
+	filter, err := storeFilter(f)
+	if err != nil {
+		return nil, err
 	}
-	filter := store.BotDeliveryFilter{BotID: bot.ID, Statuses: f.Statuses, Limit: f.Limit}
-	if filter.Limit <= 0 {
-		filter.Limit = 50
-	}
-	filter.Limit = min(filter.Limit, MaxListed)
+	filter.BotID = bot.ID
 	if f.Thread != "" {
 		th, err := in.thread(ctx, bot, f.Thread)
 		if err != nil {
@@ -747,6 +747,74 @@ func (in *Inbox) Deliveries(ctx context.Context, ref string, f DeliveryFilter) (
 	if err != nil {
 		return nil, err
 	}
+	return in.withMessages(ctx, rows)
+}
+
+// AllDeliveries lists the deliveries of every bot, newest first, each
+// with its bot's name and its message: what a person watches for, such as
+// their messages that failed. A thread names one bot's, so f.Thread is
+// refused.
+func (in *Inbox) AllDeliveries(ctx context.Context, f DeliveryFilter) ([]Delivery, error) {
+	if f.Thread != "" {
+		return nil, fmt.Errorf("%w: a thread is listed through its bot", ErrInvalid)
+	}
+	filter, err := storeFilter(f)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := in.o.Store.ListBotDeliveries(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	out, err := in.withMessages(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	kept := out[:0]
+	for _, d := range out {
+		name, ok := names[d.BotID]
+		if !ok {
+			b, err := in.o.Store.GetBot(ctx, d.BotID)
+			switch {
+			case errors.Is(err, store.ErrNotFound): // deleted meanwhile
+			case err != nil:
+				return nil, err
+			default:
+				name = b.Name
+			}
+			names[d.BotID] = name
+		}
+		if name != "" {
+			d.Bot = name
+			kept = append(kept, d)
+		}
+	}
+	return kept, nil
+}
+
+// storeFilter checks f's statuses and origins and caps its limit.
+func storeFilter(f DeliveryFilter) (store.BotDeliveryFilter, error) {
+	for _, s := range f.Statuses {
+		if !deliveryStatus(s) {
+			return store.BotDeliveryFilter{}, fmt.Errorf("%w: unknown delivery status %q", ErrInvalid, s)
+		}
+	}
+	for _, o := range f.Origins {
+		if o != OriginPerson && o != OriginBot && o != OriginWorkflow {
+			return store.BotDeliveryFilter{}, fmt.Errorf("%w: unknown origin %q (person, bot or workflow)", ErrInvalid, o)
+		}
+	}
+	filter := store.BotDeliveryFilter{Statuses: f.Statuses, OriginKinds: f.Origins, Limit: f.Limit}
+	if filter.Limit <= 0 {
+		filter.Limit = 50
+	}
+	filter.Limit = min(filter.Limit, MaxListed)
+	return filter, nil
+}
+
+// withMessages turns rows into deliveries with their messages.
+func (in *Inbox) withMessages(ctx context.Context, rows []*store.BotDelivery) ([]Delivery, error) {
 	ids := make([]string, 0, len(rows))
 	for _, d := range rows {
 		ids = append(ids, d.MessageID)

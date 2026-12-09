@@ -363,6 +363,9 @@ type BotDeliveryFilter struct {
 	ThreadID string
 	TurnID   string
 	Statuses []string
+	// OriginKinds selects deliveries whose message has one of these
+	// origin kinds (person, bot, workflow).
+	OriginKinds []string
 	// Limit caps the result (newest first); <= 0 is no cap.
 	Limit int
 }
@@ -381,6 +384,13 @@ func (s *Store) ListBotDeliveries(ctx context.Context, f BotDeliveryFilter) ([]*
 		where = append(where, "status IN ("+placeholders(len(f.Statuses))+")")
 		for _, st := range f.Statuses {
 			args = append(args, st)
+		}
+	}
+	if len(f.OriginKinds) > 0 {
+		where = append(where, `EXISTS (SELECT 1 FROM bot_messages m WHERE m.id = bot_deliveries.message_id AND m.origin_kind IN (`+
+			placeholders(len(f.OriginKinds))+`))`)
+		for _, k := range f.OriginKinds {
+			args = append(args, k)
 		}
 	}
 	q := `SELECT ` + botDeliveryCols + ` FROM bot_deliveries`

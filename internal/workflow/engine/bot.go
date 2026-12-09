@@ -71,8 +71,7 @@ func (rx *runExec) checkBot(ctx context.Context, st *workflow.StepSpec) (settled
 		return rx.botAttemptFailed(ctx, st, fmt.Sprintf("delivery %s is gone: bot %s was deleted", row.BotDeliveryID, st.Bot.Name)), nil
 	}
 	if err != nil {
-		rx.finishStep(ctx, row, store.StepFailed, nil, "load delivery: "+err.Error())
-		return true, nil
+		return rx.loadFailed(ctx, row, "load delivery", err)
 	}
 	switch d.Status {
 	case store.DeliveryCompleted:
@@ -80,8 +79,7 @@ func (rx *runExec) checkBot(ctx context.Context, st *workflow.StepSpec) (settled
 		if d.ReplyMessageID != "" {
 			m, err := rx.e.d.Store.GetBotMessage(ctx, d.ReplyMessageID)
 			if err != nil {
-				rx.finishStep(ctx, row, store.StepFailed, nil, "load reply: "+err.Error())
-				return true, nil
+				return rx.loadFailed(ctx, row, "load reply", err)
 			}
 			reply = capText(rx.redact.RedactString(m.Body), rx.e.cfg.OutputLimit)
 		}

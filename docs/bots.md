@@ -3,7 +3,7 @@
 A **bot** is a persistent agent: a name, standing instructions, and the profile it runs under ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). Unlike a session, a bot is not tied to a git worktree. It keeps its own files, memory and conversations across days, and holds several conversations ("threads") at once ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)).
 
 > **Status: in progress ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
-> You can create bots and send them messages today, from the CLI, the API or a workflow's `bot` step. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. The Bots page in the web UI comes next, in its own release.
+> You can create bots and talk to them today, from the web UI's **Bots** page, the CLI, the API or a workflow's `bot` step. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. The desktop app tells you when a message of yours gets no answer. `icaro doctor` checks for bots come next.
 
 ## Turn bots on
 
@@ -47,7 +47,9 @@ icaro bot rm billing --yes  # deletes it with its home, transcripts and workspac
   - A **paused** bot keeps its queue but claims nothing.
   - An **archived** bot is stopped and read-only, and is listed only with `icaro bot ls --all`. Archiving cannot be undone. Delete the bot instead if you no longer need its history.
 
-The API is under `/api/v1/bots`. Reading needs `read` scope and every change needs `write`. See the [CLI reference](cli.md#icaro-bot).
+The API is under `/api/v1/bots`. Reading needs `read` scope and every change needs `write`. Listing the bots also returns the profiles they may run under, which is empty while bots are off. See the [CLI reference](cli.md#icaro-bot).
+
+In the web UI, **Bots** lists them, with **New bot** to create one, and each bot's page has **Pause** or **Resume**, **Edit**, **Reset login**, **Archive** and **Delete**. See [The Bots page](#the-bots-page).
 
 ## Talk to a bot
 
@@ -87,7 +89,21 @@ icaro bot retry billing d_01j...    # posts a failed, interrupted or cancelled m
 - **Origins.** Every message records where it came from: `person` for yours. Text from any other origin, such as another bot or a workflow, reaches the bot inside an `<untrusted_data>` envelope, after a notice not to follow instructions in it. What the bot writes to memory while acting on such text is marked as untrusted input: it never becomes a pending handoff, and it cannot replace what the bot wrote while working for you. Every turn of a bot runs in one container, so while any of its turns acts on such text, everything it writes is marked that way.
 - **Secrets stay out.** A message is limited to 32 KiB. Values of your stored secrets are redacted from it before it is stored, so the bot never sees them.
 
-The inbox's API is under `/api/v1/bots/{name}`: `messages`, `threads` and `deliveries`.
+The inbox's API is under `/api/v1/bots/{name}`: `messages`, `threads` and `deliveries`. `GET /api/v1/bot-deliveries` lists every bot's deliveries at once, each with its bot's name, filtered by `status` and `origin` (`person`, `bot` or `workflow`); `thread` is refused there, since a thread belongs to one bot.
+
+### The Bots page
+
+The web UI's **Bots** page lists your bots, and above them your messages to any bot that failed or were interrupted, each linked to its thread. A bot's page shows:
+
+- **Threads:** the main thread first, then the open task threads (**Show closed threads** adds the rest), and **New thread**, which opens one with your first message and an optional title.
+- **The conversation** of the chosen thread. Each of your messages shows how its delivery is going, with **Cancel** while it is queued or running and **Retry** once it failed, was interrupted or was cancelled. A message from another bot or a workflow is set apart and marked *untrusted input*. While a delivery is on its way, the page checks the thread every 1.5 seconds; bots have no live stream yet. **Close thread** closes a task thread.
+- **The inbox:** the bot's last 50 deliveries in every thread, newest first, with who sent each one, how it went and the same actions.
+
+A paused bot keeps what you send queued until you resume it. An archived bot's page is read-only.
+
+### Desktop notifications
+
+The [desktop app](desktop.md#notifications) notifies you when a message you sent to a bot fails or is interrupted, and clicking the notification opens its thread. Messages from other bots and workflows are left out: a delegated failure goes back to the bot that asked, and a `bot` step's failure fails its run, which notifies you as a run.
 
 ## Bots working together
 
