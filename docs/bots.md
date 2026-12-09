@@ -2,7 +2,9 @@
 
 A **bot** is a persistent agent: a name, standing instructions, and the profile it runs under ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). Unlike a session, a bot is not tied to a git worktree. It keeps its own files, memory and conversations across days, and holds several conversations ("threads") at once ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)).
 
-> **Status: in progress ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
+> **Status: built, not yet checked on real logins ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
+> Bots are tested against modeled Claude Code and Codex event streams. Spikes S11 and S16, which run real subscription logins through a turn and through container and daemon restarts, must pass before bots are released ([feasibility gate](../blueprint/docs/02-decisions-risks.md#feasibility-gate)). A bot's own computer with a browser comes with [Phase 23](../blueprint/docs/phases/23-computers.md).
+>
 > You can create bots and talk to them today, from the web UI's **Bots** page, the CLI, the API or a workflow's `bot` step. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. The desktop app tells you when a message of yours gets no answer, and `icaro doctor` reports bots that cannot run.
 
 ## Turn bots on

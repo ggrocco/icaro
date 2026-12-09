@@ -1,6 +1,6 @@
 # ADR 0012 — Egress proxy topology and profile home layers
 
-**Status:** Accepted — implements [ADR 0005](0005-persistent-home-egress.md); records the outcome of spike S2 on Linux. Amended by [ADR 0057](0057-egress-address-guard.md): the proxy resolves an allowed name itself and dials only checked addresses, private ones only for a `private:` entry. Amended by [ADR 0058](0058-egress-allowlist-ports.md): an entry is `[private:]host[:port]`, and one without a port allows only CONNECT to 443 and plain HTTP to 80.
+**Status:** Accepted — implements [ADR 0005](0005-persistent-home-egress.md); records the outcome of spike S2 on Linux. Amended by [ADR 0057](0057-egress-address-guard.md): the proxy resolves an allowed name itself and dials only checked addresses, private ones only for a `private:` entry. Amended by [ADR 0058](0058-egress-allowlist-ports.md): an entry is `[private:]host[:port]`, and one without a port allows only CONNECT to 443 and plain HTTP to 80. Amended by [ADR 0051](0051-bots.md): a bot's home layer is made the same way but kept when its container stops. A layer keeps its form: an overlay is folded into a copy when overlays stop working, and a copy stays a copy, so after `icaro login` it needs `icaro bot reset-login`.
 
 ## Context
 

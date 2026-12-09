@@ -18,7 +18,7 @@
   - Validation: a bot's profile must be listed, and a bot with a computer needs a defined computer profile.
 
   *(Done: the `bots` table (migration 00024, both dialects), `bots.profiles` and its validation, the `internal/bots` rules (permanent name, listed profile, bounded text, compare-and-set status moves, archived bots read-only), `internal/service/botsvc`, the API under `/api/v1/bots`, the client and `icaro bot create|ls|show|edit|pause|resume|archive|rm`. The `bot` session kind and `bots.max_active` / `bots.idle_timeout` came with bot sessions. `bots.max_threads` came with turns and `bots.thread_idle_close` with threads. Open: the computer field, which comes with [Phase 23](23-computers.md).)*
-- [ ] **Persistent bot homes.**
+- [x] **Persistent bot homes.**
   - `~/.icaro/bots/<id>/home` is a layer over the profile's seed that is kept across container stops: overlay on Linux, a copy elsewhere, as in ADR 0012.
   - The agent catalog writes the instructions file into it.
   - On a microVM profile ([ADR 0048](../adr/0048-microvm-runtime.md)), the bot's MCP server is reached through the egress proxy's relay with the session's capability token, as for agent sessions.
@@ -83,25 +83,29 @@
   Each one is mapped in the doctor coverage test, with a row in the [doctor checks](../03-security.md#icaro-doctor).
 
   *(Done: `app.BotChecks` adds `bot profiles`, `bot logins` and `bot homes` to the offline doctor and to the daemon's checks, each a warning. `bot profiles` names the bots, archived ones aside, whose profile `bots.profiles` does not list. `bot logins` runs the agent steps' readiness test on each profile in `bots.profiles`: signed in or injecting a key, with an allowlist that reaches the provider; with no profile listed it reports bots off. `bot homes` names the bots whose home is a copy where overlays are expected (`sessions.home_mode: overlay`, or `auto` on Linux). A layer keeps its form, so such a home never sees a new `icaro login`, and the fix is `icaro bot reset-login` after each login. Where copies are the norm the check lists them without a warning. The checks that read bots skip while migrations are pending.)*
-- [ ] **Docs.**
+- [x] **Docs.**
   - A new `docs/bots.md`.
   - [Architecture §11](../01-architecture.md#11-bots-and-computers) and §4.
   - [Security](../03-security.md).
   - The README and its screenshots.
   - ADRs 0051 and 0052 marked Accepted, ADR 0002's and ADR 0012's amendments, and the decision index.
 
+  *(Done: `docs/bots.md` grew with each deliverable; its status note now says bots are built but wait on spikes S11 and S16. Architecture §4 lists the bot tables and how the inbox persists, and §11 says how a bot runs and that computers come with Phases 23–24. Security gains threat 10, text another bot or a workflow wrote steering a bot, and a **Bots** block of mandatory policies, apart from the still-proposed computers and vault sign-in. ADR 0002's status records the `bot` session kind without a worktree, and ADR 0012's the kept bot home layer. The decision index rows for bots and the bot inbox were written with the ADRs. The README has a bots row in its feature table, and both screenshots were taken again for the **Bots** sidebar item. That capture found React Flow 13's layered styles losing to the app's: the graph's zoom buttons had no icons and the selected step no ring. `web/src/styles.css` restates them, and the workflow e2e tests check both.)*
+
 ## Acceptance criteria
 
-- [ ] With `bots.profiles` empty, creating a bot fails with an issue that names the setting.
+- [x] With `bots.profiles` empty, creating a bot fails with an issue that names the setting.
 - [ ] Two bots of one profile run in parallel. Neither can read the other's workspace, home layer or browser directory, which a test checks from inside each container.
 - [ ] A bot's conversation continues after its container idles out and restarts, and after a daemon restart.
-- [ ] Ten messages sent while a turn runs are answered in one following turn, as one reply linked to all ten.
-- [ ] Killing the daemon mid-turn leaves the delivery `interrupted`. It is not retried, and the next turn's prompt says how it ended.
+- [x] Ten messages sent while a turn runs are answered in one following turn, as one reply linked to all ten.
+- [x] Killing the daemon mid-turn leaves the delivery `interrupted`. It is not retried, and the next turn's prompt says how it ended.
 - [ ] A message from another bot is wrapped as untrusted in the prompt. A memory it leads to has `untrusted_input` and is not a pending handoff.
-- [ ] `send_message` past the depth or per-root budget posts nothing. `interrupt` refuses a person's delivery. A delegation chain whose callee replies empty fails instead of stalling.
+- [x] `send_message` past the depth or per-root budget posts nothing. `interrupt` refuses a person's delivery. A delegation chain whose callee replies empty fails instead of stalling.
 - [ ] A cron workflow with a `bot` step parks without a run slot, resumes when the delivery completes, exposes `reply`, and fails at its deadline.
 - [ ] No MCP tool can change a bot's record, profile, computer or grants. The tool list is tested per session kind.
-- [ ] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
+- [x] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
+
+*(Open: criterion 2's browser directory comes with the computer in [Phase 23](23-computers.md); an integration test checks the workspace and home layer from inside both containers. Criterion 3 waits on spike S16 on real logins, since the tests resume modeled conversations with a fake CLI. Criterion 6 is tested in parts, the prompt envelope, the caller's input and the memory rule, but not as one bot-origin delivery writing a memory. Criterion 8's tests park, resume and time out a manual run, not a cron one. Criterion 9's bot tool list is pinned, but no test lists the tools of every session kind.)*
 
 ## Where it lives
 
