@@ -130,6 +130,18 @@ func (rx *runExec) lookBack(ctx context.Context, a *store.StepAwait) {
 	}
 }
 
+// loadFailed fails a waiting step whose state could not be read. A read
+// cut short by the end of the run's context (a cancel, or the daemon
+// stopping) is not the step's failure: the step stays waiting, and the
+// scheduler settles it as cancelled or leaves it for re-attach.
+func (rx *runExec) loadFailed(ctx context.Context, row *store.StepRun, what string, err error) (settled bool, due *time.Time) {
+	if ctx.Err() != nil {
+		return false, nil
+	}
+	rx.finishStep(ctx, row, store.StepFailed, nil, what+": "+err.Error())
+	return true, nil
+}
+
 // checkPause settles a waiting step whose condition holds. Otherwise it
 // returns when the step is next due: a wait's end or an approval's
 // deadline; nil means it waits for a decision only.
@@ -155,8 +167,7 @@ func (rx *runExec) checkPause(ctx context.Context, st *workflow.StepSpec) (settl
 	case workflow.KindApproval:
 		a, err := rx.e.d.Store.GetApproval(ctx, rx.run.ID, st.ID)
 		if err != nil {
-			rx.finishStep(ctx, row, store.StepFailed, nil, "load approval: "+err.Error())
-			return true, nil
+			return rx.loadFailed(ctx, row, "load approval", err)
 		}
 		if a.Decision == "" && st.Timeout != "" {
 			d, _ := time.ParseDuration(st.Timeout) // validated
@@ -170,8 +181,7 @@ func (rx *runExec) checkPause(ctx context.Context, st *workflow.StepSpec) (settl
 				a = b
 			} else if errors.Is(err, store.ErrConflict) {
 				if a, err = rx.e.d.Store.GetApproval(ctx, rx.run.ID, st.ID); err != nil {
-					rx.finishStep(ctx, row, store.StepFailed, nil, "load approval: "+err.Error())
-					return true, nil
+					return rx.loadFailed(ctx, row, "load approval", err)
 				}
 			} else {
 				rx.e.log.Error("expire approval", "run", rx.run.ID, "step", st.ID, "err", err)
