@@ -73,6 +73,7 @@ func init() {
 		})
 		skill, _ := fs.ReadFile(skills.FS, "icaro-workflows/SKILL.md")
 		a.Sessions.SetAssist(a.Assist.Attacher(srv), assist.Preamble(string(skill)))
+		a.SessionMCP[session.KindAssist] = srv
 		api.RegisterChats(a.API, chatsvc.New(a.Assist, a.Workflows.Events))
 		a.Add(a.Assist)
 		return nil

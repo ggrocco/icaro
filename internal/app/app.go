@@ -70,6 +70,10 @@ type App struct {
 	BotTurns *bots.Turns     // one headless CLI turn in a bot's container (ADR 0051)
 	BotInbox *bots.Inbox     // bots' threads, messages and deliveries (ADR 0052)
 	BotTools *bots.Tools     // bot sessions' MCP server: memory and bot tools (ADR 0052)
+	// SessionMCP is the MCP server each session kind is served, keyed by
+	// kind. The wirers record a server where they hand it to the session
+	// spine; a kind served none (a run session) is absent.
+	SessionMCP map[string]*mcp.Server
 	// Workflows holds the workflow engine and the collaborators earlier
 	// wirers provide to it (see internal/app/workflows.go).
 	Workflows WorkflowWiring
@@ -82,7 +86,7 @@ type App struct {
 // New builds the daemon from cfg: layout, store (migrated), secrets,
 // Docker client, service layer, API and background components.
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
-	a := &App{Cfg: cfg, Log: log, Layout: cfg.Layout()}
+	a := &App{Cfg: cfg, Log: log, Layout: cfg.Layout(), SessionMCP: map[string]*mcp.Server{}}
 	if err := a.Layout.Ensure(); err != nil {
 		return nil, err
 	}
