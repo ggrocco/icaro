@@ -8,6 +8,7 @@ import (
 	"icaro/internal/mcp"
 	"icaro/internal/memory"
 	"icaro/internal/service/memorysvc"
+	"icaro/internal/session"
 )
 
 // HostInstructions are sent to host CLIs that connect to /mcp.
@@ -30,8 +31,11 @@ func init() {
 		a.Add(a.Memory)
 		if a.Sessions != nil {
 			// Each agent session gets its own memory MCP socket, scoped to
-			// the session's identity (ADR 0004, ADR 0019).
+			// the session's identity (ADR 0004, ADR 0019); so does each
+			// attempt of an agent step.
 			a.Sessions.SetMemoryAttacher(a.Memory)
+			a.SessionMCP[session.KindAgent] = a.Memory.SessionServer()
+			a.SessionMCP[session.KindStep] = a.Memory.SessionServer()
 		}
 		return nil
 	})

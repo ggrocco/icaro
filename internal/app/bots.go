@@ -9,6 +9,7 @@ import (
 	"icaro/internal/mcp"
 	"icaro/internal/memory"
 	"icaro/internal/service/botsvc"
+	"icaro/internal/session"
 )
 
 func init() {
@@ -51,6 +52,7 @@ func init() {
 			}
 			a.BotTools = bots.NewTools(srv, a.BotInbox, a.Store, a.Sessions)
 			a.Sessions.SetBotAttacher(a.BotTools)
+			a.SessionMCP[session.KindBot] = srv
 		}
 		api.RegisterBots(a.API, botsvc.New(a.Bots, inbox))
 		for _, c := range BotChecks(context.Background(), a.Cfg, a.Store, a.Docker) {

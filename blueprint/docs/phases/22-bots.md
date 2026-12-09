@@ -99,13 +99,15 @@
 - [ ] A bot's conversation continues after its container idles out and restarts, and after a daemon restart.
 - [x] Ten messages sent while a turn runs are answered in one following turn, as one reply linked to all ten.
 - [x] Killing the daemon mid-turn leaves the delivery `interrupted`. It is not retried, and the next turn's prompt says how it ended.
-- [ ] A message from another bot is wrapped as untrusted in the prompt. A memory it leads to has `untrusted_input` and is not a pending handoff.
+- [x] A message from another bot is wrapped as untrusted in the prompt. A memory it leads to has `untrusted_input` and is not a pending handoff.
 - [x] `send_message` past the depth or per-root budget posts nothing. `interrupt` refuses a person's delivery. A delegation chain whose callee replies empty fails instead of stalling.
-- [ ] A cron workflow with a `bot` step parks without a run slot, resumes when the delivery completes, exposes `reply`, and fails at its deadline.
-- [ ] No MCP tool can change a bot's record, profile, computer or grants. The tool list is tested per session kind.
+- [x] A cron workflow with a `bot` step parks without a run slot, resumes when the delivery completes, exposes `reply`, and fails at its deadline.
+- [x] No MCP tool can change a bot's record, profile, computer or grants. The tool list is tested per session kind.
 - [x] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets.
 
-*(Open: criterion 2's browser directory comes with the computer in [Phase 23](23-computers.md); an integration test checks the workspace and home layer from inside both containers. Criterion 3 waits on spike S16 on real logins, since the tests resume modeled conversations with a fake CLI. Criterion 6 is tested in parts, the prompt envelope, the caller's input and the memory rule, but not as one bot-origin delivery writing a memory. Criterion 8's tests park, resume and time out a manual run, not a cron one. Criterion 9's bot tool list is pinned, but no test lists the tools of every session kind.)*
+*(Open: criterion 2's browser directory comes with the computer in [Phase 23](23-computers.md); an integration test checks the workspace and home layer from inside both containers. Criterion 3 waits on spike S16 on real logins, since the tests resume modeled conversations with a fake CLI.)*
+
+*(Done: criterion 6 follows one message end to end in `internal/bots`: alpha's `send_message` reaches beta's turn inside the envelope, text that tries to close it included, and the handoff beta writes from that turn over its MCP server is `untrusted_input`, not pending, and cannot be accepted; beta's next handoff for a person is pending. Criterion 8 runs in `internal/service` with the real scheduler, engine and bot inbox: two workflows fire on their cron while the engine has one run slot, both post, one resumes with the reply and hands it to an image step, and the other fails at its 300ms deadline and cancels its delivery. Criterion 9: the app records the MCP server each session kind is served (`App.SessionMCP`), a test pins every kind's tools and the host's `/mcp`, and the session spine's test checks that each kind is served its own server and a run session none.)*
 
 ## Where it lives
 

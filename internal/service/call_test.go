@@ -52,6 +52,12 @@ steps:
 // steps run end to end through the service's enqueue (ADR 0038).
 func callService(t *testing.T, depth, budget int, onStart func(*docker.FakeContainer) docker.Behavior) *Service {
 	t.Helper()
+	return engineService(t, depth, budget, onStart, nil)
+}
+
+// engineService is callService whose engine deps mod adjusts.
+func engineService(t *testing.T, depth, budget int, onStart func(*docker.FakeContainer) docker.Behavior, mod func(*engine.Deps)) *Service {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	st, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "t.db"))
@@ -68,9 +74,12 @@ func callService(t *testing.T, depth, budget int, onStart func(*docker.FakeConta
 	bus := events.New(ctx)
 	fake := docker.NewFake()
 	fake.OnStart = onStart
+	deps := engine.Deps{Store: st, Docker: fake, Events: bus, Calls: svc, Log: quiet}
+	if mod != nil {
+		mod(&deps)
+	}
 	e := engine.New(engine.Config{Concurrency: 4, MaxRuns: 1, StepTimeout: time.Minute, LogsDir: t.TempDir(), RunsDir: t.TempDir(),
-		RetryBase: time.Millisecond, PollInterval: 20 * time.Millisecond, Heartbeat: 20 * time.Millisecond},
-		engine.Deps{Store: st, Docker: fake, Events: bus, Calls: svc, Log: quiet})
+		RetryBase: time.Millisecond, PollInterval: 20 * time.Millisecond, Heartbeat: 20 * time.Millisecond}, deps)
 	svc.SetRunner(e)
 	svc.SetEvents(bus)
 	done := make(chan struct{})
