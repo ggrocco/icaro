@@ -60,8 +60,9 @@ func TestCreateAndRules(t *testing.T) {
 	}
 
 	off, _ := newManager(t)
-	if _, err := off.Create(ctx, "", CreateRequest{Name: "ops", Profile: "claude"}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "bots are off") {
-		t.Fatalf("with no listed profile, bots are off: %v", err)
+	if _, err := off.Create(ctx, "", CreateRequest{Name: "ops", Profile: "claude"}); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "bots are off") || !strings.Contains(err.Error(), "bots.profiles") {
+		t.Fatalf("with no listed profile, bots are off and the error names bots.profiles: %v", err)
 	}
 }
 

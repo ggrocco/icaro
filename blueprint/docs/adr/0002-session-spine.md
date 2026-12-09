@@ -1,6 +1,6 @@
 # ADR 0002 — The session is the core primitive
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [ADR 0051](0051-bots.md): a session of kind `bot` has no worktree facet. It is long-lived, one per bot (`sessions.bot_id`), and its home layer and workspace under `~/.icaro/bots/<id>` outlive the session row.
 
 ## Context
 

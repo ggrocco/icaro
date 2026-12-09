@@ -2,8 +2,10 @@
 
 A **bot** is a persistent agent: a name, standing instructions, and the profile it runs under ([ADR 0051](../blueprint/docs/adr/0051-bots.md)). Unlike a session, a bot is not tied to a git worktree. It keeps its own files, memory and conversations across days, and holds several conversations ("threads") at once ([ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)).
 
-> **Status: in progress ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
-> You can create bots and talk to them today, from the web UI's **Bots** page, the CLI, the API or a workflow's `bot` step. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. The desktop app tells you when a message of yours gets no answer. `icaro doctor` checks for bots come next.
+> **Status: built, not yet checked on real logins ([Phase 22](../blueprint/docs/phases/22-bots.md)).**
+> Bots are tested against modeled Claude Code and Codex event streams. Spikes S11 and S16, which run real subscription logins through a turn and through container and daemon restarts, must pass before bots are released ([feasibility gate](../blueprint/docs/02-decisions-risks.md#feasibility-gate)). A bot's own computer with a browser comes with [Phase 23](../blueprint/docs/phases/23-computers.md).
+>
+> You can create bots and talk to them today, from the web UI's **Bots** page, the CLI, the API or a workflow's `bot` step. Each bot runs in its own container with a kept home and workspace, answers in several threads at once, keeps its own memory and can ask other bots for help. The desktop app tells you when a message of yours gets no answer, and `icaro doctor` reports bots that cannot run.
 
 ## Turn bots on
 
@@ -171,3 +173,17 @@ icaro bot reset-login billing --yes
 ```
 
 `reset-login` stops the bot's container and removes the files the agent keeps its login in from the bot's home, so its next start uses the profile's login. Its transcripts and workspace stay.
+
+A home that is a copy (off Linux, with `sessions.home_mode: copy`, or after an overlay mount failed) does not see a new login of its profile at all. A layer keeps its form, so run `icaro bot reset-login` for each of the profile's bots after every `icaro login`.
+
+## Doctor checks
+
+`icaro doctor` reports three things about bots, each as a warning:
+
+| Check | Reports | Fix |
+|---|---|---|
+| `bot profiles` | A bot whose profile is not in `bots.profiles`. Its session refuses to start, so its messages fail. | Move the bot to a listed profile with `icaro bot edit NAME --profile P`, list its profile, or archive it. |
+| `bot logins` | A profile in `bots.profiles` that is not signed in and injects no key, or whose allowlist does not reach its provider. | `icaro login PROFILE`, or fix the profile's `egress`. |
+| `bot homes` | A bot home that fell back to a copy where overlays are expected (Linux in `auto` mode, or `sessions.home_mode: overlay`). Where copies are the norm, the check names them without a warning. | After each `icaro login PROFILE`, run `icaro bot reset-login NAME --yes`, and fix overlay support so new bots get an overlay. |
+
+Archived bots are left out. The checks that read bots are skipped while database migrations are pending.

@@ -31,7 +31,10 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"Agent step profile not ready":                     "agent steps",
 	"Memory distiller model unverified or unreachable": "memory distiller",
 	"A microVM profile on a host without a usable `/dev/kvm`, or `kata-runtime check` failing": "container runtimes",
-	"Vault entry with no grant": "vault grants",
+	"Vault entry with no grant":              "vault grants",
+	"A bot's profile not in `bots.profiles`": "bot profiles",
+	"Bot profile not ready":                  "bot logins",
+	"Bot home fell back to a copy":           "bot homes",
 	"An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses": "egress private hosts",
 }
 

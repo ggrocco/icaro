@@ -53,6 +53,9 @@ func init() {
 			a.Sessions.SetBotAttacher(a.BotTools)
 		}
 		api.RegisterBots(a.API, botsvc.New(a.Bots, inbox))
+		for _, c := range BotChecks(context.Background(), a.Cfg, a.Store, a.Docker) {
+			a.AddCheck(c)
+		}
 		return nil
 	})
 }

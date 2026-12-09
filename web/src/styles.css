@@ -1093,6 +1093,16 @@ h1 .badge {
   box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
+/* React Flow 13 keeps its styles in the xyflow cascade layer, which every
+   unlayered rule here outranks, so its hover and selected shadows and its
+   control buttons are restated after the rules that override them. */
+.graph .react-flow__node.selectable:hover {
+  box-shadow: var(--xy-node-boxshadow-hover);
+}
+.graph .react-flow__node.selectable.selected,
+.graph .react-flow__node.selectable:focus-visible {
+  box-shadow: var(--xy-node-boxshadow-selected);
+}
 .graph .react-flow__node.st-running {
   border-color: var(--run);
 }
@@ -1111,9 +1121,20 @@ h1 .badge {
   overflow: hidden;
 }
 .graph .react-flow__controls button {
+  width: 26px;
+  height: 26px;
   min-height: 0;
+  padding: 4px;
+  border: none;
+  border-bottom: 1px solid var(--xy-controls-button-border-color);
   border-radius: 0;
   box-shadow: none;
+  background: var(--xy-controls-button-background-color);
+  color: var(--xy-controls-button-color);
+}
+.graph .react-flow__controls button:hover {
+  background: var(--xy-controls-button-background-color-hover);
+  color: var(--xy-controls-button-color-hover);
 }
 .graph .react-flow__edge.animated path {
   stroke: var(--run);

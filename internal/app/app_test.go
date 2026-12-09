@@ -187,7 +187,7 @@ func TestNewWiresEveryArea(t *testing.T) {
 		t.Error("no handler")
 	}
 	names := strings.Join(checkNames(a.Checks()), ",")
-	for _, want := range []string{"docker", "database migrations", "master key", "memory socket path", "orphaned sessions", "pinned images", "preview proxy network", "vault grants"} {
+	for _, want := range []string{"docker", "database migrations", "master key", "memory socket path", "orphaned sessions", "pinned images", "preview proxy network", "vault grants", "bot profiles", "bot logins", "bot homes"} {
 		if !strings.Contains(names, want) {
 			t.Errorf("check %q missing from %s", want, names)
 		}
