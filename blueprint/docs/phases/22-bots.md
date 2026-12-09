@@ -75,12 +75,14 @@
   - Desktop-app notifications when a bot needs a person.
 
   *(Done: the CLI and the API came with the earlier slices; `icaro bot ls` answers to `list` too. `GET /api/v1/bot-deliveries` lists every bot's deliveries at once, each with its bot's name, filtered by status and by the origin kind of its message (`person`, `bot`, `workflow`); a thread filter is refused there. `GET /api/v1/bots` also returns `bots.profiles`. The web UI's **Bots** page lists the bots with a person's failed or interrupted messages above them, and creates one. A bot's page has its controls, its threads with **New thread** and **Close thread**, the conversation of one thread with a composer, and its last 50 deliveries with **Cancel** and **Retry**. A message from another bot or a workflow is set apart as untrusted input. Bots have no event stream, so the page polls a thread every 1.5 s while one of its deliveries is queued, starting, running or waiting. The desktop app's poll lists a person's failed and interrupted deliveries apart from its other queries, so a bot error never holds back run notifications, and a 503 (no session runtime) or 404 (an older daemon) means none. Each new one is a notification that opens its thread, and more than three at once are grouped, as runs are. Until Phases 23 and 24 add handoffs and approvals, a failed or interrupted message is what "needs a person". Delegated failures go back to the bot that asked, and a `bot` step's failure fails its run, which notifies already.)*
-- [ ] **Doctor checks:**
+- [x] **Doctor checks:**
   - a bot's profile is not listed;
   - a bot's profile is not signed in and injects no key;
   - a bot home has fallen back to a copy.
 
   Each one is mapped in the doctor coverage test, with a row in the [doctor checks](../03-security.md#icaro-doctor).
+
+  *(Done: `app.BotChecks` adds `bot profiles`, `bot logins` and `bot homes` to the offline doctor and to the daemon's checks, each a warning. `bot profiles` names the bots, archived ones aside, whose profile `bots.profiles` does not list. `bot logins` runs the agent steps' readiness test on each profile in `bots.profiles`: signed in or injecting a key, with an allowlist that reaches the provider; with no profile listed it reports bots off. `bot homes` names the bots whose home is a copy where overlays are expected (`sessions.home_mode: overlay`, or `auto` on Linux). A layer keeps its form, so such a home never sees a new `icaro login`, and the fix is `icaro bot reset-login` after each login. Where copies are the norm the check lists them without a warning. The checks that read bots skip while migrations are pending.)*
 - [ ] **Docs.**
   - A new `docs/bots.md`.
   - [Architecture §11](../01-architecture.md#11-bots-and-computers) and §4.
