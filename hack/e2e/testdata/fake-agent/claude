@@ -4,19 +4,90 @@
 # for real through the session's socket (icaro mcp --socket), and prints
 # a stream-json transcript like `claude -p --output-format stream-json`.
 # A prompt containing "run hello" asks to run the saved hello workflow
-# (approval-gated); anything else proposes a hello workflow.
+# (approval-gated); anything else proposes a hello workflow. The flags
+# tell the modes apart as icaro passes them (internal/creds): the
+# assistant streams partial messages, an agent step bypasses permission
+# prompts, and a bot turn does both.
 set -eu
 prompt=$(cat)
 sid=e2e-session
 step=
+partial=
+resume=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --session-id|--resume) sid=$2; shift ;;
+    --session-id) sid=$2; shift ;;
+    --resume) sid=$2; resume=1; shift ;;
     # The agent-step mode (ADR 0037) runs with no permission prompts.
     --permission-mode) step=1; shift ;;
+    --include-partial-messages) partial=1 ;;
   esac
   shift
 done
+
+mcp() {
+  printf '%s\n%s\n%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake-claude","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    "$1" | icaro mcp --socket /icaro/mcp.sock | tail -n 1
+}
+
+say() {
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$1\"}]}}"
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":90,"output_tokens":20}}'
+}
+
+if [ -n "$step" ] && [ -n "$partial" ]; then
+  # A bot turn (ADR 0051). Like a real CLI, it keeps the conversation in
+  # its home under the session id, so --resume finds it only while the
+  # bot's home layer is kept: across container restarts and daemon
+  # restarts. It answers from the whole conversation, and calls the bot
+  # tools for real over the bot's MCP socket, which names the turn from
+  # ICARO_TURN.
+  log="$HOME/.fake-claude/$sid.txt"
+  if [ -n "$resume" ] && [ ! -f "$log" ]; then
+    echo "No conversation found with session ID: $sid" >&2
+    exit 1
+  fi
+  mkdir -p "$HOME/.fake-claude"
+  printf '%s\n' "$prompt" >> "$log"
+  echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\"}"
+  case "$prompt" in
+    *"Remember the word "*)
+      say "Noted." ;;
+    *"Which word"*)
+      word=$(sed -n 's/.*Remember the word \([a-z]*\).*/\1/p' "$log" | head -n 1)
+      say "The word is ${word:-lost}." ;;
+    *"Ask beta"*)
+      out=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_message","arguments":{"bot":"beta","text":"How many invoices are open?"}}}')
+      case "$out" in
+        *'"isError":true'*) say "send_message failed." ;;
+        *) say "I asked beta." ;;
+      esac ;;
+    *"How many invoices are open?"*)
+      # Another bot's request arrives as untrusted data; what it leads to
+      # is noted from untrusted input.
+      wrapped=plain
+      case "$prompt" in *"<untrusted_data source=\"bot:"*) wrapped=wrapped ;; esac
+      out=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_write","arguments":{"kind":"handoff","title":"Invoices asked about"}}}')
+      memory=trusted
+      case "$out" in *'\"untrusted_input\": true'*) memory=untrusted ;; esac
+      say "Three invoices are open ($wrapped, memory $memory)." ;;
+    *"answered a message you sent it"*)
+      case "$prompt" in
+        *"Three invoices are open"*) say "Beta says three are open." ;;
+        *) say "Beta's answer was lost." ;;
+      esac ;;
+    *"Write your name"*)
+      echo "$sid" > /workspace/mine.txt
+      say "Written." ;;
+    *"List your workspace"*)
+      say "Workspace: $(ls /workspace | tr '\n' ' ')" ;;
+    *)
+      say "Hello from the fake bot." ;;
+  esac
+  exit 0
+fi
 
 if [ -n "$step" ]; then
   # An agent step: it works in /workspace, keeps a note in its own home
@@ -39,13 +110,6 @@ if [ -n "$step" ]; then
   echo '{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"input_tokens":200,"output_tokens":40}}'
   exit 0
 fi
-
-mcp() {
-  printf '%s\n%s\n%s\n' \
-    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake-claude","version":"1"}}}' \
-    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    "$1" | icaro mcp --socket /icaro/mcp.sock | tail -n 1
-}
 
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"mcp_servers\":[{\"name\":\"icaro\",\"status\":\"connected\"}]}"
 case "$prompt" in
