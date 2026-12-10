@@ -74,7 +74,7 @@ The `claude` allowlist leaves out `sentry.io`, Claude Code's error reporting: Se
 
 Agent CLIs authenticate from their own home directory, so each profile has a persistent home under `~/.icaro/home/<profile>` ([ADR 0005](../blueprint/docs/adr/0005-persistent-home-egress.md)):
 
-- `icaro login <profile>` runs the agent's login once, with the profile's **seed** home mounted read-write. It is the only command that writes to the seed.
+- `icaro login <profile>` runs the agent's login once, with the profile's **seed** home mounted read-write. It is the only command that writes to the seed. The login runs as the container user, so a daemon running as root first hands the seed to `1000:1000`.
 - Every session mounts the seed **read-only** and gets its own writable layer on top (a Docker overlay volume on Linux, a per-session copy elsewhere; `sessions.home_mode: auto | overlay | copy`). Concurrent sessions share the login and never corrupt each other's `~/.claude`.
 - A token an agent refreshes lands in that session's layer. Run `icaro login` again to refresh the seed. Because the seed is the lower layer of every running overlay session, the daemon refuses a login while sessions of the profile are queued, starting, or running on overlay homes, and names them; stop them first (`icaro session stop ID`), or pass `--force`. While the login runs, new sessions of the profile wait in `queued` and start when it ends; a login whose CLI never reports back (it crashed) stops holding the profile after 30 minutes. Only one login per profile runs at a time.
 - Your own `~/.claude`, `~/.codex`, `~/.ssh`, `~/.aws` and similar directories are never mounted.

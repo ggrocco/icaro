@@ -7,9 +7,10 @@
 # (approval-gated); anything else proposes a hello workflow. The flags
 # tell the modes apart as icaro passes them (internal/creds): the
 # assistant streams partial messages, an agent step bypasses permission
-# prompts, and a bot turn does both.
+# prompts, a bot turn does both, and `icaro login` passes none.
 set -eu
 prompt=$(cat)
+nargs=$#
 sid=e2e-session
 step=
 partial=
@@ -37,6 +38,18 @@ say() {
   echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":90,"output_tokens":20}}'
 }
 
+cred="$HOME/.claude/.credentials.json"
+
+if [ "$nargs" -eq 0 ]; then
+  # `icaro login`: the account named on stdin signs in, into the
+  # profile's seed.
+  account=$(printf '%s\n' "$prompt" | head -n 1 | tr -cd 'a-z0-9-')
+  mkdir -p "$HOME/.claude"
+  printf '{"account":"%s"}\n' "$account" > "$cred"
+  echo "Logged in as $account."
+  exit 0
+fi
+
 if [ -n "$step" ] && [ -n "$partial" ]; then
   # A bot turn (ADR 0051). Like a real CLI, it keeps the conversation in
   # its home under the session id, so --resume finds it only while the
@@ -44,6 +57,15 @@ if [ -n "$step" ] && [ -n "$partial" ]; then
   # restarts. It answers from the whole conversation, and calls the bot
   # tools for real over the bot's MCP socket, which names the turn from
   # ICARO_TURN.
+  if [ ! -f "$cred" ]; then
+    echo '{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Please run /login"}'
+    exit 1
+  fi
+  # Like a real CLI refreshing its token, a turn writes the login back,
+  # so the bot's layer keeps its own copy: a later `icaro login` reaches
+  # the bot only once `icaro bot reset-login` removes that copy.
+  login=$(cat "$cred")
+  printf '%s\n' "$login" > "$cred"
   log="$HOME/.fake-claude/$sid.txt"
   if [ -n "$resume" ] && [ ! -f "$log" ]; then
     echo "No conversation found with session ID: $sid" >&2
