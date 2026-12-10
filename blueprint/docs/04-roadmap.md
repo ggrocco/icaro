@@ -111,7 +111,7 @@ Open spikes:
 - S12: small local models (CPU tier and up) distilling assistant chats into memory within a time and quality budget ([ADR 0036](adr/0036-local-memory-distiller.md)). Not started.
 - S14: Kata Containers under Docker for microVM sessions ([ADR 0048](adr/0048-microvm-runtime.md)). Not started; it needs a host with KVM.
 - S15: Chrome on Xvfb under the container baseline on Kata, runsc and runc, driven only through a DevTools pipe over a `docker exec` bridge ([ADR 0053](adr/0053-computers.md)). Not started.
-- S16: agent CLIs resume a bot's conversation from a kept home layer across container restarts, upgrades and re-seeds ([ADR 0051](adr/0051-bots.md)). Not started; it needs real logins.
+- S16: agent CLIs resume a bot's conversation from a kept home layer across container restarts, upgrades and re-seeds ([ADR 0051](adr/0051-bots.md)). The harness is built ([`hack/spike-s16`](../../hack/spike-s16/main.go)) and runs in the e2e suite with a fake CLI; it has not run on real logins.
 - S17: protected vault entry on real login forms, and refusal of hostile ones ([ADR 0055](adr/0055-vault-sign-in.md)). Not started.
 
 S2 (home overlay, on Linux), S3 (MCP transport, [ADR 0019](adr/0019-memory-mcp-transport.md)) and S6 (heterogeneous compose, [ADR 0026](adr/0026-preview-port-discovery.md)) have passed.

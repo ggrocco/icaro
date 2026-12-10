@@ -35,6 +35,10 @@ func (m *Manager) BeginLogin(ctx context.Context, profile string, force bool) er
 		m.EndLogin(profile)
 		return err
 	}
+	// The login runs the agent CLI as the container user, which writes
+	// the login into the seed: a root daemon hands it the seed, as it
+	// does a session's paths.
+	m.chownForContainer(m.o.Homes.SeedDir(profile))
 	return nil
 }
 

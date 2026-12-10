@@ -678,6 +678,10 @@ func (m *Manager) icaroDir(id string) string { return filepath.Dir(MemorySocketP
 // daemonUID is the daemon's uid; tests stand in a root daemon with it.
 var daemonUID = os.Getuid
 
+// lchown changes a path's owner without following a link; tests record
+// it.
+var lchown = os.Lchown
+
 // chownForContainer hands session-owned host paths to the container user
 // when the daemon runs as root (a root daemon must not make the agent
 // root to write its own worktree). It is a no-op for a normal user daemon.
@@ -690,7 +694,7 @@ func (m *Manager) chownForContainer(paths ...string) {
 			if err == nil {
 				// Lchown never follows links, and this runs before the
 				// session container starts, so no agent can race it.
-				_ = os.Lchown(path, m.o.UID, m.o.GID) //nolint:gosec // see above
+				_ = lchown(path, m.o.UID, m.o.GID) //nolint:gosec // see above
 			}
 			return nil
 		})
