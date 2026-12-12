@@ -39,6 +39,9 @@ export default async function globalSetup() {
   );
   execFileSync(bin, ["init"], { env, stdio: "inherit" });
   execFileSync(bin, ["serve", "--background"], { env, stdio: "inherit" });
+  // The fake CLI answers only once the profile is signed in: its login
+  // reads the account name from stdin.
+  execFileSync(bin, ["login", "assistant-e2e"], { env, input: "e2e\n", stdio: ["pipe", "inherit", "inherit"] });
   const token = execFileSync(bin, ["token", "create", "--name", "e2e", "--scope", "write"], { env }).toString().trim();
   process.env.ICARO_E2E_TOKEN = token;
   const out = execFileSync(bin, ["ui", "--print"], { env }).toString();
