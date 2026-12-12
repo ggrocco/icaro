@@ -44,11 +44,13 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
 
 ## Deliverables
 
-- [ ] **Computer image.** `images/computer`, built, signed (cosign), with SBOM and provenance in the release workflow beside the agent images. A computer uses the digest pinned when it is created. The policy file disables the password manager, autofill, sync, extensions, the DevTools UI and printing, blocks the non-web schemes, and makes WebAuthn fail.
+- [ ] **Computer image.** `images/computer`, built, signed (cosign), with SBOM and provenance in the release workflow beside the agent images. A computer uses the digest pinned when it is created. The policy file disables the password manager, autofill, sync, extensions, the DevTools UI and printing, blocks the non-web schemes, and makes WebAuthn fail. *(Built: the image, its policy, the release and CI jobs, and `TestComputerImage`, which runs it under the baseline and checks the blocked schemes and the listening sockets. The DevTools UI is kept out by the `devtools:` block, as `DeveloperToolsAvailability` also refuses the daemon's `Target.createTarget`. Digest pinning comes with the lifecycle.)*
 - [ ] **Supervisor and bridge.**
   - `icaro computer-host`, under `tini`, starts Xvfb (`-nolisten tcp`), openbox, x11vnc (loopback, `-nosel`) and Chrome with the ADR 0053 flags, holds the DevTools pipe, and serves a `0600` Unix socket.
   - `icaro computer-bridge` relays length-prefixed frames over stdio.
   - Per-tab state (a clean URL, `fenced`) is saved and reopened after a crash.
+
+  *(Built: `internal/computer/host` and the hidden `computer-host` and `computer-bridge` commands. The supervisor restarts the display, window manager, VNC server and browser when they exit, and reports `Icaro.browserStarted` and `Icaro.browserExited`. Per-tab state comes with the browser tools.)*
 - [ ] **Computer profiles and lifecycle.**
   - `computers.max_active`, `computers.idle_timeout`, `computers.handoff_timeout` and `computers.profiles.<name>` (egress, runtime, resolution, shm_mb, limits).
   - The runtime defaults to Kata where its doctor check passes, else runsc where registered; runc only when set.
@@ -56,7 +58,7 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
   - Lazy start, idle stop and startup reconciliation.
   - `icaro bot computer reset <bot> --yes`.
 - [ ] **Files.** Downloads land in the bot's `downloads/` and are copied into `/workspace/downloads/` by a guarded copy. Uploads are staged from `/workspace`.
-- [ ] **CDP client.** `internal/computer/cdp`: framed JSON over the bridge, with only the methods ADR 0054 lists, and a fuzz target for its message decoder (`FuzzDecode`).
+- [x] **CDP client.** `internal/computer/cdp`: framed JSON over the bridge, with only the methods ADR 0054 lists, and a fuzz target for its message decoder (`FuzzDecode`).
 - [ ] **Browser tools** on the bot MCP socket, as listed in ADR 0054:
   - snapshots with revisioned references, caps, diffs, challenge detection and URL redaction;
   - trusted input with actionability and hit-test checks;

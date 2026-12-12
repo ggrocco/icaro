@@ -29,6 +29,10 @@ const DefaultAgentImage = "ghcr.io/ggrocco/icaro-agent-base:latest"
 // (ADR 0050), the default image of a profile with a desktop.
 const DefaultBrowserImage = "ghcr.io/ggrocco/icaro-agent-browser:latest"
 
+// DefaultComputerImage is the computer image (ADR 0053): the browser and
+// desktop that `icaro computer-host` supervises, and nothing else.
+const DefaultComputerImage = "ghcr.io/ggrocco/icaro-computer:latest"
+
 // Config is the daemon's configuration. The client's keys (daemon.url,
 // daemon.token) are in clientconfig.Settings.
 type Config struct {

@@ -112,11 +112,13 @@ computers:
 ### Chrome configuration
 
 A managed policy file in the image:
-- turns off Chrome's own password manager, autofill, sync, sign-in, extensions, the DevTools UI and printing;
-- blocks `file:`, `chrome:`, `chrome-extension:`, `devtools:` and `view-source:` URLs;
+- turns off Chrome's own password manager, autofill, sync, sign-in, extensions and printing;
+- blocks `file:`, `chrome:`, `chrome-extension:`, `devtools:` and `view-source:` URLs, which also keeps the DevTools UI from opening;
 - sets the download directory.
 
-Passkey and WebAuthn requests are made to fail, so a site falls back to a password the vault can hold. Ícaro does no fingerprint spoofing.
+The DevTools UI is kept out by the `devtools:` block, not by `DeveloperToolsAvailability`: that policy also refuses `Target.createTarget` over the DevTools pipe, which the daemon needs (found while building [Phase 23](../phases/23-computers.md)).
+
+Passkey and WebAuthn requests are made to fail, so a site falls back to a password the vault can hold: the computer has no USB, Bluetooth or platform authenticator, and the policy blocks the Web Bluetooth, USB and HID APIs and Chrome sign-in. Ícaro does no fingerprint spoofing.
 
 ### Files
 
