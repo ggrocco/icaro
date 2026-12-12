@@ -93,6 +93,18 @@ func (l Layout) Bots() string { return filepath.Join(l.Root, "bots") }
 // and downloads.
 func (l Layout) Bot(id string) string { return filepath.Join(l.Bots(), id) }
 
+// BotBrowser is the Chrome profile of a bot's computer (ADR 0053),
+// mounted only into the computer, never into the agent's container.
+func (l Layout) BotBrowser(id string) string { return filepath.Join(l.Bot(id), "browser") }
+
+// BotDownloads is where a bot's computer saves downloads; the daemon
+// copies finished ones into the bot's workspace.
+func (l Layout) BotDownloads(id string) string { return filepath.Join(l.Bot(id), "downloads") }
+
+// BotBrowserLog is a bot's browser log: one redacted JSON line per
+// browser tool call (ADR 0054).
+func (l Layout) BotBrowserLog(id string) string { return filepath.Join(l.Bot(id), "browser.log") }
+
 // Models holds local models the memory distiller runs (ADR 0036).
 func (l Layout) Models() string { return filepath.Join(l.Root, "models") }
 

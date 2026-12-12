@@ -54,11 +54,13 @@ This applies to **session desktops too**: ADR 0050's **Take control** becomes a 
 ### Takeover is a lease
 
 Only one person, or the agent, controls a computer at a time. A takeover is a lease in `computer_takeovers`, with these columns:
-- `id`, `bot_id`;
-- `requested_by`: the bot (with its delivery) or the person;
+- `id`, `computer_id` (the lease is the computer's, so a session desktop's works the same way);
+- `requested_by`: the bot, or the person who took control unasked;
+- `delivery_id` and `tab`: the delivery whose `browser_handoff` asked, and the tab it brought to the front;
 - `message`;
 - `actor`;
-- `started_at`, `ended_at`;
+- `status`: `requested` (waiting for a person), `active` or `ended`; at most one is open per computer;
+- `created_at`, `started_at`, `ended_at`;
 - `outcome`: `returned`, `cancelled` or `expired`.
 
 **Taking the lease.** The lease is taken with a compare-and-set, and is bound to the viewer connection that took it. While it is active:

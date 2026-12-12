@@ -24,13 +24,16 @@ type BotRow struct {
 	Description  string
 	Profile      string
 	Instructions string
-	Status       string
-	CreatedBy    string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Computer is the computer profile the bot's computer is built from
+	// (ADR 0053); empty: the bot has no computer.
+	Computer  string
+	Status    string
+	CreatedBy string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-const botCols = `id, name, display_name, description, profile, instructions, status, created_by, created_at, updated_at`
+const botCols = `id, name, display_name, description, profile, instructions, computer, status, created_by, created_at, updated_at`
 
 // CreateBot inserts a bot. A name that is taken is ErrConflict.
 func (s *Store) CreateBot(ctx context.Context, b *BotRow) error {
@@ -44,8 +47,8 @@ func (s *Store) CreateBot(ctx context.Context, b *BotRow) error {
 	b.CreatedAt, b.UpdatedAt = now, now
 	// A bot is created with its main thread (ADR 0052).
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO bots (`+botCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`),
-			b.ID, b.Name, b.DisplayName, b.Description, b.Profile, b.Instructions, b.Status, b.CreatedBy, ts(now), ts(now))
+		_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO bots (`+botCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`),
+			b.ID, b.Name, b.DisplayName, b.Description, b.Profile, b.Instructions, b.Computer, b.Status, b.CreatedBy, ts(now), ts(now))
 		if isUniqueViolation(err) {
 			return ErrConflict
 		}
@@ -78,12 +81,12 @@ func (s *Store) ListBots(ctx context.Context, all bool) ([]*BotRow, error) {
 }
 
 // UpdateBot writes a bot's editable fields (display name, description,
-// profile, instructions). An archived bot is read-only: updating one is
+// profile, instructions, computer profile). An archived bot is read-only: updating one is
 // ErrConflict, and a missing one ErrNotFound.
 func (s *Store) UpdateBot(ctx context.Context, b *BotRow) error {
 	now := Now()
-	res, err := s.exec(ctx, `UPDATE bots SET display_name = ?, description = ?, profile = ?, instructions = ?, updated_at = ?
-		WHERE id = ? AND status <> ?`, b.DisplayName, b.Description, b.Profile, b.Instructions, ts(now), b.ID, BotArchived)
+	res, err := s.exec(ctx, `UPDATE bots SET display_name = ?, description = ?, profile = ?, instructions = ?, computer = ?, updated_at = ?
+		WHERE id = ? AND status <> ?`, b.DisplayName, b.Description, b.Profile, b.Instructions, b.Computer, ts(now), b.ID, BotArchived)
 	if err != nil {
 		return err
 	}
@@ -159,6 +162,9 @@ func (s *Store) DeleteBot(ctx context.Context, id string) error {
 		if err := s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: deleteReason}, now); err != nil {
 			return err
 		}
+		if err := deleteComputers(ctx, s, tx, `owner_kind = ? AND owner_id = ?`, ComputerOwnerBot, id); err != nil {
+			return err
+		}
 		// Children first, as DeleteChat does, so both backends behave alike.
 		for _, q := range []string{`DELETE FROM bot_deliveries WHERE bot_id = ?`, `DELETE FROM bot_messages WHERE bot_id = ?`, `DELETE FROM bot_threads WHERE bot_id = ?`} {
 			if _, err := tx.ExecContext(ctx, s.rebind(q), id); err != nil {
@@ -174,24 +180,13 @@ func (s *Store) DeleteBot(ctx context.Context, id string) error {
 // bot does not exist, and ErrConflict when it exists in a status the
 // update excluded.
 func (s *Store) botChanged(ctx context.Context, res sql.Result, id string) error {
-	n, err := res.RowsAffected()
-	if err != nil || n > 0 {
-		return err
-	}
-	var one int
-	switch err := s.queryRow(ctx, `SELECT 1 FROM bots WHERE id = ?`, id).Scan(&one); {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNotFound
-	case err != nil:
-		return err
-	}
-	return ErrConflict
+	return s.changed(ctx, res, `SELECT 1 FROM bots WHERE id = ?`, id)
 }
 
 func scanBot(sc scanner) (*BotRow, error) {
 	var b BotRow
 	var created, updated string
-	if err := sc.Scan(&b.ID, &b.Name, &b.DisplayName, &b.Description, &b.Profile, &b.Instructions, &b.Status, &b.CreatedBy, &created, &updated); err != nil {
+	if err := sc.Scan(&b.ID, &b.Name, &b.DisplayName, &b.Description, &b.Profile, &b.Instructions, &b.Computer, &b.Status, &b.CreatedBy, &created, &updated); err != nil {
 		return nil, err
 	}
 	b.CreatedAt, b.UpdatedAt = parseTS(created), parseTS(updated)

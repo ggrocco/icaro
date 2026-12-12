@@ -53,6 +53,83 @@ type Config struct {
 	Update       UpdateConfig                 `yaml:"update"`
 	Vault        VaultConfig                  `yaml:"vault"`
 	Bots         BotsConfig                   `yaml:"bots"`
+	Computers    ComputersConfig              `yaml:"computers"`
+}
+
+// ComputersConfig tunes computers: a desktop and browser in their own
+// container, network and egress proxy, driven through the daemon's
+// browser tools (ADR 0053).
+type ComputersConfig struct {
+	// MaxActive caps computers running at once; a browser call over the
+	// cap waits for a slot.
+	MaxActive int `yaml:"max_active"`
+	// IdleTimeout stops a computer this long after its last use; its
+	// browser profile stays.
+	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	// HandoffTimeout ends a person's control lease after this long with no
+	// input (ADR 0056). A handoff nobody has taken waits, like an approval.
+	HandoffTimeout time.Duration `yaml:"handoff_timeout"`
+	// Profiles are the computer profiles a bot or an agent profile names.
+	Profiles map[string]ComputerProfile `yaml:"profiles"`
+}
+
+// ComputerProfile is one computer profile (ADR 0053).
+type ComputerProfile struct {
+	// Egress lists the hosts the browser reaches through the computer's
+	// proxy, in ParseComputerRule's grammar. Empty reaches no website;
+	// "*" (any public host) is written here explicitly, never implied.
+	Egress []string `yaml:"egress"`
+	// Runtime is the OCI runtime. Empty picks Kata where its doctor check
+	// passes, else runsc where Docker has it; runc only when set.
+	Runtime string `yaml:"runtime"`
+	// Resolution is the screen size, WIDTHxHEIGHT (default 1920x1080).
+	Resolution string `yaml:"resolution,omitempty"`
+	// ShmMB sizes /dev/shm, which Chrome needs to be large (default 2048).
+	ShmMB int `yaml:"shm_mb,omitempty"`
+	// Limits override the top-level limits for this profile's computers;
+	// a zero field keeps the top-level value.
+	Limits ComputerLimits `yaml:"limits"`
+}
+
+// ComputerLimits are a computer profile's resource ceilings.
+type ComputerLimits struct {
+	MemoryMB int64   `yaml:"memory_mb"`
+	CPUs     float64 `yaml:"cpus"`
+	Pids     int64   `yaml:"pids"`
+}
+
+// ComputerResolution is the profile's screen size, or the default.
+func (p ComputerProfile) ScreenResolution() string {
+	if p.Resolution == "" {
+		return DefaultDesktopResolution
+	}
+	return p.Resolution
+}
+
+// ShmBytes is the size of the profile's /dev/shm, or the default.
+func (p ComputerProfile) ShmBytes() int64 {
+	mb := DefaultDesktopShmMB
+	if p.ShmMB != 0 {
+		mb = p.ShmMB
+	}
+	return int64(mb) << 20
+}
+
+// ComputerLimits are the ceilings of a computer of the named profile:
+// the profile's own where it sets them, else the top-level limits.
+func (c *Config) ComputerLimits(profile string) Limits {
+	l := c.Limits
+	o := c.Computers.Profiles[profile].Limits
+	if o.MemoryMB > 0 {
+		l.MemoryMB = o.MemoryMB
+	}
+	if o.CPUs > 0 {
+		l.CPUs = o.CPUs
+	}
+	if o.Pids > 0 {
+		l.Pids = o.Pids
+	}
+	return l
 }
 
 // BotsConfig tunes bots (ADR 0051).
@@ -217,20 +294,56 @@ func validateDesktop(name string, d *DesktopConfig) []error {
 	if d == nil {
 		return nil
 	}
+	return validateScreen("profiles."+name+".desktop", d.Resolution, d.ShmMB)
+}
+
+// validateScreen checks a desktop's or a computer's resolution and
+// /dev/shm size under key; zero values take the defaults.
+func validateScreen(key, resolution string, shmMB int) []error {
 	var errs []error
-	if d.Resolution != "" {
-		m := resolutionRe.FindStringSubmatch(d.Resolution)
+	if resolution != "" {
+		m := resolutionRe.FindStringSubmatch(resolution)
 		w, h := 0, 0
 		if m != nil {
 			w, _ = strconv.Atoi(m[1])
 			h, _ = strconv.Atoi(m[2])
 		}
 		if m == nil || w < 640 || h < 480 || w > 7680 || h > 4320 {
-			errs = append(errs, fmt.Errorf("profiles.%s.desktop.resolution: %q must be WIDTHxHEIGHT, from 640x480 to 7680x4320", name, d.Resolution))
+			errs = append(errs, fmt.Errorf("%s.resolution: %q must be WIDTHxHEIGHT, from 640x480 to 7680x4320", key, resolution))
 		}
 	}
-	if d.ShmMB != 0 && (d.ShmMB < minDesktopShmMB || d.ShmMB > maxDesktopShmMB) {
-		errs = append(errs, fmt.Errorf("profiles.%s.desktop.shm_mb must be between %d and %d", name, minDesktopShmMB, maxDesktopShmMB))
+	if shmMB != 0 && (shmMB < minDesktopShmMB || shmMB > maxDesktopShmMB) {
+		errs = append(errs, fmt.Errorf("%s.shm_mb must be between %d and %d", key, minDesktopShmMB, maxDesktopShmMB))
+	}
+	return errs
+}
+
+// validateComputers checks computers.* (ADR 0053).
+func validateComputers(c ComputersConfig) []error {
+	var errs []error
+	if c.MaxActive < 1 {
+		errs = append(errs, errors.New("computers.max_active must be >= 1"))
+	}
+	for key, d := range map[string]time.Duration{"idle_timeout": c.IdleTimeout, "handoff_timeout": c.HandoffTimeout} {
+		if d <= 0 {
+			errs = append(errs, fmt.Errorf("computers.%s must be > 0", key))
+		}
+	}
+	for name, p := range c.Profiles {
+		key := "computers.profiles." + name
+		if !profileNameRe.MatchString(name) {
+			errs = append(errs, fmt.Errorf("computer profile name %q must match %s", name, profileNameRe))
+		}
+		// The computer's egress proxy reads entries with the same parser.
+		for _, h := range p.Egress {
+			if _, err := netguard.ParseComputerRule(h); err != nil {
+				errs = append(errs, fmt.Errorf("%s.egress: %w", key, err))
+			}
+		}
+		errs = append(errs, validateScreen(key, p.Resolution, p.ShmMB)...)
+		if l := p.Limits; l.MemoryMB < 0 || l.CPUs < 0 || l.Pids < 0 {
+			errs = append(errs, fmt.Errorf("%s.limits must not be negative (0 keeps the top-level limit)", key))
+		}
 	}
 	return errs
 }
@@ -456,6 +569,9 @@ func Defaults() map[string]any {
 		"bots.thread_idle_close":       "168h",
 		"bots.max_delegation_depth":    3,
 		"bots.max_deliveries_per_root": 32,
+		"computers.max_active":         2,
+		"computers.idle_timeout":       "15m",
+		"computers.handoff_timeout":    "30m",
 		"memory.distill.enabled":       true,
 		"memory.distill.model":         "auto",
 		"memory.distill.cpus":          2.0,
@@ -569,6 +685,9 @@ func (c *Config) Validate() error {
 		// ADR 0058).
 		for _, h := range p.Egress {
 			if _, err := netguard.ParseRule(h); err != nil {
+				if strings.TrimSpace(h) == netguard.AnyPublic {
+					err = fmt.Errorf("%q (any public host) is accepted only in computers.profiles", h)
+				}
 				errs = append(errs, fmt.Errorf("profiles.%s.egress: %w", name, err))
 			}
 		}
@@ -617,6 +736,7 @@ func (c *Config) Validate() error {
 		// A chain's first delivery counts, so 1 would let no bot delegate.
 		errs = append(errs, errors.New("bots.max_deliveries_per_root must be >= 2"))
 	}
+	errs = append(errs, validateComputers(c.Computers)...)
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {
 		prof, ok := c.Profiles[p]
