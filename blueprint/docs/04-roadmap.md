@@ -107,7 +107,7 @@ Open spikes:
 - S7: `.test` resolution with VPNs.
 - S8: manifests against the live APIs.
 - S9: Wails v3. The app is built; the clean-install run on a Mac is open.
-- S11: a headless chat turn on a subscription login, for the workflow assistant ([ADR 0035](adr/0035-workflow-assistant-chat.md)). Not started; it needs real logins.
+- S11: a headless chat turn on a subscription login, for the workflow assistant ([ADR 0035](adr/0035-workflow-assistant-chat.md)). The recorder is built ([`hack/spike-s11`](../../hack/spike-s11/main.go)) and runs in the e2e suite with a fake CLI; it has not run on real logins, and it does not cover the step mode Phase 16 needs.
 - S12: small local models (CPU tier and up) distilling assistant chats into memory within a time and quality budget ([ADR 0036](adr/0036-local-memory-distiller.md)). Not started.
 - S14: Kata Containers under Docker for microVM sessions ([ADR 0048](adr/0048-microvm-runtime.md)). Not started; it needs a host with KVM.
 - S15: Chrome on Xvfb under the container baseline on Kata, runsc and runc, driven only through a DevTools pipe over a `docker exec` bridge ([ADR 0053](adr/0053-computers.md)). Not started.

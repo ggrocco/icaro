@@ -144,4 +144,4 @@ Deleting a chat removes its container, workspace, rows and log.
 
 ## Before relying on it
 
-The assistant is built against stream formats modeled on the CLIs' documentation. Spike S11 in the [feasibility gate](../blueprint/docs/02-decisions-risks.md#feasibility-gate) records real streams from signed-in CLIs before release. Until then, a new CLI version may change a flag or an event: the chat then shows an error rather than a wrong answer. Whether driving a subscription CLI headless suits your plan is between you and the provider; Ícaro only runs the official CLI, unchanged, under your login.
+The assistant is built against stream formats modeled on the CLIs' documentation. Spike S11 in the [feasibility gate](../blueprint/docs/02-decisions-risks.md#feasibility-gate) records real streams from signed-in CLIs before release, with [`hack/spike-s11`](../hack/spike-s11/main.go). Until then, a new CLI version may change a flag or an event: the chat then shows an error rather than a wrong answer. Whether driving a subscription CLI headless suits your plan is between you and the provider; Ícaro only runs the official CLI, unchanged, under your login.

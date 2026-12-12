@@ -83,18 +83,23 @@ assistant:
   idle_timeout: 1m
 `)
 	env := append(os.Environ(), "ICARO_HOME="+home, "ICARO_PASSWORD=e2e-password", "ICARO_CONFIG=")
-	run := func(args ...string) string {
+	runIn := func(stdin string, args ...string) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // test binary
 		cmd.Env = env
+		cmd.Stdin = strings.NewReader(stdin)
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("icaro %s: %v\n%s", strings.Join(args, " "), err, out.String())
 		}
 		return out.String()
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		return runIn("", args...)
 	}
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(filepath.Join(home, "run", "icaro.pid")); err == nil {
@@ -112,6 +117,9 @@ assistant:
 
 	run("init")
 	run("serve", "--background")
+	// The fake CLI answers the assistant only once the profile is signed
+	// in.
+	runIn("e2e\n", "login", "claude")
 	chat := strings.TrimSpace(run("assist", "new", "--title", "e2e"))
 
 	// A proposal, made through the real MCP socket.
