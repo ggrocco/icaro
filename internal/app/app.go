@@ -17,6 +17,7 @@ import (
 	"icaro/internal/api"
 	"icaro/internal/assist"
 	"icaro/internal/bots"
+	"icaro/internal/computer"
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
@@ -29,6 +30,7 @@ import (
 	"icaro/internal/preview"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
+	"icaro/internal/service/botsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/vault"
@@ -70,6 +72,10 @@ type App struct {
 	BotTurns *bots.Turns     // one headless CLI turn in a bot's container (ADR 0051)
 	BotInbox *bots.Inbox     // bots' threads, messages and deliveries (ADR 0052)
 	BotTools *bots.Tools     // bot sessions' MCP server: memory and bot tools (ADR 0052)
+	// BotService is the bots' service layer, which the computers wirer
+	// hands the computer manager.
+	BotService *botsvc.Service
+	Computers  *computer.Manager // browser desktops for bots (ADR 0053)
 	// SessionMCP is the MCP server each session kind is served, keyed by
 	// kind. The wirers record a server where they hand it to the session
 	// spine; a kind served none (a run session) is absent.

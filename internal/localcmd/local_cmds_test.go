@@ -314,6 +314,14 @@ func TestEgressProxyCommandServesUntilCanceled(t *testing.T) {
 	if _, err := runCLICtx(ctx, "egress-proxy", "--listen", "127.0.0.1:0", "--allow", "api.anthropic.com, ,*.example.com,private:registry.lan:5000"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := runCLICtx(context.Background(), "egress-proxy", "--listen", "127.0.0.1:0", "--allow", "*"); err == nil || !strings.Contains(err.Error(), "must be a hostname") {
+		t.Fatalf("an agent profile's proxy refuses *: %v", err)
+	}
+	cctx, ccancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer ccancel()
+	if _, err := runCLICtx(cctx, "egress-proxy", "--computer", "--listen", "127.0.0.1:0", "--allow", "*,private:portal.lan:8443"); err != nil {
+		t.Fatalf("a computer's proxy takes *: %v", err)
+	}
 	if _, err := runCLICtx(context.Background(), "egress-proxy", "--listen", "256.0.0.1:99999"); err == nil {
 		t.Fatal("bad listen address accepted")
 	}

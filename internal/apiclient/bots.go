@@ -64,6 +64,22 @@ func (c *Client) ResetBotLogin(ctx context.Context, name string) (*BotLoginReset
 	return &out, c.doJSON(ctx, http.MethodPost, "/api/v1/bots/"+url.PathEscape(name)+"/reset-login", nil, &out)
 }
 
+// GetBotComputer returns a bot's computer (ADR 0053).
+func (c *Client) GetBotComputer(ctx context.Context, name string) (*BotComputer, error) {
+	var out BotComputer
+	return &out, c.doJSON(ctx, http.MethodGet, botPath(name, "computer"), nil, &out)
+}
+
+// StopBotComputer stops a bot's computer; its browser profile stays.
+func (c *Client) StopBotComputer(ctx context.Context, name string) error {
+	return c.doJSON(ctx, http.MethodPost, botPath(name, "computer", "stop"), nil, nil)
+}
+
+// ResetBotComputer stops a bot's computer and wipes its browser profile.
+func (c *Client) ResetBotComputer(ctx context.Context, name string) error {
+	return c.doJSON(ctx, http.MethodPost, botPath(name, "computer", "reset"), nil, nil)
+}
+
 // botPath is a bot's API path, with more segments appended escaped.
 func botPath(name string, more ...string) string {
 	p := "/api/v1/bots/" + url.PathEscape(name)

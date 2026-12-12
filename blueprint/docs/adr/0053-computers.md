@@ -82,7 +82,7 @@ computers:
    - its own egress proxy with the computer profile's allowlist.
 
    The proxy differs from an agent profile's in three ways:
-   - **Resolved-address guard.** It **resolves each name itself, refuses the host if any answer is in a blocked range, and dials the address it checked**. The blocked ranges are loopback, private, link-local and metadata, CGNAT, multicast, NAT64 and 6to4 to blocked IPv4, and ULA. This is the guard behind the integration executor's SSRF checks, moved into a shared package, so there is no rebinding window. Computers do not ship until the agent egress proxy has the same guard.
+   - **Resolved-address guard.** It **resolves each name itself, never dials an address in a blocked range, and dials the address it checked**. A name whose answers are all blocked is refused; one with both public and blocked answers is dialed only at its public addresses ([ADR 0057](0057-egress-address-guard.md)). The blocked ranges are loopback, private, link-local and metadata, CGNAT, multicast, NAT64 and 6to4 to blocked IPv4, and ULA. This is the guard behind the integration executor's SSRF checks, moved into a shared package, so there is no rebinding window. Computers do not ship until the agent egress proxy has the same guard.
    - **Ports.** Only 443, and 80 for plain HTTP, unless an entry names a port.
    - **The `*` entry** means any public host. It is accepted only in computer profiles.
 

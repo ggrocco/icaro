@@ -17,6 +17,7 @@ func init() { register("", newEgressProxyCmd) }
 // runs; users never call it directly.
 func newEgressProxyCmd(*cli.Options) *cobra.Command {
 	var listen, allow, injectListen, injectSocket string
+	var computer bool
 	cmd := &cobra.Command{
 		Use:    "egress-proxy",
 		Short:  "Run the egress allowlist proxy (internal)",
@@ -29,7 +30,11 @@ func newEgressProxyCmd(*cli.Options) *cobra.Command {
 				}
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-			p, err := egressproxy.New(hosts, log)
+			newProxy := egressproxy.New
+			if computer {
+				newProxy = egressproxy.NewComputer
+			}
+			p, err := newProxy(hosts, log)
 			if err != nil {
 				return err
 			}
@@ -43,5 +48,6 @@ func newEgressProxyCmd(*cli.Options) *cobra.Command {
 	cmd.Flags().StringVar(&allow, "allow", "", "comma-separated allowlist: [private:]host[:port], host being a name, *.domain or an IP address")
 	cmd.Flags().StringVar(&injectListen, "inject-listen", ":3129", "listen address of the credential injection relay")
 	cmd.Flags().StringVar(&injectSocket, "inject-socket", "", "daemon injection socket; enables the relay (ADR 0028)")
+	cmd.Flags().BoolVar(&computer, "computer", false, "a computer's proxy: the allowlist may also hold *, any public host (ADR 0053)")
 	return cmd
 }

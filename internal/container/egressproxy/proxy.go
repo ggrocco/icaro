@@ -66,6 +66,21 @@ func New(allow []string, log *slog.Logger) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	return build(rules, log), nil
+}
+
+// NewComputer returns the proxy of a computer (ADR 0053): its allowlist
+// may also hold "*", any public host, which the address guard still
+// checks (netguard.ParseComputerAllowlist).
+func NewComputer(allow []string, log *slog.Logger) (*Proxy, error) {
+	rules, err := netguard.ParseComputerAllowlist(allow)
+	if err != nil {
+		return nil, err
+	}
+	return build(rules, log), nil
+}
+
+func build(rules netguard.Allowlist, log *slog.Logger) *Proxy {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -81,7 +96,7 @@ func New(allow []string, log *slog.Logger) (*Proxy, error) {
 		IdleConnTimeout:       60 * time.Second,
 		ResponseHeaderTimeout: 120 * time.Second,
 	}
-	return p, nil
+	return p
 }
 
 // dialUpstream connects to addr if the allowlist allows it, defaultPort

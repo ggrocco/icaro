@@ -119,6 +119,13 @@ const (
 	BotArchived = "archived"
 )
 
+// Computer statuses (BotComputer.Status, ADR 0053).
+const (
+	ComputerStopped  = "stopped"
+	ComputerStarting = "starting"
+	ComputerRunning  = "running"
+)
+
 // Bot delivery statuses (BotDelivery.Status), thread values and message
 // roles (ADR 0052).
 const (

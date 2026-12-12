@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"icaro/internal/bots"
+	"icaro/internal/computer"
 	"icaro/internal/config"
 	"icaro/internal/service"
 	"icaro/internal/store"
@@ -177,6 +178,106 @@ func TestInbox(t *testing.T) {
 	} {
 		if err := call(); !errors.As(err, &un) {
 			t.Errorf("%s without an inbox: %v", name, err)
+		}
+	}
+}
+
+// fakeComputers answers like computer.Manager.
+type fakeComputers struct {
+	get, stop error
+	stopped   []string
+	reset     []string
+}
+
+func (f *fakeComputers) Get(_ context.Context, o computer.Owner) (*computer.Computer, error) {
+	if f.get != nil {
+		return nil, f.get
+	}
+	return &computer.Computer{OwnerKind: o.Kind, OwnerID: o.ID, Profile: "web", Status: store.ComputerStopped}, nil
+}
+
+func (f *fakeComputers) StopBot(_ context.Context, id string) error {
+	f.stopped = append(f.stopped, id)
+	return f.stop
+}
+
+func (f *fakeComputers) Stop(ctx context.Context, o computer.Owner) error {
+	return f.StopBot(ctx, o.ID)
+}
+
+func (f *fakeComputers) ResetBot(_ context.Context, id string) error {
+	f.reset = append(f.reset, id)
+	return f.stop
+}
+
+func TestComputers(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m := bots.New(db, []string{"claude"})
+	s := New(m, nil)
+	if got := s.ComputerProfiles(); got == nil || len(got) != 0 {
+		t.Fatalf("no computer profiles is an empty list: %v", got)
+	}
+	fc := &fakeComputers{}
+	m.SetComputers(fc, []string{"web"})
+	if got := s.ComputerProfiles(); len(got) != 1 || got[0] != "web" {
+		t.Fatalf("computer profiles %v", got)
+	}
+	scout, err := s.Create(ctx, "", CreateRequest{Name: "scout", Profile: "claude", Computer: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, "", CreateRequest{Name: "plain", Profile: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	var br *service.BadRequest
+	var un *service.Unavailable
+	// A daemon without computers says so.
+	if _, err := s.Computer(ctx, "scout"); !errors.As(err, &un) {
+		t.Fatalf("no computers: %v", err)
+	}
+	s.SetComputers(fc)
+	if c, err := s.Computer(ctx, "scout"); err != nil || c.OwnerID != scout.ID || c.Status != store.ComputerStopped {
+		t.Fatalf("computer %+v %v", c, err)
+	}
+	if _, err := s.Computer(ctx, "plain"); !errors.As(err, &br) {
+		t.Fatalf("a bot without a computer: %v", err)
+	}
+	if _, err := s.Computer(ctx, "nope"); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("missing bot: %v", err)
+	}
+	if err := s.StopComputer(ctx, "scout"); err != nil || len(fc.stopped) != 1 {
+		t.Fatalf("stop %v %v", fc.stopped, err)
+	}
+	if err := s.StopComputer(ctx, "plain"); !errors.As(err, &br) {
+		t.Fatalf("stop without a computer: %v", err)
+	}
+	if err := s.ResetComputer(ctx, "scout"); err != nil || len(fc.reset) != 1 {
+		t.Fatalf("reset %v %v", fc.reset, err)
+	}
+	if err := s.ResetComputer(ctx, "plain"); !errors.As(err, &br) {
+		t.Fatalf("reset without a computer: %v", err)
+	}
+	for _, c := range []struct {
+		err  error
+		want func(error) bool
+	}{
+		{computer.ErrNotFound, func(e error) bool { return errors.Is(e, service.ErrNotFound) }},
+		{computer.ErrNoComputer, func(e error) bool { return errors.As(e, &br) }},
+		{computer.ErrUnavailable, func(e error) bool { return errors.As(e, &un) }},
+		{computer.ErrNoSlot, func(e error) bool { return errors.As(e, &un) }},
+		{errors.New("docker down"), func(e error) bool { return e != nil && e.Error() == "docker down" }},
+	} {
+		fc.get = c.err
+		if _, err := s.Computer(ctx, "scout"); !c.want(err) {
+			t.Fatalf("%v mapped to %v", c.err, err)
 		}
 	}
 }

@@ -161,6 +161,36 @@ A bot answers in **turns**: one run of the agent CLI in the bot's container, con
 
 When the daemon restarts, it re-attaches to each running bot container and stops one it cannot use, keeping its home and workspace. A bot container that dies is stopped in the same way and starts again with the bot's next turn.
 
+## A bot's computer
+
+A bot can have its own **computer**: a desktop and browser in a container of its own, apart from its agent's container ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). The bot drives it with browser tools ([ADR 0054](../blueprint/docs/adr/0054-browser-tools.md)). Give a bot a computer by naming a computer profile:
+
+```yaml
+computers:
+  max_active: 2       # computers running at once
+  idle_timeout: 15m   # stop after this long unused; the browser profile stays
+  profiles:
+    web:
+      egress: ["*"]   # any public host; an empty list reaches no website
+      resolution: 1280x800
+      limits: {memory_mb: 3072}
+```
+
+```sh
+icaro bot create scout --profile claude --computer web
+icaro bot edit billing --computer web    # --computer "" removes it
+icaro bot computer show billing
+icaro bot computer stop billing          # the browser profile stays
+icaro bot computer reset billing --yes   # also wipes its cookies, storage and sign-ins
+```
+
+- **Network.** Each computer has its own internal network and egress proxy, and reaches nothing else: not its bot's agent container, other computers, previews, the daemon, loopback, the LAN or the cloud metadata address. The proxy allows the hosts in the profile's `egress` list on ports 443 and 80, or on the port an entry names. `*` allows any public host and is never implied. A LAN host needs its own `private:host[:port]` entry. A name that resolves to both public and blocked addresses is dialed only at its public ones.
+- **Runtime.** A profile's `runtime` is used as set. Unset, it is Kata Containers where `/dev/kvm` and `kata-runtime check` work, else gVisor (`runsc`) where Docker has it, else, on macOS, plain `runc` inside Docker Desktop's VM. On any other host a computer does not start until its profile names a runtime; `runtime: runc` accepts the weaker boundary of a plain container.
+- **Lifecycle.** A computer starts on first use and stops after `computers.idle_timeout` unused. At most `computers.max_active` run at once; a start over the cap waits up to a minute for one to stop, then fails. On its first start a computer pins the image `computers.image` resolves to, and keeps it until a reset. Pausing, archiving or deleting the bot, or changing its computer profile, stops its computer. After a daemon restart, a computer still running under its bot's current profile is kept; any other is stopped.
+- **Files.** The browser profile, with the sites the bot is signed in to, is kept in `~/.icaro/bots/<id>/browser`, and downloads in `~/.icaro/bots/<id>/downloads`. Neither is mounted into the agent's container, and two bots share no cookies or sign-ins.
+
+The API is `GET /api/v1/bots/{name}/computer` (`read` scope) and `POST /api/v1/bots/{name}/computer/stop` and `/computer/reset` (`write`). Listing the bots also returns the computer profiles they may name.
+
 ## Logins
 
 A bot uses the login of its profile: `icaro login PROFILE` signs it in, as for sessions. While the login runs, the profile's bots wait queued. With overlay homes (Linux), a running bot's home sits over the seed the login rewrites, so the login refuses to run while one does; stop the bot's session first (`icaro session stop ID`), or pass `--force`.

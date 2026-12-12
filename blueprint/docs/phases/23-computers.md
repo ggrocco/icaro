@@ -44,19 +44,21 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
 
 ## Deliverables
 
-- [ ] **Computer image.** `images/computer`, built, signed (cosign), with SBOM and provenance in the release workflow beside the agent images. A computer uses the digest pinned when it is created. The policy file disables the password manager, autofill, sync, extensions, the DevTools UI and printing, blocks the non-web schemes, and makes WebAuthn fail. *(Built: the image, its policy, the release and CI jobs, and `TestComputerImage`, which runs it under the baseline and checks the blocked schemes and the listening sockets. The DevTools UI is kept out by the `devtools:` block, as `DeveloperToolsAvailability` also refuses the daemon's `Target.createTarget`. Digest pinning comes with the lifecycle.)*
+- [x] **Computer image.** `images/computer`, built, signed (cosign), with SBOM and provenance in the release workflow beside the agent images. A computer uses the digest pinned when it is created. The policy file disables the password manager, autofill, sync, extensions, the DevTools UI and printing, blocks the non-web schemes, and makes WebAuthn fail. *(Built: the image, its policy, the release and CI jobs, and `TestComputerImage`, which runs it under the baseline and checks the blocked schemes and the listening sockets. The DevTools UI is kept out by the `devtools:` block, as `DeveloperToolsAvailability` also refuses the daemon's `Target.createTarget`. A computer pins the digest `computers.image` resolves to at its first start, and keeps it until a reset.)*
 - [ ] **Supervisor and bridge.**
   - `icaro computer-host`, under `tini`, starts Xvfb (`-nolisten tcp`), openbox, x11vnc (loopback, `-nosel`) and Chrome with the ADR 0053 flags, holds the DevTools pipe, and serves a `0600` Unix socket.
   - `icaro computer-bridge` relays length-prefixed frames over stdio.
   - Per-tab state (a clean URL, `fenced`) is saved and reopened after a crash.
 
   *(Built: `internal/computer/host` and the hidden `computer-host` and `computer-bridge` commands. The supervisor restarts the display, window manager, VNC server and browser when they exit, and reports `Icaro.browserStarted` and `Icaro.browserExited`. Per-tab state comes with the browser tools.)*
-- [ ] **Computer profiles and lifecycle.**
+- [x] **Computer profiles and lifecycle.**
   - `computers.max_active`, `computers.idle_timeout`, `computers.handoff_timeout` and `computers.profiles.<name>` (egress, runtime, resolution, shm_mb, limits).
   - The runtime defaults to Kata where its doctor check passes, else runsc where registered; runc only when set.
   - A per-bot internal network and egress proxy with the address guard and the port policy. `*` is accepted in computer profiles only; `private:` entries are explicit.
   - Lazy start, idle stop and startup reconciliation.
   - `icaro bot computer reset <bot> --yes`.
+
+  *(Built: `internal/computer` (the manager: one loop owns starts, stops, the cap with its one-minute wait for a slot, idle stops and reconciliation), `container.DockerComputers` (the network, the proxy in `egress-proxy --computer` mode and the computer container, swept by label), `--computer` on `icaro bot create` and `edit`, and `icaro bot computer show`, `stop` and `reset`. Until Docker answers, the manager settles only stopped computers and leaves running ones to reconciliation, so pausing a bot never waits on Docker. On macOS, whose Docker Desktop has neither Kata nor runsc, runc is the default, as ADR 0053 says. The browser tools are the first callers of the lazy start.)*
 - [ ] **Files.** Downloads land in the bot's `downloads/` and are copied into `/workspace/downloads/` by a guarded copy. Uploads are staged from `/workspace`.
 - [x] **CDP client.** `internal/computer/cdp`: framed JSON over the bridge, with only the methods ADR 0054 lists, and a fuzz target for its message decoder (`FuzzDecode`).
 - [ ] **Browser tools** on the bot MCP socket, as listed in ADR 0054:

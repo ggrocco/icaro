@@ -26,7 +26,7 @@ func newBotCmd(opts *Options) *cobra.Command {
 		botMoveCmd(opts, apiclient.BotPause, "Stop a bot claiming work; running turns finish and its queue is kept"),
 		botMoveCmd(opts, apiclient.BotResume, "Let a paused bot claim work again"),
 		botMoveCmd(opts, apiclient.BotArchive, "Stop a bot and its container for good and make it read-only; its history is kept"),
-		botRmCmd(opts), botResetLoginCmd(opts))
+		botRmCmd(opts), botResetLoginCmd(opts), botComputerCmd(opts))
 	cmd.AddCommand(botInboxCmds(opts)...)
 	return cmd
 }
@@ -51,7 +51,7 @@ func botCreateCmd(opts *Options) *cobra.Command {
 	var req apiclient.CreateBotRequest
 	var file string
 	create := &cobra.Command{
-		Use:   "create NAME --profile P [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
+		Use:   "create NAME --profile P [--computer C] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
 		Short: "Create a bot under a profile listed in bots.profiles",
 		Example: "  icaro bot create billing --profile claude --display-name Billing \\\n" +
 			"    --description \"Downloads vendor invoices\" --instructions-file billing.md",
@@ -79,6 +79,7 @@ func botCreateCmd(opts *Options) *cobra.Command {
 	}
 	f := create.Flags()
 	f.StringVar(&req.Profile, "profile", "", "profile the bot runs under (one of bots.profiles)")
+	f.StringVar(&req.Computer, "computer", "", "computer profile of the bot's own browser (one of computers.profiles)")
 	f.StringVar(&req.DisplayName, "display-name", "", "name shown in the UI")
 	f.StringVar(&req.Description, "description", "", "one line other bots and people see")
 	f.StringVar(&req.Instructions, "instructions", "", "standing instructions")
@@ -137,8 +138,8 @@ func botShowCmd(opts *Options) *cobra.Command {
 				return PrintJSON(cmd.OutOrStdout(), b)
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "name:         %s\nid:           %s\nstatus:       %s\nprofile:      %s\ndisplay name: %s\ndescription:  %s\ncreated:      %s by %s\nupdated:      %s\n",
-				b.Name, b.ID, b.Status, b.Profile, orDash(b.DisplayName), orDash(b.Description),
+			fmt.Fprintf(out, "name:         %s\nid:           %s\nstatus:       %s\nprofile:      %s\ncomputer:     %s\ndisplay name: %s\ndescription:  %s\ncreated:      %s by %s\nupdated:      %s\n",
+				b.Name, b.ID, b.Status, b.Profile, orDash(b.Computer), orDash(b.DisplayName), orDash(b.Description),
 				b.CreatedAt.Local().Format("2006-01-02 15:04"), orDash(b.CreatedBy), b.UpdatedAt.Local().Format("2006-01-02 15:04"))
 			if b.Instructions != "" {
 				fmt.Fprintf(out, "\ninstructions:\n%s\n", b.Instructions)
@@ -151,17 +152,18 @@ func botShowCmd(opts *Options) *cobra.Command {
 }
 
 func botEditCmd(opts *Options) *cobra.Command {
-	var displayName, description, profile, text, file string
+	var displayName, description, profile, computer, text, file string
 	edit := &cobra.Command{
-		Use:   "edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
-		Short: "Change a bot's profile, display name, description or instructions (its name never changes)",
-		Long: "Change a bot's profile, display name, description or instructions. Its name never changes.\n" +
-			"A new profile stops the bot's container at once, ending a running turn; new instructions apply\n" +
-			"at the container's next start.",
+		Use:   "edit NAME [--profile P] [--computer C] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE]",
+		Short: "Change a bot's profile, computer, display name, description or instructions (its name never changes)",
+		Long: "Change a bot's profile, computer, display name, description or instructions. Its name never changes.\n" +
+			"A new profile stops the bot's container at once, ending a running turn, and a new computer profile\n" +
+			"(--computer \"\" removes it) stops its computer; new instructions apply at the container's next start.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var req apiclient.UpdateBotRequest
-			for flag, dst := range map[string]**string{"display-name": &req.DisplayName, "description": &req.Description, "profile": &req.Profile} {
+			for flag, dst := range map[string]**string{"display-name": &req.DisplayName, "description": &req.Description, "profile": &req.Profile,
+				"computer": &req.Computer} {
 				if cmd.Flags().Changed(flag) {
 					v, _ := cmd.Flags().GetString(flag)
 					*dst = &v
@@ -175,7 +177,7 @@ func botEditCmd(opts *Options) *cobra.Command {
 				req.Instructions = &instr
 			}
 			if req == (apiclient.UpdateBotRequest{}) {
-				return errors.New("nothing to change; give at least one of --profile, --display-name, --description, --instructions, --instructions-file")
+				return errors.New("nothing to change; give at least one of --profile, --computer, --display-name, --description, --instructions, --instructions-file")
 			}
 			c, err := opts.Client(cmd.Context())
 			if err != nil {
@@ -191,6 +193,7 @@ func botEditCmd(opts *Options) *cobra.Command {
 	}
 	f := edit.Flags()
 	f.StringVar(&profile, "profile", "", "profile the bot runs under (one of bots.profiles)")
+	f.StringVar(&computer, "computer", "", "computer profile of the bot's own browser (one of computers.profiles; \"\" removes it)")
 	f.StringVar(&displayName, "display-name", "", "name shown in the UI")
 	f.StringVar(&description, "description", "", "one line other bots and people see")
 	f.StringVar(&text, "instructions", "", "standing instructions (replaces them)")
@@ -280,6 +283,108 @@ func botResetLoginCmd(opts *Options) *cobra.Command {
 			for _, f := range r.Changed {
 				fmt.Fprintf(out, "  %s\n", f)
 			}
+			return nil
+		},
+	}
+	reset.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return reset
+}
+
+// botComputerCmd groups the commands on a bot's computer (ADR 0053).
+func botComputerCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "computer",
+		Short: "Show, stop or reset a bot's computer: its own desktop and browser",
+		Long: "A bot with a computer profile (--computer) has its own computer: a desktop and browser in a separate\n" +
+			"container, network and egress proxy, which it drives only through the daemon's browser tools. It\n" +
+			"starts on first use and stops after computers.idle_timeout; its browser profile, with the sites it\n" +
+			"is signed in to, is kept until a reset.",
+	}
+	cmd.AddCommand(botComputerShowCmd(opts), botComputerStopCmd(opts), botComputerResetCmd(opts))
+	return cmd
+}
+
+func botComputerShowCmd(opts *Options) *cobra.Command {
+	var asJSON bool
+	show := &cobra.Command{
+		Use:   "show NAME",
+		Short: "Show a bot's computer",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			comp, err := c.GetBotComputer(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return PrintJSON(cmd.OutOrStdout(), comp)
+			}
+			printBotComputer(cmd.OutOrStdout(), comp)
+			return nil
+		},
+	}
+	show.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return show
+}
+
+// printBotComputer prints a bot's computer for people.
+func printBotComputer(out io.Writer, comp *apiclient.BotComputer) {
+	used := "-"
+	if comp.LastUsedAt != nil {
+		used = comp.LastUsedAt.Local().Format("2006-01-02 15:04")
+	}
+	fmt.Fprintf(out, "profile:   %s\nstatus:    %s\nruntime:   %s\nimage:     %s\nlast used: %s\n",
+		comp.Profile, comp.Status, orDash(comp.Runtime), orDash(comp.Image), used)
+	if comp.Error != "" {
+		fmt.Fprintf(out, "last start failed: %s\n", comp.Error)
+	}
+}
+
+func botComputerStopCmd(opts *Options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop NAME",
+		Short: "Stop a bot's computer; its browser profile stays, and the next browser call starts it again",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if err := c.StopBotComputer(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "stopped the computer of bot %s\n", args[0])
+			return nil
+		},
+	}
+}
+
+func botComputerResetCmd(opts *Options) *cobra.Command {
+	var yes bool
+	reset := &cobra.Command{
+		Use:   "reset NAME",
+		Short: "Stop a bot's computer and wipe its browser profile: cookies, storage and signed-in sessions",
+		Long: "Stop a bot's computer and wipe its browser profile: cookies, local storage and every site it is\n" +
+			"signed in to. Its downloads stay. The next start uses the current computer image.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yes {
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Stop the computer of bot "+args[0]+" and wipe its browser profile?")
+				if err != nil || !ok {
+					return err
+				}
+			}
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if err := c.ResetBotComputer(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "reset the computer of bot %s\n", args[0])
 			return nil
 		},
 	}

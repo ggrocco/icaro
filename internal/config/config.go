@@ -73,6 +73,9 @@ type ComputersConfig struct {
 	// HandoffTimeout ends a person's control lease after this long with no
 	// input (ADR 0056). A handoff nobody has taken waits, like an approval.
 	HandoffTimeout time.Duration `yaml:"handoff_timeout"`
+	// Image is the computer image. A computer pins the digest it resolves
+	// to when it first starts, and keeps it until it is reset.
+	Image string `yaml:"image"`
 	// Profiles are the computer profiles a bot or an agent profile names.
 	Profiles map[string]ComputerProfile `yaml:"profiles"`
 }
@@ -102,7 +105,7 @@ type ComputerLimits struct {
 	Pids     int64   `yaml:"pids"`
 }
 
-// ComputerResolution is the profile's screen size, or the default.
+// ScreenResolution is the profile's screen size, or the default.
 func (p ComputerProfile) ScreenResolution() string {
 	if p.Resolution == "" {
 		return DefaultDesktopResolution
@@ -327,6 +330,9 @@ func validateComputers(c ComputersConfig) []error {
 	var errs []error
 	if c.MaxActive < 1 {
 		errs = append(errs, errors.New("computers.max_active must be >= 1"))
+	}
+	if strings.TrimSpace(c.Image) == "" {
+		errs = append(errs, errors.New("computers.image must name an image"))
 	}
 	for key, d := range map[string]time.Duration{"idle_timeout": c.IdleTimeout, "handoff_timeout": c.HandoffTimeout} {
 		if d <= 0 {
@@ -576,6 +582,7 @@ func Defaults() map[string]any {
 		"computers.max_active":         2,
 		"computers.idle_timeout":       "15m",
 		"computers.handoff_timeout":    "30m",
+		"computers.image":              DefaultComputerImage,
 		"memory.distill.enabled":       true,
 		"memory.distill.model":         "auto",
 		"memory.distill.cpus":          2.0,

@@ -11,6 +11,7 @@ type Bot struct {
 	Description  string    `json:"description,omitempty"`
 	Profile      string    `json:"profile"`
 	Instructions string    `json:"instructions,omitempty"`
+	Computer     string    `json:"computer,omitempty"`
 	Status       string    `json:"status"`
 	CreatedBy    string    `json:"created_by,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -25,6 +26,7 @@ type CreateBotRequest struct {
 	Description  string `json:"description,omitempty"`
 	Profile      string `json:"profile"`
 	Instructions string `json:"instructions,omitempty"`
+	Computer     string `json:"computer,omitempty"`
 }
 
 // UpdateBotRequest changes a bot's editable fields; a nil field is left as
@@ -35,6 +37,24 @@ type UpdateBotRequest struct {
 	Description  *string `json:"description,omitempty"`
 	Profile      *string `json:"profile,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
+	// Computer names a computer profile; "" removes the bot's computer.
+	Computer *string `json:"computer,omitempty"`
+}
+
+// BotComputer is a bot's computer (ADR 0053).
+// It mirrors the JSON of computer.Computer.
+type BotComputer struct {
+	ID         string     `json:"id"`
+	OwnerKind  string     `json:"owner_kind"`
+	OwnerID    string     `json:"owner_id"`
+	Profile    string     `json:"profile"`
+	Status     string     `json:"status"`
+	Runtime    string     `json:"runtime,omitempty"`
+	Image      string     `json:"image,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // BotLoginReset is what a login reset changed in a bot's home layer.

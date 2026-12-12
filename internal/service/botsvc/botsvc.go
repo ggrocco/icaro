@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"icaro/internal/bots"
+	"icaro/internal/computer"
 	"icaro/internal/service"
 )
 
@@ -17,6 +18,7 @@ type (
 	CreateRequest = bots.CreateRequest
 	UpdateRequest = bots.UpdateRequest
 	LoginReset    = bots.LoginReset
+	Computer      = computer.Computer
 
 	Thread         = bots.Thread
 	ThreadDetail   = bots.ThreadDetail
@@ -38,7 +40,15 @@ type Bots interface {
 	Archive(ctx context.Context, ref string) (*bots.Bot, error)
 	Remove(ctx context.Context, ref string) error
 	ResetLogin(ctx context.Context, ref string) (*bots.LoginReset, error)
+	ResetComputer(ctx context.Context, ref string) error
 	Profiles() []string
+	ComputerProfiles() []string
+}
+
+// Computers is what the service needs of computer.Manager (ADR 0053).
+type Computers interface {
+	Get(ctx context.Context, owner computer.Owner) (*computer.Computer, error)
+	Stop(ctx context.Context, owner computer.Owner) error
 }
 
 // Inbox is what the service needs of bots.Inbox (ADR 0052).
@@ -65,11 +75,16 @@ const (
 type Service struct {
 	b  Bots
 	in Inbox
+	c  Computers
 }
 
 // New returns the service over b and its inbox; without an inbox (no
 // session spine to run bots in) the inbox routes are unavailable.
 func New(b Bots, in Inbox) *Service { return &Service{b: b, in: in} }
+
+// SetComputers attaches computers; without them the computer routes are
+// unavailable.
+func (s *Service) SetComputers(c Computers) { s.c = c }
 
 // errNoInbox answers the inbox routes of a daemon that runs no bots.
 var errNoInbox = &service.Unavailable{Msg: "bots cannot run on this daemon: it has no session runtime"}
@@ -208,6 +223,15 @@ func (s *Service) Profiles() []string {
 	return []string{}
 }
 
+// ComputerProfiles returns the computer profiles a bot may name
+// (computers.profiles), never nil.
+func (s *Service) ComputerProfiles() []string {
+	if p := s.b.ComputerProfiles(); p != nil {
+		return p
+	}
+	return []string{}
+}
+
 // Update changes a bot's editable fields.
 func (s *Service) Update(ctx context.Context, ref string, req UpdateRequest) (*Bot, error) {
 	b, err := s.b.Update(ctx, ref, req)
@@ -240,6 +264,67 @@ func (s *Service) Remove(ctx context.Context, ref string) error {
 func (s *Service) ResetLogin(ctx context.Context, ref string) (*LoginReset, error) {
 	r, err := s.b.ResetLogin(ctx, ref)
 	return r, mapErr(err)
+}
+
+// errNoComputers answers the computer routes of a daemon that runs no
+// computers.
+var errNoComputers = &service.Unavailable{Msg: "computers cannot run on this daemon: it has no container runtime"}
+
+// computerOf returns a bot that has a computer, and the computers.
+func (s *Service) computerOf(ctx context.Context, ref string) (*Bot, Computers, error) {
+	b, err := s.b.Get(ctx, ref)
+	if err != nil {
+		return nil, nil, mapErr(err)
+	}
+	if b.Computer == "" {
+		return nil, nil, &service.BadRequest{Msg: "bot " + b.Name + " has no computer; give it a computer profile (icaro bot edit " + b.Name + " --computer <profile>)"}
+	}
+	if s.c == nil {
+		return nil, nil, errNoComputers
+	}
+	return b, s.c, nil
+}
+
+// Computer returns a bot's computer (ADR 0053).
+func (s *Service) Computer(ctx context.Context, ref string) (*Computer, error) {
+	b, c, err := s.computerOf(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.Get(ctx, computer.Bot(b.ID))
+	return out, mapComputerErr(err)
+}
+
+// StopComputer stops a bot's computer; its browser profile stays.
+func (s *Service) StopComputer(ctx context.Context, ref string) error {
+	b, c, err := s.computerOf(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return mapComputerErr(c.Stop(ctx, computer.Bot(b.ID)))
+}
+
+// ResetComputer stops a bot's computer and wipes its browser profile.
+func (s *Service) ResetComputer(ctx context.Context, ref string) error {
+	if _, _, err := s.computerOf(ctx, ref); err != nil {
+		return err
+	}
+	return mapErr(s.b.ResetComputer(ctx, ref))
+}
+
+// mapComputerErr maps the computer manager's errors.
+func mapComputerErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, computer.ErrNotFound):
+		return service.ErrNotFound
+	case errors.Is(err, computer.ErrNoComputer):
+		return &service.BadRequest{Msg: err.Error()}
+	case errors.Is(err, computer.ErrUnavailable), errors.Is(err, computer.ErrNoSlot):
+		return &service.Unavailable{Msg: err.Error()}
+	}
+	return err
 }
 
 func mapErr(err error) error {

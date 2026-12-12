@@ -20,6 +20,7 @@ func TestBotCommands(t *testing.T) {
 		"created bot billing", "under profile claude")
 	failCLI(t, "already exists", "bot", "create", "billing", "--profile", "claude")
 	failCLI(t, "bots.profiles", "bot", "create", "ops", "--profile", "shell")
+	failCLI(t, "no computer profiles are configured", "bot", "create", "ops", "--profile", "claude", "--computer", "web")
 	failCLI(t, "not both", "bot", "create", "ops", "--profile", "claude", "--instructions", "a", "--instructions-file", "b")
 	failCLI(t, "no such file", "bot", "create", "ops", "--profile", "claude", "--instructions-file", filepath.Join(t.TempDir(), "missing.md"))
 
@@ -72,6 +73,51 @@ func TestBotCommands(t *testing.T) {
 	wantCLI(t, []string{"bot", "rm", "billing", "--yes"}, "deleted bot billing")
 	failCLI(t, "not found", "bot", "rm", "billing", "--yes")
 	failCLI(t, "not found", "bot", "pause", "billing")
+}
+
+// TestBotComputerCommands drives a bot's computer on a daemon without
+// Docker, where computers have not started: a stopped computer can still
+// be shown, stopped and reset.
+func TestBotComputerCommands(t *testing.T) {
+	startDaemonWith(t, "version: 1\nbots:\n  profiles: [claude]\ncomputers:\n  profiles:\n    web:\n      egress: ['*']\n      runtime: runc\n")
+
+	failCLI(t, "not in computers.profiles (web)", "bot", "create", "scout", "--profile", "claude", "--computer", "lan")
+	wantCLI(t, []string{"bot", "create", "scout", "--profile", "claude", "--computer", "web"}, "created bot scout")
+	wantCLI(t, []string{"bot", "show", "scout"}, "computer:     web")
+	wantCLI(t, []string{"bot", "computer", "show", "scout"}, "profile:   web", "status:    stopped", "runtime:   -", "last used: -")
+	wantCLI(t, []string{"bot", "computer", "show", "scout", "--json"}, `"profile": "web"`, `"status": "stopped"`)
+	wantCLI(t, []string{"bot", "computer", "stop", "scout"}, "stopped the computer of bot scout")
+	if out, err := runCLI(t, "n\n", "bot", "computer", "reset", "scout"); err != nil || !strings.Contains(out, "wipe its browser profile?") || strings.Contains(out, "reset the computer") {
+		t.Fatalf("reset declined: %v\n%s", err, out)
+	}
+	wantCLI(t, []string{"bot", "computer", "reset", "scout", "--yes"}, "reset the computer of bot scout")
+	failCLI(t, "not found", "bot", "computer", "stop", "nope")
+
+	// Pausing stops the computer; a paused bot's computer still shows.
+	wantCLI(t, []string{"bot", "pause", "scout"}, "bot scout is paused")
+	wantCLI(t, []string{"bot", "computer", "show", "scout"}, "profile:   web")
+	wantCLI(t, []string{"bot", "resume", "scout"}, "bot scout is active")
+
+	wantCLI(t, []string{"bot", "edit", "scout", "--computer", ""}, "updated bot scout")
+	wantCLI(t, []string{"bot", "show", "scout"}, "computer:     -")
+	failCLI(t, "has no computer", "bot", "computer", "show", "scout")
+	failCLI(t, "has no computer", "bot", "computer", "reset", "scout", "--yes")
+	wantCLI(t, []string{"bot", "edit", "scout", "--computer", "web"}, "updated bot scout")
+	wantCLI(t, []string{"bot", "rm", "scout", "--yes"}, "deleted bot scout")
+}
+
+// TestBotComputerShowFormatting prints a computer that ran and failed.
+func TestBotComputerShowFormatting(t *testing.T) {
+	used := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
+	comp := &apiclient.BotComputer{Profile: "web", Status: apiclient.ComputerStopped, Runtime: "runsc", Image: "icaro-computer@sha256:1",
+		Error: "no space left", LastUsedAt: &used}
+	var out strings.Builder
+	printBotComputer(&out, comp)
+	for _, want := range []string{"runtime:   runsc", "image:     icaro-computer@sha256:1", "last used: " + used.Local().Format("2006-01-02 15:04"), "last start failed: no space left"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in\n%s", want, out.String())
+		}
+	}
 }
 
 // TestBotsOff: with no profile in bots.profiles, creating a bot says how
