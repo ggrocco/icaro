@@ -1,6 +1,6 @@
 # Phase 23 — Computers, browser tools and takeover
 
-**Objective:** a bot can have its own isolated computer: a desktop and browser in a separate hardened container, in a microVM where KVM exists, with its own network and address-guarded egress. Agents drive it only through daemon browser tools, and people watch it and take control through a lease the daemon enforces. Proposed in [ADR 0053](../adr/0053-computers.md), [ADR 0054](../adr/0054-browser-tools.md) and [ADR 0056](../adr/0056-computer-takeover.md). It reuses the desktop layers, viewer and relay of [Phase 20](20-browser-microvm.md).
+**Objective:** a bot, or a coding session, can have its own isolated computer: a desktop and browser in a separate hardened container, in a microVM where KVM exists, with its own network and address-guarded egress. Agents drive it only through daemon browser tools, and people watch it and take control through a lease the daemon enforces. Proposed in [ADR 0053](../adr/0053-computers.md), [ADR 0054](../adr/0054-browser-tools.md) and [ADR 0056](../adr/0056-computer-takeover.md). It reuses the desktop layers, viewer and relay of [Phase 20](20-browser-microvm.md).
 
 **Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs:
 
@@ -13,10 +13,10 @@
   - viewing scope;
   - unanswered handoffs.
 
-  A change to any of them is made in the ADR first, then here.
-- [Phase 22](22-bots.md) done, and Phase 20's browser image, desktop viewer and Kata runtime built (spike S14 passed for Kata).
-- The **resolved-address guard** shared with the integration executor is in the agent egress proxy: refuse a host if any answer is in a blocked range, dial the checked address, and apply a port policy.
-- Spike **S15** passed.
+  A change to any of them is made in the ADR first, then here. *(Done: all three are accepted. `*` is an explicit opt-in; coding sessions can have a computer, and session desktops move to computers; a snapshot can carry a viewport image, and `browser_steps` runs a batch; watching needs `write`; an unanswered handoff waits like an approval. See each ADR's settled questions.)*
+- [Phase 22](22-bots.md) done, and Phase 20's browser image, desktop viewer and Kata runtime built (spike S14 passed for Kata). *(Both phases are built; spikes S11, S16 and S14 are open, as each needs real logins or a KVM host. Phase 23 is built on runc and runsc meanwhile, and the Kata default waits on S14.)*
+- The **resolved-address guard** shared with the integration executor is in the agent egress proxy: refuse a host if any answer is in a blocked range, dial the checked address, and apply a port policy. *(Done: [ADR 0057](../adr/0057-egress-address-guard.md) and [ADR 0058](../adr/0058-egress-allowlist-ports.md), in `internal/netguard`.)*
+- Spike **S15** passed. *(Open. It needs a KVM host for Kata and Docker Desktop for macOS. As Phases 16 and 22 did with their spikes, the phase is built and tested meanwhile, here on runc and in the `gvisor` CI job on runsc, and S15 must pass before computers are released.)*
 
 ## Spike S15 — a computer under Ícaro's baseline
 
@@ -66,7 +66,9 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
   - per-tab queues owned by the computer's goroutine;
   - holds at the dispatch layer;
   - fencing;
-  - the untrusted-data envelope.
+  - the untrusted-data envelope;
+  - `browser_snapshot {image: true}`, with `browser_screenshot`'s refusals;
+  - `browser_steps`, a batch of up to 20 steps with each step's checks.
 - [ ] **Browser log.** `~/.icaro/bots/<id>/browser.log`, append-only and redacted as written, shown beside the bot's conversation.
 - [ ] **Viewer and control.**
   - `GET /api/v1/bots/{bot}/computer/desktop` reuses Phase 20's WebSocket bridge and noVNC page.
@@ -80,17 +82,26 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
   - The resume delivery with fixed text.
   - Expiry, and release on disconnect.
   - Audit of lease starts and ends.
+- [ ] **Computers for coding sessions** (ADR 0053, settled question 2).
+  - A profile names a computer profile, and its sessions get a computer built like a bot's, with the browser profile in the session's directory, removed with the session.
+  - The browser tools on the session's MCP socket, without `browser_handoff`.
+  - One automatic private entry in the computer's proxy, for the session's own preview.
+- [ ] **Session desktops on computers** (ADR 0053, settled question 3).
+  - A profile's `desktop` facet gives the session a computer; the agent container runs the profile's ordinary image, with no Chrome, CDP endpoint or Playwright MCP.
+  - The session desktop page and its viewer show the computer.
+  - A profile that still names `images/agent-browser` works for one release, with a doctor warning.
 - [ ] **UI.** The computer panel on the Bots page (tabs, viewer, Take control, the browser log), takeover cards in the conversation, and desktop-app notifications for handoffs.
 - [ ] **Doctor checks:**
   - a computer profile on runc where Kata or runsc would work;
   - a computer image digest that is not verifiable;
-  - a computer profile with `*` egress, reported as information.
+  - a computer profile with `*` egress, reported as information;
+  - a profile that still names the agent-browser image for its desktop.
 - [ ] **Docs.**
   - `docs/computers.md`, with links from `docs/browser.md`.
   - [Architecture §11](../01-architecture.md#11-bots-and-computers).
   - [Security](../03-security.md): threats and computer policies.
   - The README and screenshots.
-  - ADRs 0053, 0054 and 0056 marked Accepted, ADR 0050's amendment, and the decision index.
+  - ADRs 0053, 0054 and 0056 marked Accepted, ADR 0050's amendment, and the decision index. *(Done when the phase started.)*
 
 ## Acceptance criteria
 
@@ -103,6 +114,8 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
 - [ ] Killing the computer mid-click marks the tab `fenced` and the action `uncertain`. After a restart, the tab is not reopened automatically.
 - [ ] A bot's `browser_handoff` ends its delivery as `waiting`. While a person holds the lease, every agent tool on the computer is refused. Returning queues the resume delivery, and the bot continues from a fresh snapshot.
 - [ ] A viewer without the lease sends key and pointer events that never reach x11vnc. This is checked against a recording x11vnc stand-in, for computers and for session desktops. A second person cannot take an active lease.
+- [ ] A coding session's computer reaches its own preview and no other session's. A desktop profile's session has no browser, CDP endpoint or Playwright MCP in its agent container, and its agent completes a check of its preview with the browser tools.
+- [ ] `browser_steps` stops at its first failed step and reports each step's outcome; a step after a navigation fails as stale. `browser_snapshot {image: true}` is refused while a document is protected.
 - [ ] On Linux, the computer integration suite runs on Kata in the `kata` CI job and on runsc in the `gvisor` job. The default-runtime suite runs in the `integration` job.
 - [ ] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets. Exceptions for the Docker-backed computer adapter follow the container adapter's precedent.
 

@@ -1,6 +1,6 @@
 # ADR 0050 — A browser desktop as a session facet
 
-**Status:** Accepted. Built in [Phase 20](../phases/20-browser-microvm.md).
+**Status:** Accepted. Built in [Phase 20](../phases/20-browser-microvm.md). Amended by [ADR 0053](0053-computers.md): a session's desktop moves out of the agent's container into a computer, driven by the browser tools of [ADR 0054](0054-browser-tools.md) instead of Playwright MCP. Amended by [ADR 0056](0056-computer-takeover.md): the daemon, not the browser client, enforces who controls a desktop. Both come with [Phase 23](../phases/23-computers.md).
 
 ## Context
 

@@ -1,8 +1,8 @@
 # ADR 0054 — Browser tools: agents drive their computer's browser through the daemon
 
-**Status:** Proposed.
+**Status:** Accepted. The open questions are settled below. Spike S15 needs a KVM host and Docker Desktop for macOS, so [Phase 23](../phases/23-computers.md) is built and tested on runc, and on runsc in the `gvisor` CI job; S15 must pass before computers are released, and the Kata default waits on spike S14.
 - Companion to [ADR 0053](0053-computers.md).
-- Adds browser tools to a bot session's MCP socket.
+- Adds browser tools to the MCP socket of a session with a computer: a bot's, or a coding session's ([ADR 0053](0053-computers.md), settled question 2).
 - Adds a small in-house client for the Chrome DevTools Protocol (CDP).
 - For computers, these tools take the place of the Playwright MCP server that [ADR 0050](0050-session-desktop.md) gives session desktops.
 - Gated by spikes S15 and S17.
@@ -165,7 +165,11 @@ dialog: none   challenge: none
   - the UI panel that shows it.
 - **Implementation is [Phase 23](../phases/23-computers.md).**
 
-## Open questions
+## Settled questions
 
-1. Should the snapshot include a small viewport screenshot when the agent asks (`image: true`), for pages whose accessibility tree is poor, such as canvas apps?
-2. Should a declarative batch tool (`browser_steps`: a list of click/type/wait steps run in one call) be added to cut turns and tokens? OpenBot measured a modest gain for its script tool.
+1. **A snapshot can carry an image.** `browser_snapshot {tab, image: true}` adds a screenshot of the viewport, scaled to at most 1280 pixels wide, to the text snapshot, for pages whose accessibility tree is poor, such as canvas apps. It is refused exactly when `browser_screenshot` is (a protected document, or a registered value found by the capture scan, [ADR 0055](0055-vault-sign-in.md)), and the image is not logged.
+2. **`browser_steps` runs a batch.** `browser_steps {tab, steps}` runs up to 20 steps on one tab, in order. A step is one of `click`, `type`, `select`, `check`, `press`, `scroll`, `hover` and `wait`, with that tool's arguments.
+   - **Same checks.** Each step gets its tool's checks: actionability and the hit test, the typing refusals, settling. Holds are checked before every step, so a takeover or a protected entry stops the batch.
+   - **References.** They come from the snapshot taken before the call. A navigation during the batch bumps the revision, so later references fail as stale rather than hitting another element.
+   - **Result.** The batch stops at the first failed step. It returns each step's outcome and one snapshot (or `(page unchanged)`) at the end.
+   - **Log and time.** Each step is one line in the browser log. The 60 s call timeout covers the whole batch.

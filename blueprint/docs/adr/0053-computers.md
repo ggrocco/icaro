@@ -1,6 +1,6 @@
 # ADR 0053 — Computers: an isolated desktop and browser for each bot
 
-**Status:** Proposed.
+**Status:** Accepted. The open questions are settled below. Spike S15 needs a KVM host and Docker Desktop for macOS, so [Phase 23](../phases/23-computers.md) is built and tested on runc, and on runsc in the `gvisor` CI job; S15 must pass before computers are released, and the Kata default waits on spike S14.
 - Companion to [ADR 0051](0051-bots.md).
 - Adds a session facet, the **computer**, and a container class with its own image.
 - **Amends [ADR 0050](0050-session-desktop.md).** For a bot, the browser desktop moves out of the agent's container into its own. The desktop's image layers, its viewer and its relay are reused.
@@ -135,7 +135,7 @@ Passkey and WebAuthn requests are made to fail, so a site falls back to a passwo
 
 ADR 0050's desktop facet stays for interactive coding sessions: the agent and the browser together, driven by Playwright MCP. Two things change:
 - A vault login whose delivery is `sign_in` ([ADR 0055](0055-vault-sign-in.md)) cannot be read there. Its password can be entered only by a computer.
-- Whether a coding session can also get a computer is an open question.
+- A coding session can have a computer too, and a session desktop is now one (settled questions 2 and 3).
 
 ## Alternatives considered
 
@@ -164,10 +164,22 @@ ADR 0050's desktop facet stays for interactive coding sessions: the agent and th
   - `~/.icaro/bots/<id>/{browser,downloads}`.
 - **Weaker on macOS.** Computers on macOS (Docker Desktop) have neither Kata nor gVisor. Doctor and the docs say so.
 - **The shared address guard is a prerequisite.** It closes the same gap for agent profiles.
-- **Implementation is [Phase 23](../phases/23-computers.md)**, after spike S15.
+- **Coding sessions lose Playwright MCP.** With session desktops on computers (settled question 3), an agent checking a preview uses the browser tools, with no page scripts.
+- **Implementation is [Phase 23](../phases/23-computers.md).** Spike S15 must pass before computers are released.
 
-## Open questions
+## Settled questions
 
-1. Should computer profiles allow `egress: ["*"]` by default, or require a list, with `*` as an explicit opt-in that doctor reports?
-2. Should a coding session (not only a bot) be able to have a computer, so an agent can check its preview in a real browser without holding CDP? It would need a `private:` route to that session's preview only.
-3. Should session desktops (ADR 0050) eventually move to computers too, with Playwright MCP replaced by ADR 0054's tools?
+1. **`*` is an explicit opt-in.** A computer profile without an `egress` list reaches no website: its browser can open `about:blank` and nothing else. Reaching any public host takes `egress: ["*"]` written in the profile, which `icaro doctor` reports as information. `*` stays refused in agent profiles.
+2. **A coding session can have a computer.** A session whose profile names a computer profile gets one, built like a bot's:
+   - its own container, internal network and egress proxy, under the computer profile's allowlist;
+   - a browser profile in the session's own directory, removed with the session;
+   - the browser tools ([ADR 0054](0054-browser-tools.md)) on the session's MCP socket, so its agent never holds CDP;
+   - one automatic private entry in its proxy, for the session's own preview, and no other private target unless the computer profile lists one.
+
+   `browser_handoff` ends a bot delivery, so it is a bot tool. A person takes control of a session's computer from its viewer ([ADR 0056](0056-computer-takeover.md)).
+3. **Session desktops move to computers.** A profile's `desktop` facet ([ADR 0050](0050-session-desktop.md)) now gives the session a computer (point 2) instead of a browser in the agent's container:
+   - the agent container runs the profile's ordinary image, with no Chrome, CDP endpoint or Playwright MCP;
+   - the session's desktop page shows the computer, through the same viewer and relay;
+   - the agent drives the browser with the browser tools, and has no `browser_evaluate`.
+
+   `images/agent-browser` stops being the desktop image. A profile that still names it keeps working for one release, with a doctor warning, before the image is retired. This amends ADR 0050 again: its viewer, relay and noVNC page stay, its in-container browser goes.

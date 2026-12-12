@@ -1,6 +1,6 @@
 # ADR 0056 — Computer takeover: watching and driving a bot's computer, with control enforced by the daemon
 
-**Status:** Proposed.
+**Status:** Accepted. The open questions are settled below. Spike S15 needs a KVM host and Docker Desktop for macOS, so [Phase 23](../phases/23-computers.md) is built and tested on runc, and on runsc in the `gvisor` CI job; S15 must pass before computers are released, and the Kata default waits on spike S14.
 - **Amends [ADR 0050](0050-session-desktop.md).** It reuses the session desktop's viewer and relay for computers, and moves "view-only" from the browser client to the daemon for every desktop.
 - Companion to [ADR 0053](0053-computers.md), [ADR 0054](0054-browser-tools.md) and [ADR 0055](0055-vault-sign-in.md).
 
@@ -133,7 +133,7 @@ No takeover can start during an entry, and no entry can start during a takeover.
 - **The README and screenshots change** when this ships.
 - **Implementation is [Phase 23](../phases/23-computers.md)**; the save-login offer comes with [Phase 24](../phases/24-vault-sign-in.md).
 
-## Open questions
+## Settled questions
 
-1. Should watching a bot's computer need only `read`, with taking control needing `write`?
-2. Should a bot-requested takeover that nobody answers fail its delivery after `computers.handoff_timeout`, or wait indefinitely like an approval with no deadline?
+1. **Watching needs `write`, as taking control does.** A computer's screen can show anything its bot is signed in to, which is more than a `read` token sees anywhere else. Every viewer open stays audited.
+2. **An unanswered handoff waits, like an approval.** A takeover request has no timeout of its own. It ends when a person takes it, when a person cancels it, or at its delivery's own deadline (a workflow `bot` step's timeout). While it waits, the computer may idle-stop; opening the viewer starts it again. `computers.handoff_timeout` applies only to an active lease with no input.
