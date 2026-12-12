@@ -7,18 +7,26 @@
 # (approval-gated); anything else proposes a hello workflow. The flags
 # tell the modes apart as icaro passes them (internal/creds): the
 # assistant streams partial messages, an agent step bypasses permission
-# prompts, a bot turn does both, and `icaro login` passes none.
+# prompts, a bot turn does both, and `icaro login` passes none. The
+# assistant and bots answer the prompts of hack/spike-s11 as well, which
+# records this CLI's streams the way it records the real ones.
 set -eu
+if [ "${1:-}" = --version ]; then
+  echo "0.0.0-fake (Claude Code)"
+  exit 0
+fi
 prompt=$(cat)
 nargs=$#
 sid=e2e-session
 step=
 partial=
 resume=
+model=
 while [ $# -gt 0 ]; do
   case "$1" in
     --session-id) sid=$2; shift ;;
     --resume) sid=$2; resume=1; shift ;;
+    --model) model=$2; shift ;;
     # The agent-step mode (ADR 0037) runs with no permission prompts.
     --permission-mode) step=1; shift ;;
     --include-partial-messages) partial=1 ;;
@@ -40,6 +48,68 @@ say() {
 
 cred="$HOME/.claude/.credentials.json"
 
+# signedIn fails the turn, as the real CLI does, without a login.
+signedIn() {
+  if [ ! -f "$cred" ]; then
+    echo '{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Please run /login"}'
+    exit 1
+  fi
+}
+
+# converse keeps the conversation in the home under the session id, so
+# --resume finds it only while the session's home layer is kept, and
+# fails an unknown model the way the API does.
+converse() {
+  log="$HOME/.fake-claude/$sid.txt"
+  if [ -n "$resume" ] && [ ! -f "$log" ]; then
+    echo "No conversation found with session ID: $sid" >&2
+    exit 1
+  fi
+  case "$model" in
+    *no-such-model*)
+      echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\"}"
+      echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"API Error: 404 model: $model not found\"}"
+      exit 1 ;;
+  esac
+  mkdir -p "$HOME/.fake-claude"
+  printf '%s\n' "$prompt" >> "$log"
+}
+
+# spike answers the prompts hack/spike-s11 sends, after the init line,
+# and leaves any other prompt to the mode's own answers.
+spike() {
+  case "$prompt" in
+    *"Reply with one word: pong"*)
+      say "pong" ;;
+    *"Remember the word "*)
+      say "Noted." ;;
+    *"Which word"*)
+      word=$(sed -n 's/.*Remember the word \([a-z]*\).*/\1/p' "$log" | head -n 1)
+      say "The word is ${word:-lost}." ;;
+    *"Call the "*" tool"*)
+      # Each tool the prompt names, called for real over the session's
+      # MCP socket.
+      n=0
+      for tool in $(printf '%s\n' "$prompt" | grep -o 'the [a-z_]* tool' | sed 's/^the \(.*\) tool$/\1/'); do
+        n=$((n + 1))
+        echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_$n\",\"name\":\"mcp__icaro__$tool\",\"input\":{}}]}}"
+        out=$(mcp "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":{}}}")
+        failed=false
+        case "$out" in *'"isError":true'*|*'"error":'*) failed=true ;; esac
+        echo "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_$n\",\"content\":\"$tool answered\",\"is_error\":$failed}]}}"
+      done
+      say "done" ;;
+    *"Count slowly"*)
+      # A long turn, for a cancel: the sleep must not hold the stream
+      # open once the CLI is stopped.
+      echo '{"type":"assistant","message":{"content":[{"type":"text","text":"1, 2, 3"}]}}'
+      sleep 60 >/dev/null 2>&1
+      say "4" ;;
+    *)
+      return 1 ;;
+  esac
+}
+
 if [ "$nargs" -eq 0 ]; then
   # `icaro login`: the account named on stdin signs in, into the
   # profile's seed.
@@ -57,29 +127,18 @@ if [ -n "$step" ] && [ -n "$partial" ]; then
   # restarts. It answers from the whole conversation, and calls the bot
   # tools for real over the bot's MCP socket, which names the turn from
   # ICARO_TURN.
-  if [ ! -f "$cred" ]; then
-    echo '{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Please run /login"}'
-    exit 1
-  fi
+  signedIn
   # Like a real CLI refreshing its token, a turn writes the login back,
   # so the bot's layer keeps its own copy: a later `icaro login` reaches
   # the bot only once `icaro bot reset-login` removes that copy.
   login=$(cat "$cred")
   printf '%s\n' "$login" > "$cred"
-  log="$HOME/.fake-claude/$sid.txt"
-  if [ -n "$resume" ] && [ ! -f "$log" ]; then
-    echo "No conversation found with session ID: $sid" >&2
-    exit 1
-  fi
-  mkdir -p "$HOME/.fake-claude"
-  printf '%s\n' "$prompt" >> "$log"
+  converse
   echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\"}"
+  if spike; then
+    exit 0
+  fi
   case "$prompt" in
-    *"Remember the word "*)
-      say "Noted." ;;
-    *"Which word"*)
-      word=$(sed -n 's/.*Remember the word \([a-z]*\).*/\1/p' "$log" | head -n 1)
-      say "The word is ${word:-lost}." ;;
     *"Ask beta"*)
       out=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_message","arguments":{"bot":"beta","text":"How many invoices are open?"}}}')
       case "$out" in
@@ -133,7 +192,14 @@ if [ -n "$step" ]; then
   exit 0
 fi
 
-echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"mcp_servers\":[{\"name\":\"icaro\",\"status\":\"connected\"}]}"
+# The assistant: signed in, with the conversation in its home, and only
+# the icaro tools, as the init line reports them.
+signedIn
+converse
+echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"tools\":[\"mcp__icaro__get_draft\",\"mcp__icaro__list_integrations\",\"mcp__icaro__list_workflows\",\"mcp__icaro__propose_workflow\",\"mcp__icaro__run_workflow\"],\"mcp_servers\":[{\"name\":\"icaro\",\"status\":\"connected\"}]}"
+if spike; then
+  exit 0
+fi
 case "$prompt" in
   *"run hello"*)
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Asking you to approve a run. "},{"type":"tool_use","id":"toolu_run","name":"mcp__icaro__run_workflow","input":{"name":"hello","trigger":{"who":"e2e"}}}]}}'

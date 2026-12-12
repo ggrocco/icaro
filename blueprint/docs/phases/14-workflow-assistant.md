@@ -8,6 +8,8 @@
 
 Run before any other deliverable, on real Claude Pro/Max and ChatGPT sign-ins, inside an agent container of a profile whose allowlist holds only the provider's hosts.
 
+*(Recorder built, not yet run on real logins. `go run ./hack/spike-s11` runs the cases below against a daemon. Turns run the way the daemon runs them: one `docker exec` per turn in an assistant chat's container, and with `-bots`, in bots' containers. It writes the scrubbed fixtures, records the first and resumed commands, times every turn and writes a report; see the [recorder](../../../hack/spike-s11/main.go) for the cases and how to run it. The expired login is an empty home with no key variables, and the CLI error is a model that does not exist. A rate limit is kept only if a turn hits one. `hack/e2e/spike_s11_test.go` runs it with the fake CLI. The provider notes for ADR 0035 stay a person's job.)*
+
 - [ ] For each CLI (Claude Code, Codex), record the exact flags for a first turn and a resumed turn, with the prompt on stdin, the event stream on stdout, `icaro` as the only MCP server and the built-in shell, file and web tools off.
 - [ ] Record streams as fixtures under `internal/assist/stream/testdata/<agent>/<version>/`, beside `modeled/`: plain text, a tool call and its result, a multi-tool turn, a resumed turn, a cancelled turn, an expired login, a rate limit and a CLI error.
 - [ ] Measure the time from `exec` to the first `text` event, excluding model latency, over 20 turns. Pass: p95 under 3 s. Fail: a persistent process fed over stdin, behind the same adapter.
