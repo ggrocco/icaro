@@ -75,6 +75,7 @@ type Store interface {
 	UpdateComputer(ctx context.Context, c *store.ComputerRow, from ...string) error
 	TouchComputer(ctx context.Context, id string, now time.Time) error
 	OpenTakeover(ctx context.Context, computerID string) (*store.TakeoverRow, error)
+	DeleteComputerTabs(ctx context.Context, computerID string) error
 }
 
 // Options configure a Manager.
@@ -669,6 +670,10 @@ func (m *Manager) stop(ctx context.Context, row *store.ComputerRow, wipeProfile 
 			return err
 		}
 		if err := wipe(browser); err != nil {
+			return err
+		}
+		// Its tabs reopen nowhere: the sites they were signed in to are gone.
+		if err := m.o.Store.DeleteComputerTabs(ctx, row.ID); err != nil {
 			return err
 		}
 		row.Image = ""

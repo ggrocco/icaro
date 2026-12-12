@@ -113,6 +113,45 @@ func TestInProcess(t *testing.T) {
 	exercise(t, InProcess(testServer(), Caller{ProjectID: "pa"}))
 }
 
+// TestVisibleTools: a tool whose Visible hook hides it from a caller is
+// neither listed nor callable for that caller, and other callers keep it.
+func TestVisibleTools(t *testing.T) {
+	s := NewServer("icaro", "test", "")
+	s.AddTool(Tool{Name: "open", Description: "x", Handler: func(context.Context, json.RawMessage) (*ToolResult, error) { return TextResult("ok"), nil }})
+	s.AddTool(Tool{Name: "browser", Description: "x",
+		Visible: func(ctx context.Context) bool { c, _ := CallerFrom(ctx); return c.Bot == "scout" },
+		Handler: func(context.Context, json.RawMessage) (*ToolResult, error) {
+			return &ToolResult{Content: []Content{ImageContent("image/png", []byte{0x89, 'P', 'N', 'G'})}}, nil
+		}})
+	ctx := context.Background()
+	for bot, want := range map[string][]string{"scout": {"browser", "open"}, "other": {"open"}} {
+		c := InProcess(s, Caller{Bot: bot})
+		tools, err := c.ListTools(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tl := range tools {
+			names = append(names, tl.Name)
+		}
+		if strings.Join(names, ",") != strings.Join(want, ",") {
+			t.Errorf("%s sees %v, want %v", bot, names, want)
+		}
+		res, err := c.CallTool(ctx, "browser", nil)
+		var rpcErr *RPCError
+		switch bot {
+		case "scout":
+			if err != nil || res.Content[0].Type != "image" || res.Content[0].Data != "iVBORw==" || res.Content[0].MimeType != "image/png" {
+				t.Errorf("image result: %+v %v", res, err)
+			}
+		default:
+			if !errors.As(err, &rpcErr) || !strings.Contains(rpcErr.Message, "unknown tool") {
+				t.Errorf("a hidden tool is unknown: %+v %v", res, err)
+			}
+		}
+	}
+}
+
 func TestHTTPTransport(t *testing.T) {
 	s := testServer()
 	h := s.HTTPHandler(func(r *http.Request) (Caller, error) {

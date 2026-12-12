@@ -131,7 +131,7 @@ Passkey and WebAuthn requests are made to fail, so a site falls back to a passwo
 - **Start.** A computer starts on its bot's first browser tool call, or when a person opens its live view. Starting it creates its network and proxy, then the container. It is stopped after `computers.idle_timeout` with no use, and when its bot pauses, archives or is removed. The profile directory stays.
 - **Cap.** At most `computers.max_active` computers run at once. A browser call over the cap waits up to 60 s for a slot, then fails with "no computer is free".
 - **Reconciliation.** At daemon start ([ADR 0006](0006-session-persistence-recovery.md)), a running computer whose bot session is still valid is re-attached; any other is stopped.
-- **Tab state.** The supervisor saves each tab's last URL, with query, fragment and userinfo removed, plus a **fenced** flag: an action was in flight when contact was lost. After a Chrome crash or a computer restart, unfenced tabs reopen at their saved URL. A fenced tab is not reopened until the bot or a person asks.
+- **Tab state.** The daemon saves each tab's thread and last URL, with query, fragment and userinfo removed, plus a **fenced** flag: an action was in flight when contact was lost. After a Chrome crash or a computer restart, unfenced tabs reopen at their saved URL. A fenced tab is not reopened until the bot or a person asks. (Settled question 4.)
 
 ### Session desktops stay as they are
 
@@ -185,3 +185,4 @@ ADR 0050's desktop facet stays for interactive coding sessions: the agent and th
    - the agent drives the browser with the browser tools, and has no `browser_evaluate`.
 
    `images/agent-browser` stops being the desktop image. A profile that still names it keeps working for one release, with a doctor warning, before the image is retired. This amends ADR 0050 again: its viewer, relay and noVNC page stay, its in-container browser goes.
+4. **Tab state is the daemon's, not the supervisor's.** Settled while building the browser tools. Only the daemon knows which thread opened a tab and which action was in flight when contact was lost, so its store keeps the tabs (`computer_tabs`), and the supervisor keeps no state. A reset forgets them with the browser profile.

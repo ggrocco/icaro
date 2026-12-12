@@ -106,6 +106,7 @@ func TestComputerLifecycleDocker(t *testing.T) {
 		t.Errorf("network %s is not internal", row.Network)
 	}
 	browserVersion(t, ctx, m, owner)
+	browserTools(t, ctx, m, st, owner)
 
 	// A restart keeps a computer that still runs under its bot's profile.
 	stopRun()
@@ -209,4 +210,53 @@ func dockerOut(t *testing.T, args ...string) string {
 		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return string(out)
+}
+
+// browserTools drives the real browser with the browser tools. The
+// computer reaches no website, so a page shows the egress proxy's
+// refusal.
+func browserTools(t *testing.T, ctx context.Context, m *Manager, st *store.Store, owner Owner) {
+	t.Helper()
+	b := NewBrowsers(BrowserOptions{Computers: m, Store: st, Log: slog.Default()})
+	bctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { _ = b.Run(bctx); close(done) }()
+	<-b.started
+	defer func() { cancel(); <-done }()
+	c := Caller{Bot: owner.ID, Thread: "th_1", Delivery: "d_1"}
+	start := time.Now()
+	res, err := b.Open(ctx, c, "about:blank")
+	if err != nil || res.URL != "about:blank" {
+		t.Fatalf("open: %+v %v", res, err)
+	}
+	t.Logf("open took %s", time.Since(start))
+	tab := res.Tab
+	text, _, err := b.Snapshot(ctx, c, tab)
+	if err != nil || !strings.HasPrefix(text, "page about:blank") || !strings.Contains(text, "rev 1") {
+		t.Fatalf("snapshot of a blank page: %v\n%s", err, text)
+	}
+	res, err = b.Navigate(ctx, c, tab, Navigation{URL: "http://nowhere.invalid/"})
+	if err != nil || !res.Changed {
+		t.Fatalf("a refused page: %+v %v", res, err)
+	}
+	text, _, err = b.Snapshot(ctx, c, tab)
+	if err != nil || !strings.Contains(text, "rev 2") || !strings.Contains(text, "is not in this profile's egress allowlist") {
+		t.Fatalf("snapshot of the refusal: %v\n%s", err, text)
+	}
+	png, _, err := b.Screenshot(ctx, c, tab, "")
+	if err != nil || !strings.HasPrefix(string(png), "\x89PNG") {
+		t.Fatalf("screenshot: %d bytes, %v", len(png), err)
+	}
+	if _, err := b.Wait(ctx, c, tab, Condition{Text: "nowhere.invalid", Timeout: 5 * time.Second}); err != nil {
+		t.Fatalf("wait for the error text: %v", err)
+	}
+	if res, err := b.Navigate(ctx, c, tab, Navigation{Back: true}); err != nil || res.URL != "about:blank" {
+		t.Fatalf("back: %+v %v", res, err)
+	}
+	if err := b.Close(ctx, c, tab); err != nil {
+		t.Fatal(err)
+	}
+	if tabs, err := b.Tabs(ctx, c); err != nil || len(tabs) != 0 {
+		t.Fatalf("tabs after close: %+v %v", tabs, err)
+	}
 }

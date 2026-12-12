@@ -184,3 +184,71 @@ func TestTakeovers(t *testing.T) {
 		}
 	})
 }
+
+func TestComputerTabs(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+		n := 0
+		Now = func() time.Time { n++; return t0.Add(time.Duration(n) * time.Second) }
+		defer func() { Now = time.Now }()
+
+		c, err := s.EnsureComputer(ctx, ComputerOwnerBot, "b_1", "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := s.EnsureComputer(ctx, ComputerOwnerBot, "b_2", "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &ComputerTabRow{ComputerID: c.ID, ThreadID: "th_1", TargetID: "T1", URL: "https://a.example/x", Title: "A"}
+		b := &ComputerTabRow{ComputerID: c.ID, ThreadID: "th_2", TargetID: "T2", URL: "https://b.example/"}
+		x := &ComputerTabRow{ComputerID: other.ID, ThreadID: "th_9"}
+		for _, tab := range []*ComputerTabRow{a, b, x} {
+			if err := s.CreateComputerTab(ctx, tab); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !strings.HasPrefix(a.ID, "t_") || a.CreatedAt.IsZero() {
+			t.Fatalf("a new tab: %+v", a)
+		}
+		tabs, err := s.ListComputerTabs(ctx, c.ID)
+		if err != nil || len(tabs) != 2 || tabs[0].ID != a.ID || tabs[1].ID != b.ID || tabs[0].ThreadID != "th_1" || tabs[0].Title != "A" || tabs[0].Fenced {
+			t.Fatalf("tabs, oldest first: %+v %v", tabs, err)
+		}
+
+		a.TargetID, a.URL, a.Title, a.Fenced = "", "https://a.example/y", "A2", true
+		if err := s.UpdateComputerTab(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if tabs, _ = s.ListComputerTabs(ctx, c.ID); tabs[0].TargetID != "" || tabs[0].URL != "https://a.example/y" || tabs[0].Title != "A2" || !tabs[0].Fenced {
+			t.Fatalf("updated: %+v", tabs[0])
+		}
+		if err := s.UpdateComputerTab(ctx, &ComputerTabRow{ID: "t_missing"}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("update missing: %v", err)
+		}
+
+		if err := s.DeleteComputerTab(ctx, b.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteComputerTab(ctx, b.ID); err != nil {
+			t.Fatalf("deleting twice: %v", err)
+		}
+		if tabs, _ = s.ListComputerTabs(ctx, c.ID); len(tabs) != 1 {
+			t.Fatalf("after delete: %+v", tabs)
+		}
+		if err := s.DeleteComputerTabs(ctx, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		if tabs, _ = s.ListComputerTabs(ctx, c.ID); len(tabs) != 0 {
+			t.Fatalf("after a reset: %+v", tabs)
+		}
+		// Tabs go with their computer, and with their bot.
+		if err := s.DeleteComputer(ctx, other.ID); err != nil {
+			t.Fatal(err)
+		}
+		if tabs, _ = s.ListComputerTabs(ctx, other.ID); len(tabs) != 0 {
+			t.Fatalf("tabs of a deleted computer: %+v", tabs)
+		}
+	})
+}

@@ -92,7 +92,7 @@ page https://portal.vendor.com/invoices  "Invoices – Vendor"   rev 7
 dialog: none   challenge: none
 ```
 
-- **References.** A reference is `revision:frame:backendNodeId`. Every navigation and every takeover bumps the revision, so a stale reference fails clearly instead of hitting another element.
+- **References.** A reference is `revision:frame:backendNodeId`. Every new document in the tab and every takeover bumps the revision, so a stale reference fails clearly instead of hitting another element. A move within the document (a fragment, `history.pushState`) keeps the revision: the document's nodes, and so its references, stay the same (settled question 3).
 - **Order.** Elements in the viewport come first.
 - **Caps.** At most 200 elements and 20,000 characters. A truncated snapshot says how many elements were left out.
 - **Diffs.** On the same document, a snapshot equal to the previous one returns `(page unchanged)`, and a changed one can return a line diff.
@@ -173,3 +173,4 @@ dialog: none   challenge: none
    - **References.** They come from the snapshot taken before the call. A navigation during the batch bumps the revision, so later references fail as stale rather than hitting another element.
    - **Result.** The batch stops at the first failed step. It returns each step's outcome and one snapshot (or `(page unchanged)`) at the end.
    - **Log and time.** Each step is one line in the browser log. The 60 s call timeout covers the whole batch.
+3. **Revisions follow documents.** Settled while building the tools. A node's backend id is never reused within a document, so a reference stays exact until the document is replaced. The revision moves when the tab's top frame commits a new document, not on a move within it, which would make every reference of a single-page app stale at each route change.

@@ -214,6 +214,7 @@ func (e *env) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = e.m.Run(ctx); close(done) }()
+	<-e.m.started
 	e.t.Cleanup(func() { cancel(); <-done })
 }
 

@@ -73,7 +73,9 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
   - the untrusted-data envelope;
   - `browser_snapshot {image: true}`, with `browser_screenshot`'s refusals;
   - `browser_steps`, a batch of up to 20 steps with each step's checks.
-- [ ] **Browser log.** `~/.icaro/bots/<id>/browser.log`, append-only and redacted as written, shown beside the bot's conversation.
+
+  *(Partly built: `browser_tabs`, `browser_open`, `browser_close`, `browser_navigate`, `browser_snapshot`, `browser_screenshot` and `browser_wait`, served only to a bot with a computer, in `internal/computer` (`Browsers`, one driver goroutine per running computer). Built so far: snapshots with revisioned references, caps, "page unchanged", challenge detection, URL and secret redaction; settling in an isolated world; timeouts; per-tab queues; holds checked at dispatch; fencing on a browser exit or a lost bridge; popups joining their opener's thread; the untrusted-data envelope. Tab state lives in the daemon's store (ADR 0053, settled question 4), and the revision moves only on a new document (ADR 0054, settled question 3). A frame in another renderer process is counted as not shown until the driver attaches to it. A new connection waits for a browser that has not started yet. The acting tools, snapshot images and `browser_steps` come next.)*
+- [ ] **Browser log.** `~/.icaro/bots/<id>/browser.log`, append-only and redacted as written, shown beside the bot's conversation. *(The log is written; showing it waits for the UI.)*
 - [ ] **Viewer and control.**
   - `GET /api/v1/bots/{bot}/computer/desktop` reuses Phase 20's WebSocket bridge and noVNC page.
   - The relay gains the RFB client-message filter: handshake and message parsing; key, pointer and clipboard events dropped without the lease; unknown types close the connection. It has a fuzz target, `FuzzRFBClient`. Session desktops use it too, so their **Take control** becomes a lease request.

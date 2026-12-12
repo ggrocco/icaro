@@ -150,11 +150,14 @@ func (s *Store) DeleteComputer(ctx context.Context, id string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error { return deleteComputers(ctx, s, tx, `id = ?`, id) })
 }
 
-// deleteComputers removes the computers matching where, takeovers first,
-// as DeleteBot removes children first, so both backends behave alike.
+// deleteComputers removes the computers matching where, takeovers and
+// tabs first, as DeleteBot removes children first, so both backends
+// behave alike.
 func deleteComputers(ctx context.Context, s *Store, tx *sql.Tx, where string, args ...any) error {
-	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM computer_takeovers WHERE computer_id IN (SELECT id FROM computers WHERE `+where+`)`), args...); err != nil {
-		return err
+	for _, child := range []string{"computer_takeovers", "computer_tabs"} {
+		if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM `+child+` WHERE computer_id IN (SELECT id FROM computers WHERE `+where+`)`), args...); err != nil {
+			return err
+		}
 	}
 	_, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM computers WHERE `+where), args...)
 	return err
@@ -338,4 +341,90 @@ func (s *Store) ListTakeovers(ctx context.Context, computerID string, limit int)
 func (s *Store) ListActiveTakeovers(ctx context.Context) ([]*TakeoverRow, error) {
 	rows, err := s.query(ctx, `SELECT `+takeoverCols+` FROM computer_takeovers WHERE status = ? ORDER BY created_at, id`, TakeoverActive)
 	return scanRows(rows, err, scanTakeover)
+}
+
+// ComputerTabRow is one tab of a computer (ADR 0054).
+type ComputerTabRow struct {
+	ID         string
+	ComputerID string
+	// ThreadID is the bot thread that opened the tab, which alone sees
+	// and drives it; empty for a tab no thread owns.
+	ThreadID string
+	// TargetID is the browser target the tab is now; empty while it is
+	// closed, after a browser crash or a stop.
+	TargetID string
+	// URL is the tab's last URL with query, fragment and userinfo removed.
+	URL   string
+	Title string
+	// Fenced marks a tab whose action was in flight when contact was lost;
+	// it is not reopened until asked.
+	Fenced    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+const computerTabCols = `id, computer_id, thread_id, target_id, url, title, fenced, created_at, updated_at`
+
+func scanComputerTab(sc scanner) (*ComputerTabRow, error) {
+	var t ComputerTabRow
+	var fenced int
+	var created, updated string
+	err := sc.Scan(&t.ID, &t.ComputerID, &t.ThreadID, &t.TargetID, &t.URL, &t.Title, &fenced, &created, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.Fenced = fenced != 0
+	t.CreatedAt, t.UpdatedAt = parseTS(created), parseTS(updated)
+	return &t, nil
+}
+
+// CreateComputerTab inserts t, giving it an id and timestamps.
+func (s *Store) CreateComputerTab(ctx context.Context, t *ComputerTabRow) error {
+	now := Now()
+	t.ID, t.CreatedAt, t.UpdatedAt = "t_"+strings.ToLower(NewID()), now, now
+	_, err := s.exec(ctx, `INSERT INTO computer_tabs (`+computerTabCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ComputerID, t.ThreadID, t.TargetID, t.URL, t.Title, boolInt(t.Fenced), ts(now), ts(now))
+	return err
+}
+
+// ListComputerTabs returns a computer's tabs, oldest first.
+func (s *Store) ListComputerTabs(ctx context.Context, computerID string) ([]*ComputerTabRow, error) {
+	rows, err := s.query(ctx, `SELECT `+computerTabCols+` FROM computer_tabs WHERE computer_id = ? ORDER BY created_at, id`, computerID)
+	return scanRows(rows, err, scanComputerTab)
+}
+
+// UpdateComputerTab writes a tab's target, URL, title and fence; a
+// missing tab is ErrNotFound.
+func (s *Store) UpdateComputerTab(ctx context.Context, t *ComputerTabRow) error {
+	now := Now()
+	res, err := s.exec(ctx, `UPDATE computer_tabs SET target_id = ?, url = ?, title = ?, fenced = ?, updated_at = ? WHERE id = ?`,
+		t.TargetID, t.URL, t.Title, boolInt(t.Fenced), ts(now), t.ID)
+	if err := wrote(res, err); err != nil {
+		return err
+	}
+	t.UpdatedAt = now
+	return nil
+}
+
+// DeleteComputerTab removes a tab; a missing one is not an error.
+func (s *Store) DeleteComputerTab(ctx context.Context, id string) error {
+	_, err := s.exec(ctx, `DELETE FROM computer_tabs WHERE id = ?`, id)
+	return err
+}
+
+// DeleteComputerTabs removes every tab of a computer, as a reset does.
+func (s *Store) DeleteComputerTabs(ctx context.Context, computerID string) error {
+	_, err := s.exec(ctx, `DELETE FROM computer_tabs WHERE computer_id = ?`, computerID)
+	return err
+}
+
+// boolInt stores a flag as an integer, which both backends read alike.
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

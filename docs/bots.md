@@ -191,6 +191,32 @@ icaro bot computer reset billing --yes   # also wipes its cookies, storage and s
 
 The API is `GET /api/v1/bots/{name}/computer` (`read` scope) and `POST /api/v1/bots/{name}/computer/stop` and `/computer/reset` (`write`). Listing the bots also returns the computer profiles they may name.
 
+### Browser tools
+
+A bot with a computer is served browser tools on its MCP server; a bot without one does not see them. The first call starts the computer.
+
+| Tool | Does |
+|---|---|
+| `browser_tabs` | Lists the tabs of this conversation: id, title, origin and state (`open`, `closed` or `fenced`). |
+| `browser_open {url}` | Opens a tab at an `http`, `https` or `about:blank` URL and waits for the page to settle. |
+| `browser_navigate {tab, url \| back \| forward \| reload}` | Moves a tab. A closed or fenced tab reopens at the URL given or its last one. |
+| `browser_snapshot {tab}` | The page as text: one line per element, each with a reference such as `@3:0:51`, those in view first. |
+| `browser_screenshot {tab, ref?}` | A PNG of the viewport, or of one element. |
+| `browser_wait {tab, text \| ref \| url, timeout?}` | Waits up to 30 seconds for text, an element or a URL. |
+| `browser_close {tab}` | Closes a tab. |
+
+What they return:
+
+- **Threads.** Each conversation (thread) sees and drives only its own tabs, and a page a tab opens joins that tab's thread.
+- **References.** A reference is `revision:frame:node`. The revision moves when a tab loads a new document, so a reference from an older page fails as stale rather than reaching another element; a move within the page keeps it.
+- **Snapshots.** At most 200 elements and 20,000 characters. A snapshot that repeats the last one is `(page unchanged)`. Password, one-time-code and card fields show no value. `challenge: needs-person` marks a CAPTCHA or similar, which the bot must not try to solve.
+- **Untrusted.** Everything a page says reaches the agent inside the untrusted-data envelope, with the daemon's secret values and secret-looking URL parameters (`token`, `code`, `sig` and the like) redacted.
+- **Fencing.** If the browser exits or contact with the computer is lost while an action is in flight, the action is reported as `uncertain` and its tab is **fenced**. A fenced tab takes no action until it is navigated, so nothing is repeated by accident.
+- **Holds.** While a person has control of the computer, every browser tool is refused with `person_has_control`.
+- **Time.** A call ends after 60 seconds, a wait after its timeout plus 10.
+
+Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin and the outcome, redacted as it is written. Screenshots are not logged, only that one was taken.
+
 ## Logins
 
 A bot uses the login of its profile: `icaro login PROFILE` signs it in, as for sessions. While the login runs, the profile's bots wait queued. With overlay homes (Linux), a running bot's home sits over the seed the login rewrites, so the login refuses to run while one does; stop the bot's session first (`icaro session stop ID`), or pass `--force`.

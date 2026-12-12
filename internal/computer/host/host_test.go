@@ -169,10 +169,20 @@ func TestHostRelaysTheBrowser(t *testing.T) {
 	go func() { ran <- h.Run(ctx) }()
 
 	c := bridge(t, ctx, h.cfg.Socket)
-	// A command reaches the browser with its session and comes back.
-	c.send(t, `{"id":1,"method":"Page.enable","sessionId":"S1"}`)
-	if m := c.next(t, reply(1)); m.SessionID != "S1" || string(m.Result) != `{"method":"Page.enable"}` {
-		t.Fatalf("%+v", m)
+	// A command reaches the browser with its session and comes back. The
+	// socket is up before the browser: until it runs, commands are
+	// refused at once.
+	for id := int64(100); ; id++ {
+		c.send(t, fmt.Sprintf(`{"id":%d,"method":"Page.enable","sessionId":"S1"}`, id))
+		m := c.next(t, reply(id))
+		if m.Error != nil && m.Error.Code == cdp.CodeBrowserDown {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		if m.SessionID != "S1" || string(m.Result) != `{"method":"Page.enable"}` {
+			t.Fatalf("%+v", m)
+		}
+		break
 	}
 	for _, p := range []string{h.cfg.Socket, filepath.Dir(h.cfg.Socket)} {
 		fi, err := os.Stat(p)

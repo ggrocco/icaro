@@ -8,6 +8,7 @@ import (
 	"icaro/internal/computer"
 	"icaro/internal/container"
 	"icaro/internal/platform"
+	"icaro/internal/session"
 )
 
 func init() {
@@ -31,6 +32,18 @@ func init() {
 		a.Bots.SetComputers(a.Computers, slices.Sorted(maps.Keys(a.Cfg.Computers.Profiles)))
 		a.BotService.SetComputers(a.Computers)
 		a.Add(&dockerGated{name: "computers", docker: a.Docker, log: a.Log, run: a.Computers.Run})
+
+		// The browser tools (ADR 0054) join each bot's MCP server; a bot
+		// is served them only when it has a computer.
+		bo := computer.BrowserOptions{Computers: a.Computers, Store: a.Store, Log: a.Log}
+		if a.Secrets != nil {
+			bo.Secrets = a.Secrets
+		}
+		a.Browsers = computer.NewBrowsers(bo)
+		a.Add(a.Browsers)
+		if srv := a.SessionMCP[session.KindBot]; srv != nil && a.BotTools != nil {
+			computer.RegisterBrowserTools(srv, a.Browsers, a.BotTools)
+		}
 		return nil
 	})
 }

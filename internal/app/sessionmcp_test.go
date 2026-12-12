@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,24 +10,28 @@ import (
 	"testing"
 
 	"icaro/internal/session"
+	"icaro/internal/store"
 )
 
 // TestSessionKindTools pins the MCP tools each session kind is served
 // (Phase 22, acceptance criterion 9). People manage a bot's record and
 // profile over the API only (ADR 0051), and so its computer and vault
-// grants when they come (ADR 0053, ADR 0055); no tool here, nor on the
-// host's /mcp, changes any of them. A new tool changes a list below, and
-// its review keeps it that way.
+// grants (ADR 0053, ADR 0055); no tool here, nor on the host's /mcp,
+// changes any of them. A bot is served the browser tools only when it has
+// a computer (ADR 0054). A new tool changes a list below, and its review
+// keeps it that way.
 func TestSessionKindTools(t *testing.T) {
 	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), nil)
 	memoryTools := []string{"memory_provenance", "memory_query", "memory_write"}
+	botTools := []string{"interrupt", "list_bots", "send_message"}
+	browserTools := []string{"browser_close", "browser_navigate", "browser_open", "browser_screenshot", "browser_snapshot", "browser_tabs", "browser_wait"}
 	readWorkflows := []string{"get_integration", "get_run", "get_workflow", "get_workflow_schema", "list_agent_profiles",
 		"list_integrations", "list_secrets", "list_workflows", "validate_workflow"}
 	want := map[string][]string{
 		session.KindAgent:  sorted(memoryTools, []string{"vault_get", "vault_list"}),
 		session.KindStep:   sorted(memoryTools, []string{"vault_get", "vault_list"}),
 		session.KindAssist: sorted(memoryTools, readWorkflows, []string{"get_draft", "propose_workflow", "run_workflow"}),
-		session.KindBot:    sorted(memoryTools, []string{"interrupt", "list_bots", "send_message"}),
+		session.KindBot:    sorted(memoryTools, botTools, browserTools),
 	}
 	for kind, names := range want {
 		srv, ok := a.SessionMCP[kind]
@@ -57,12 +62,22 @@ func TestSessionKindTools(t *testing.T) {
 	if got := listTools(t, agent); !slices.Equal(got, want[session.KindAgent]) {
 		t.Errorf("agent handler tools = %v", got)
 	}
-	bot, err := a.BotTools.BotHandler(session.Identity{SessionID: "s_bot", BotID: "b_1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := listTools(t, bot); !slices.Equal(got, want[session.KindBot]) {
-		t.Errorf("bot handler tools = %v", got)
+	ctx := context.Background()
+	for _, b := range []*store.BotRow{{Name: "plain", Profile: "claude"}, {Name: "browsing", Profile: "claude", Computer: "web"}} {
+		if err := a.Store.CreateBot(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		bot, err := a.BotTools.BotHandler(session.Identity{SessionID: "s_" + b.Name, BotID: b.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		served := sorted(memoryTools, botTools)
+		if b.Computer != "" {
+			served = want[session.KindBot]
+		}
+		if got := listTools(t, bot); !slices.Equal(got, served) {
+			t.Errorf("%s bot handler tools = %v, want %v", b.Name, got, served)
+		}
 	}
 }
 

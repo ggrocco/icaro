@@ -170,7 +170,7 @@ func TestNewWiresEveryArea(t *testing.T) {
 	if a.Store == nil || a.Key == nil || a.Docker == nil || a.Secrets == nil || a.Sessions == nil ||
 		a.Egress == nil || a.Images == nil || a.Homes == nil || a.Service == nil || a.API == nil ||
 		a.Previews == nil || a.Memory == nil || a.MCP == nil || a.Vault == nil || a.Workflows.Engine == nil || a.Workflows.Events == nil ||
-		a.Bots == nil || a.BotTurns == nil || a.BotInbox == nil || a.BotService == nil || a.Computers == nil {
+		a.Bots == nil || a.BotTurns == nil || a.BotInbox == nil || a.BotService == nil || a.Computers == nil || a.Browsers == nil {
 		t.Fatalf("an area is not wired: %+v", a)
 	}
 	// A computer profile's own runtime wins over the host's defaults.

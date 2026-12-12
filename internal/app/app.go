@@ -75,7 +75,8 @@ type App struct {
 	// BotService is the bots' service layer, which the computers wirer
 	// hands the computer manager.
 	BotService *botsvc.Service
-	Computers  *computer.Manager // browser desktops for bots (ADR 0053)
+	Computers  *computer.Manager  // browser desktops for bots (ADR 0053)
+	Browsers   *computer.Browsers // the browser tools' drivers (ADR 0054)
 	// SessionMCP is the MCP server each session kind is served, keyed by
 	// kind. The wirers record a server where they hand it to the session
 	// spine; a kind served none (a run session) is absent.
