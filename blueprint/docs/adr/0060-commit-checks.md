@@ -106,7 +106,7 @@ checks:
     rerun: true                   # optional, GitHub App only, Part B
 ```
 
-- `target` and `name` are rendered when the run starts, from `trigger`, `env`, `run` and `workflow`. A run whose target renders empty (a manual run with no `trigger.head_sha`) reports nothing, and says so in its log once. A step's check is named `<name> / <step id>`.
+- `target` and `name` are rendered when the run starts, from `trigger`, `env`, `run` and `workflow`. A run whose target renders empty (a manual run with no `trigger.head_sha`) reports nothing; the check is marked off, with the reason, on the run's page and in `icaro runs get`. A step's check is named `<name> / <step id>`.
 - `summary` and `annotations` are rendered when the run ends, and may read `steps.*`. A reference to a step that did not run yields nothing, instead of a missing-key error.
 - No field may read `secrets`.
 - Validation follows the rules for `uses` inputs: the integration and reporter exist, `target` covers the reporter's required fields and names no other, and listed `steps` exist.

@@ -18,19 +18,19 @@ The phase is built in two parts:
 
 ### Part A — reporter, manifests and statuses
 
-- [ ] **Manifest schema v1.** The `checks` section: `target`, `create`, optional `update`, `annotations`, `states`, named variants and `fallback`. Semantic validation as the ADR lists it. The embedded schema, the published [manifest schema](../schemas/integration-manifest.schema.json) and their drift test change together; the manifest `FuzzParse` target covers the new section.
-- [ ] **Bundled manifests.**
+- [x] **Manifest schema v1.** The `checks` section of named reporters: `target`, `create`, optional `update`, `inputs`, `states`, `limits`, `ignore` and `default`. Semantic validation as the ADR lists it, and optional `body.json` inputs left out when absent. The embedded schema, the published [manifest schema](../schemas/integration-manifest.schema.json) and their drift test change together; the manifest `FuzzParse` target covers the new section.
+- [x] **Bundled manifests.**
   - `gitlab.yaml`: `create-commit-status`, the `pipeline.updated` event and a `checks` section over commit statuses.
-  - `github.yaml`: a `checks.statuses` variant over the existing `create-commit-status`.
+  - `github.yaml`: a `checks.statuses` reporter over the existing `create-commit-status`.
 
   Payload and request fixtures for both, including GitLab's `400` on a repeated transition.
-- [ ] **Workflow contract.** The workflow-level `checks` block (`integration`, `name`, `target`, `steps`, `summary`, `annotations`, `rerun`) in the spec types. Regenerate `schema/workflow.schema.json` with `go generate ./...`, and update the [blueprint contract](../schemas/workflow.schema.json) so the drift test passes. Validation, with JSON Pointers and nearest-match hints:
-  - the integration exists and declares `checks`;
+- [x] **Workflow contract.** The workflow-level `checks` block (`integration`, `reporter`, `name`, `target`, `steps`, `summary`) in the spec types; `annotations` and `rerun` come with Part B. Regenerate `schema/workflow.schema.json` with `go generate ./...`, and update the [blueprint contract](../schemas/workflow.schema.json) so the drift test passes. Validation, with JSON Pointers and nearest-match hints:
+  - the integration exists and has the named (or a default) reporter;
   - `target` covers the section's required fields;
   - `steps` names existing steps;
   - no field reads `secrets`;
   - `target`, `name` and `steps` read only `trigger`, `env`, `run` and `workflow`.
-- [ ] **Reporter.** `internal/checks`, wired in `internal/app`, fed by the engine's run and step events:
+- [x] **Reporter.** `internal/checks`, wired in `internal/app`, fed by the engine's run and step events:
   - state mapping, including parked runs and both kinds of skipped step;
   - the title, the step table and the rendered `summary`, redacted and cut to the provider's limits;
   - `details_url` only with `daemon.public_url`;
@@ -38,14 +38,14 @@ The phase is built in two parts:
   - calls go through the integration action executor, with its SSRF guard and host binding.
 
   A run is never blocked, failed or delayed by reporting; a fake provider that hangs or answers `500` proves it.
-- [ ] **Store.** A migration in both dialects adds `run_checks` (run id, step id or null, integration, external id, check id, last state, last error, updated). Tests pass on SQLite and Postgres.
-- [ ] **Restart.** After a restart, every check not yet `completed` on the provider is sent its current state once; a check created just before a crash is found again by `external_id`, not duplicated.
-- [ ] **Surfacing.** The run's page and `icaro runs get` show each check, its last state and its last error; `icaro doctor` warns when an integration's reports have failed for longer than an hour. Mirror the new fields in `internal/apiclient` so `TestWireMatchesDomain` passes.
-- [ ] **Docs.** `docs/integrations.md` and `docs/workflows.md` describe the `checks` block and the two manifests' reporting, with a ```` ```yaml workflow ```` example that `hack/docscheck` validates.
+- [x] **Store.** A migration in both dialects adds `run_checks` (run id, step id or null, integration, external id, check id, last state, last error, updated). Tests pass on SQLite and Postgres.
+- [x] **Restart.** After a restart, every check not yet `completed` on the provider is sent its current state once; a check created just before a crash is found again by `external_id`, not duplicated.
+- [x] **Surfacing.** The run's page and `icaro runs get` show each check, its last state and its last error; `icaro doctor` warns when an integration's reports have failed for longer than an hour. Mirror the new fields in `internal/apiclient` so `TestWireMatchesDomain` passes.
+- [x] **Docs.** `docs/integrations.md` and `docs/workflows.md` describe the `checks` block and the two manifests' reporting, with a ```` ```yaml workflow ```` example that `hack/docscheck` validates.
 
 ### Part B — GitHub check runs
 
-- [ ] **Actions.** `create-check-run` and `update-check-run` in `github.yaml`, with `auth: app` and `checks: write`, and the `check_run.rerequested`, `check_run.requested_action` and `check_suite.rerequested` events with `installation_id`. The `checks` section uses them, with `fallback: statuses`. Fixtures include an App delivery of each event.
+- [ ] **Actions.** `create-check-run` and `update-check-run` in `github.yaml`, with `auth: app` and `checks: write`, and the `check_run.rerequested`, `check_run.requested_action` and `check_suite.rerequested` events with `installation_id`. A `check-runs` reporter uses them, `default` once the App is configured, with a new reporter field `fallback: statuses`. Fixtures include an App delivery of each event.
 - [ ] **Annotations.** The rendered list is checked against the ADR's shape (relative paths, no `..`, known levels), dropped entries are counted in the summary, and batches of 50 are sent as repeated updates, up to the manifest's `max`. A fuzz target covers the annotation decoder.
 - [ ] **Fallback.** With no App configured, the same workflow reports commit statuses, and says once in the run log that check runs need App mode.
 - [ ] **Rerun.** A `check_run.rerequested` delivery reruns the run when all hold:

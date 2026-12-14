@@ -46,6 +46,7 @@ steps:
 | `concurrency` | `allow` (default), `forbid`, `queue` or `replace`; see [Concurrency](#concurrency) |
 | `env` | Environment for every step; values may use `${{ }}`, including `${{ secrets.NAME }}` |
 | `triggers` | `type: manual`, `type: cron` with `cron:`, `type: call` (other workflows may [call it](#calling-workflows)), or an integration event; see [Integrations](integrations.md) |
+| `checks` | Commit checks the daemon reports for the run to GitHub, GitLab or another integration with a reporter; see [Commit checks](#commit-checks) |
 | `outputs` | Workflow outputs: a map from name to an expression over the steps' outputs, evaluated when a run succeeds. A [call step](#calling-workflows) that calls the workflow returns them. |
 | `steps` | The DAG; at least one step |
 
@@ -318,6 +319,37 @@ steps:
 - **Deadline.** `timeout` bounds the wait for the reply, per attempt, with no default and no ceiling. Past it, the delivery is cancelled, which stops a running turn, and the attempt fails. Without one, the step waits as long as the delivery does; `bots.turn_timeout` bounds each turn, but a message to a bot that is paused later waits in its queue until you resume or cancel it.
 - **Cancelling.** Cancelling the run, or its ending for another reason while the step waits, cancels the delivery.
 - **Seeing it.** `icaro runs get` shows the bot, the delivery and its status, and the command that prints its thread. The run page shows the same. The step's log records the post and how the delivery ended, and `icaro bot inbox <bot>` lists the message with `run:<run id>` under FROM.
+
+## Commit checks
+
+A `checks` block makes the daemon report the run's state to the commit it is about, the way CI servers do ([ADR 0060](../blueprint/docs/adr/0060-commit-checks.md)). Reporting is done by the daemon, outside the step graph, so a failed, cancelled or timed-out run still reports, and an approval or await shows as pending.
+
+```yaml workflow
+version: 1
+name: pr-tests
+triggers:
+  - integration: github
+    event: pull_request.synchronize
+checks:
+  - integration: github
+    name: "icaro / ${{ workflow.name }}"
+    target:
+      repo: ${{ trigger.repo }}
+      sha: ${{ trigger.head_sha }}
+    steps: [test]
+    summary: "${{ steps.test.outputs.report }}"
+steps:
+  - id: test
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    command: echo '{"report":"All 42 tests passed."}' > /icaro/output.json
+    outputs: {report: "json:report"}
+```
+
+- **Where it reports.** `integration` names an integration whose manifest has a checks reporter, and `reporter` picks one when it has several; without it, the manifest's default is used. The bundled `github` and `gitlab` manifests both report as commit statuses (`statuses`). `target` gives the fields the reporter needs: `repo` and `sha` on GitHub, `project_id`, `sha` and optionally `ref` on GitLab. `icaro integration show NAME` lists a reporter's target fields.
+- **What it reports.** The run gets one check named `name`, and each step listed in `steps` gets one more, named `<name> / <step id>`. The state follows the run: queued, running, waiting (an approval, await, call or bot step), succeeded, failed or cancelled. A step skipped by its own `when` reports skipped, and one skipped because a step it needs failed reports cancelled. The title says what happened ("Failed at test", "Running (1 of 3 steps done)"). The summary, for providers that show one, is a table of the steps followed by the workflow's `summary`, rendered when the run ends. Every text is secret-redacted. The check links to the run's page when `daemon.public_url` is set.
+- **Rendering.** `name` and `target` are rendered when the run starts, from `trigger`, `env`, `run` and `workflow`. `summary` is rendered at the end and may also read `steps.*`, where a step that did not run reads as empty. No field may read `secrets`, or an `env` entry that does.
+- **When it cannot report.** A target that renders empty, such as `trigger.head_sha` in a manual run, turns the check off; nothing is sent, and the reason is shown. A refused report is retried with backoff, honouring `Retry-After`, and never fails or delays the run. A restart re-sends the current state of every check that has not reached a final one. `icaro runs get RUN` and the run page show each check's state, why it is off, and the last failed report; `icaro doctor` warns about checks whose reports have failed for more than an hour.
+- **Credentials.** Reports go through the integration's action executor, with its host-bound credential: a GitHub token that can write commit statuses, or a GitLab project access token with the `api` scope and the Developer role.
 
 ## Expressions
 

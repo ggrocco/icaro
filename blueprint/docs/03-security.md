@@ -107,6 +107,7 @@
 | A microVM profile on a host without a usable `/dev/kvm`, or `kata-runtime check` failing | error | enable KVM (nested virtualization on a VM), install Kata, or move the profile to gVisor; Docker Desktop has no microVM runtime ([ADR 0048](adr/0048-microvm-runtime.md)) |
 | Vault entry with no grant (no session can read it) | warning | `icaro vault grant NAME --profile P`, or remove it ([ADR 0049](adr/0049-vault.md)) |
 | An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses | warning | write it as `private:<entry>` (keeping any `:port`) if the profile should reach it, or remove it ([ADR 0057](adr/0057-egress-address-guard.md), [ADR 0058](adr/0058-egress-allowlist-ports.md)) |
+| Commit check reports failing for over an hour | warning | check the integration's credentials and permissions on the target repository; the reporter keeps retrying, and the run page shows the last error ([ADR 0060](adr/0060-commit-checks.md)) |
 | Insecure permissions on `~/.icaro` | error | fixes to 0700/0600 |
 | Pending or failed migrations | error | runs or reports the migration |
 | Unverified image | error | re-pull by known digest |

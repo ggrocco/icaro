@@ -20,6 +20,17 @@ type WorkflowAction struct {
 	Hosts       []string                 `json:"hosts"`
 }
 
+// WorkflowReporter describes an integration's checks reporter: the
+// target fields a workflow's checks block gives it (ADR 0060).
+// It mirrors the JSON of workflow.ReporterInfo.
+type WorkflowReporter struct {
+	Integration string                   `json:"integration"`
+	Name        string                   `json:"name"`
+	Description string                   `json:"description,omitempty"`
+	Default     bool                     `json:"default,omitempty"`
+	Target      map[string]WorkflowInput `json:"target"`
+}
+
 // TriggerSpec is either a builtin trigger (Type manual|cron) or an
 // integration trigger (Integration + Event).
 // It mirrors the JSON of workflow.TriggerSpec.

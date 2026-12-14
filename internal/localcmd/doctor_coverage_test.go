@@ -36,6 +36,7 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"Bot profile not ready":                  "bot logins",
 	"Bot home fell back to a copy":           "bot homes",
 	"An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses": "egress private hosts",
+	"Commit check reports failing for over an hour":                                                       "check reports",
 }
 
 func TestDoctorCoversSecurityTable(t *testing.T) {

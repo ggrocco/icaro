@@ -190,6 +190,23 @@ export interface RunInfo {
   started_at?: string;
   finished_at?: string;
   steps?: StepInfo[];
+  checks?: RunCheck[];
+}
+
+// RunCheck is one commit check a run reports through an integration's
+// checks reporter (ADR 0060). off says why it is not reported at all;
+// error and attempts describe failing reports, which keep being retried.
+export interface RunCheck {
+  integration: string;
+  reporter: string;
+  name: string;
+  step?: string;
+  state: string;
+  off?: string;
+  error?: string;
+  failing_since?: string;
+  attempts?: number;
+  updated_at: string;
 }
 
 export interface ValidateResult {

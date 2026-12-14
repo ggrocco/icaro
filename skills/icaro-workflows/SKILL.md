@@ -101,6 +101,14 @@ steps:
   (`outputs: {passed: "${{ steps.test.outputs.passed }}"}`). Saving one
   can warn that a caller would break (a dropped output, a new required
   input): tell the human which callers to update next.
+- **Report to the commit with `checks`, not a status step.** A step that
+  sets a commit status is skipped when an earlier step fails. Instead add a
+  top-level `checks: [{integration: github, name: "icaro / ${{ workflow.name }}",
+  target: {repo: "${{ trigger.repo }}", sha: "${{ trigger.head_sha }}"}}]`
+  (GitLab: `target: {project_id, sha, ref}`); the daemon reports every state,
+  failures and cancellations included. `steps: [ids]` adds a check per step,
+  and `summary` (rendered at the end, may read `steps`) adds Markdown. No
+  field may read `secrets`.
 - **Bot steps.** A bot is a persistent agent that a person created
   (`icaro bot create`); no tool creates one, and the validator names the
   bots that exist. Write `bot: {name: <bot>, message: "..."}`, and add

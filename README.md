@@ -19,7 +19,7 @@ When several agents work on the same project, they need room to work independent
 | Work on several tasks at once | Run agents in separate worktrees and containers, with a configurable concurrency cap. |
 | Review a change while an agent works | Open a live preview at a predictable `<name>.localhost` URL when the project has a Compose stack. |
 | Stop repeating context | Share decisions, findings, tasks, and handoffs through project-scoped memory over MCP. |
-| Turn a repeated task into automation | Connect container steps, agent steps, integration actions, approvals, and waits in a workflow, and call one workflow from another. Run it manually, on a schedule, or from an event. |
+| Turn a repeated task into automation | Connect container steps, agent steps, integration actions, approvals, and waits in a workflow, and call one workflow from another. Run it manually, on a schedule, or from an event, and report its status to the commit on GitHub or GitLab. |
 | Write workflows faster | Describe what you want to the workflow assistant. It drafts and validates the YAML with your own Claude Code or Codex login, and you review each change as a diff before saving. |
 | Keep agents on call | Create bots: persistent agents with their own login, memory, workspace, and conversations. Message them from the web UI, the CLI, or a workflow step, and let them ask each other for help. |
 | Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs or messages to bots fail. |
@@ -139,7 +139,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | --- | --- |
 | [Sessions](docs/sessions.md) and [previews](docs/previews.md) | Profiles, worktrees, provider logins, network policy, isolation levels, and per-session preview URLs |
 | [Browser sessions](docs/browser.md) and the [vault](docs/vault.md) | A desktop with Chrome that agents drive and you can take over, and audited logins and tokens for them |
-| [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent, call and bot steps, inputs and outputs, schedules, approvals, and runnable YAML |
+| [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent, call and bot steps, inputs and outputs, schedules, approvals, commit checks, and runnable YAML |
 | [Workflow assistant](docs/assistant.md) | Draft workflows in a chat beside the editor, using your own agent CLI login |
 | [Bots](docs/bots.md) | Persistent agents you message from the web UI, the CLI or a workflow, each with its own login, memory, workspace and threads |
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
