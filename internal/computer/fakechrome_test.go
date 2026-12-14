@@ -38,6 +38,17 @@ type fakeChrome struct {
 	// down refuses that many commands as the supervisor does while no
 	// browser runs.
 	down int
+	// dialog is a JavaScript dialog open; the page's answers wait for it
+	// in blocked.
+	dialog  bool
+	blocked [][]byte
+	focused int64
+	// noise is how many title changes, each a store write for the
+	// driver, go before the events an input causes, so the driver is
+	// still reading them when the input's answer arrives.
+	noise int
+	// clicks are the elements left-button releases hit.
+	clicks []int64
 }
 
 type fakePage struct {
@@ -57,6 +68,10 @@ type fakeDoc struct {
 	nodes  map[string][]axNode
 	boxes  map[int64][]float64
 	attrs  map[int64][]string
+	// els are the elements the acting tools reach, and onTop the ones over
+	// others, in hit order.
+	els   map[int64]*fakeEl
+	onTop []int64
 }
 
 func newFakeChrome(t *testing.T) *fakeChrome {
@@ -274,6 +289,11 @@ func (f *fakeChrome) reply(m cdp.Message) [][]byte {
 	_ = json.Unmarshal(m.Params, &p)
 	var evs [][]byte
 	res, err := f.answer(m, p.URL, p.TargetID, p.FrameID, p.BackendNodeID, p.EntryID, &evs)
+	if f.dialog && pageBlocking[m.Method] {
+		// The input opened a dialog, which holds its answer.
+		f.blocked = append(f.blocked, response(m.ID, res, err))
+		return evs
+	}
 	return append(evs, response(m.ID, res, err))
 }
 
@@ -395,7 +415,7 @@ func (f *fakeChrome) answer(m cdp.Message, url, target, frame string, backend in
 	case "Page.createIsolatedWorld":
 		return map[string]any{"executionContextId": 42}, nil
 	case "Runtime.callFunctionOn":
-		return map[string]any{"result": map[string]any{"type": "string", "value": "complete"}}, nil
+		return f.call(m, pg)
 	case "Accessibility.getFullAXTree":
 		nodes, ok := f.docOf(pg).nodes[frame]
 		if !ok && frame != "" {
@@ -406,6 +426,13 @@ func (f *fakeChrome) answer(m cdp.Message, url, target, frame string, backend in
 		}
 		return map[string]any{"nodes": nodes}, nil
 	case "DOM.describeNode":
+		var o struct {
+			ObjectID string `json:"objectId"`
+		}
+		_ = json.Unmarshal(m.Params, &o)
+		if o.ObjectID != "" {
+			backend = objBackend(o.ObjectID)
+		}
 		return map[string]any{"node": map[string]any{"backendNodeId": backend, "attributes": f.docOf(pg).attrs[backend]}}, nil
 	case "Page.getLayoutMetrics":
 		return map[string]any{"cssLayoutViewport": map[string]any{"clientWidth": 1280, "clientHeight": 800, "pageX": 0, "pageY": 50}}, nil
@@ -422,6 +449,9 @@ func (f *fakeChrome) answer(m cdp.Message, url, target, frame string, backend in
 		_ = json.Unmarshal(m.Params, &p)
 		clip, _ := json.Marshal(p.Clip)
 		return map[string]any{"data": base64.StdEncoding.EncodeToString(append([]byte("png:"), clip...))}, nil
+	}
+	if res, err, ok := f.input(m, pg, backend, evs); ok {
+		return res, err
 	}
 	return nil, fakeErr("'" + m.Method + "' wasn't found")
 }

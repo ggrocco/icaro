@@ -165,21 +165,27 @@ func (h *Host) runBrowser(ctx context.Context) error {
 	waitc := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()
-		// A process the browser left behind may still hold the pipe.
-		_ = outR.Close()
+		// What the browser wrote before it exited is still read, but a
+		// process it left behind may hold the pipe open: the reading
+		// stops when it finds nothing more for drainPipe.
+		_ = outR.SetReadDeadline(time.Now().Add(drainPipe))
 		waitc <- err
 	}()
 	// The reading ends when the browser exits, or when it closes its pipe
 	// or writes past the frame limit; then it is done either way.
-	if err := h.readBrowser(ctx, outR); err != nil && !errors.Is(err, os.ErrClosed) {
+	if err := h.readBrowser(ctx, outR); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 		h.say("reading the browser: %v", err)
 	}
+	_ = outR.Close()
 	_ = cmd.Process.Kill()
 	err = <-waitc
 	h.setBrowser(ctx, nil)
 	_ = cmdW.Close()
 	return err
 }
+
+// drainPipe is how long the browser's pipe is read for after it exits.
+const drainPipe = time.Second
 
 // readBrowser relays the browser's NUL-terminated messages to the client
 // as frames.

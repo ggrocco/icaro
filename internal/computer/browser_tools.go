@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"icaro/internal/logs"
@@ -24,7 +25,19 @@ const (
 	ToolBrowserSnapshot   = "browser_snapshot"
 	ToolBrowserScreenshot = "browser_screenshot"
 	ToolBrowserWait       = "browser_wait"
+	ToolBrowserClick      = "browser_click"
+	ToolBrowserType       = "browser_type"
+	ToolBrowserSelect     = "browser_select"
+	ToolBrowserCheck      = "browser_check"
+	ToolBrowserPress      = "browser_press"
+	ToolBrowserScroll     = "browser_scroll"
+	ToolBrowserHover      = "browser_hover"
+	ToolBrowserDialog     = "browser_dialog"
+	ToolBrowserSteps      = "browser_steps"
 )
+
+// maxLoggedText caps what the browser log keeps of typed text.
+const maxLoggedText = 200
 
 // Caller is who calls a browser tool: a bot, the thread its turn works
 // on, and the delivery it answers.
@@ -167,6 +180,97 @@ func (b *Browsers) Wait(ctx context.Context, c Caller, tab string, cond Conditio
 	return v.(*ActionResult), nil
 }
 
+// action runs an acting tool on one of the caller's tabs.
+func (b *Browsers) action(ctx context.Context, c Caller, name, tab string, dialogOK bool, do func(context.Context, *opEnv) (*ActionResult, error)) (*ActionResult, error) {
+	v, err := b.call(ctx, c, &browserOp{name: name, tab: tab, acts: true, run: opAction(dialogOK, do)}, b.o.CallTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return v.(*ActionResult), nil
+}
+
+// Click clicks an element after checking a click would reach it.
+func (b *Browsers) Click(ctx context.Context, c Caller, tab string, a Click) (*ActionResult, error) {
+	a, err := a.normal()
+	if err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserClick, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doClick(ctx, a) })
+}
+
+// Type replaces a text field's text, refusing secret fields.
+func (b *Browsers) Type(ctx context.Context, c Caller, tab string, t Typing) (*ActionResult, error) {
+	if err := t.check(); err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserType, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doType(ctx, t) })
+}
+
+// Select picks an option of a select element.
+func (b *Browsers) Select(ctx context.Context, c Caller, tab, ref, option string) (*ActionResult, error) {
+	if _, err := ParseRef(ref); err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserSelect, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doSelect(ctx, ref, option) })
+}
+
+// Check checks or unchecks a checkbox, radio button or switch.
+func (b *Browsers) Check(ctx context.Context, c Caller, tab, ref string, checked bool) (*ActionResult, error) {
+	if _, err := ParseRef(ref); err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserCheck, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doCheck(ctx, ref, checked) })
+}
+
+// Press presses a key or a chord in the focused element.
+func (b *Browsers) Press(ctx context.Context, c Caller, tab, key string) (*ActionResult, error) {
+	k, err := parseKey(key)
+	if err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserPress, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doPress(ctx, k) })
+}
+
+// Scroll scrolls an element into view, or the page or an element in a
+// direction.
+func (b *Browsers) Scroll(ctx context.Context, c Caller, tab string, s Scroll) (*ActionResult, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserScroll, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doScroll(ctx, s) })
+}
+
+// Hover moves the pointer over an element.
+func (b *Browsers) Hover(ctx context.Context, c Caller, tab, ref string) (*ActionResult, error) {
+	if _, err := ParseRef(ref); err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserHover, tab, false, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doHover(ctx, ref) })
+}
+
+// Dialog answers the JavaScript dialog open on a tab.
+func (b *Browsers) Dialog(ctx context.Context, c Caller, tab string, a DialogAnswer) (*ActionResult, error) {
+	if err := a.check(); err != nil {
+		return nil, err
+	}
+	return b.action(ctx, c, ToolBrowserDialog, tab, true, func(ctx context.Context, x *opEnv) (*ActionResult, error) { return x.doDialog(ctx, a) })
+}
+
+// Steps runs a batch of steps on one tab and returns each step's outcome
+// and one snapshot, as text; done hears each step as it ends.
+func (b *Browsers) Steps(ctx context.Context, c Caller, tab string, steps []Step, done func(StepOutcome)) (text, url string, err error) {
+	if err := checkSteps(steps); err != nil {
+		return "", "", err
+	}
+	redact := b.redactor(ctx)
+	v, err := b.call(ctx, c, &browserOp{name: ToolBrowserSteps, tab: tab, acts: true, run: opSteps(steps, redact.RedactString, done)}, b.o.CallTimeout)
+	if err != nil {
+		return "", "", err
+	}
+	out := v.(*stepsOut)
+	return out.text(len(steps)), out.URL, nil
+}
+
 func (b *Browsers) redactor(ctx context.Context) *logs.Redactor {
 	var values []string
 	if b.o.Secrets != nil {
@@ -188,8 +292,18 @@ type LogLine struct {
 	// Target is the role and name of the element acted on.
 	Target string `json:"target,omitempty"`
 	// Text is what was typed into a field that is not secret, capped.
-	Text    string `json:"text,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Step is the step's number when browser_steps ran the tool.
+	Step    int    `json:"step,omitempty"`
 	Outcome string `json:"outcome"`
+}
+
+// capText caps typed text for the browser log.
+func capText(s string) string {
+	if r := []rune(s); len(r) > maxLoggedText {
+		return string(r[:maxLoggedText]) + "…"
+	}
+	return s
 }
 
 // record appends a line to the caller's browser log, redacted as it is
@@ -393,7 +507,7 @@ func RegisterBrowserTools(srv *mcp.Server, b *Browsers, callers Callers) {
 				return nil, err
 			}
 			if in.Timeout == 0 {
-				in.Timeout = 10
+				in.Timeout = int(defaultWait.Seconds())
 			}
 			res, err := b.Wait(ctx, c, in.Tab, Condition{Text: in.Text, Ref: in.Ref, URL: in.URL, Timeout: time.Duration(in.Timeout) * time.Second})
 			l := LogLine{Tool: ToolBrowserWait, Tab: in.Tab, Outcome: outcome(err)}
@@ -405,5 +519,177 @@ func RegisterBrowserTools(srv *mcp.Server, b *Browsers, callers Callers) {
 				return nil, err
 			}
 			return wrapJSON(ctx, "browser:"+Origin(res.URL), res), nil
+		})
+	registerActingTools(add, b, acting, wrap, wrapJSON)
+}
+
+// registerActingTools adds the tools that act on a page (ADR 0054). Each
+// logs the target's role and name; typed text is logged only once the
+// field was found not to be secret.
+func registerActingTools(add func(name, title, desc, schema string, ann *mcp.Annotations, h func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error)),
+	b *Browsers, acting *mcp.Annotations, wrap func(ctx context.Context, source, text string) string, wrapJSON func(ctx context.Context, source string, v any) *mcp.ToolResult) {
+	answer := func(ctx context.Context, c Caller, tool, tab, text string, res *ActionResult, err error) (*mcp.ToolResult, error) {
+		l := LogLine{Tool: tool, Tab: tab, Outcome: outcome(err)}
+		if res != nil {
+			l.Origin, l.Target, l.Text = Origin(res.URL), res.Target, capText(text)
+		}
+		b.record(ctx, c, l)
+		if err != nil {
+			return nil, err
+		}
+		return wrapJSON(ctx, "browser:"+Origin(res.URL), res), nil
+	}
+	const settles = " It waits for the page to settle and reports its URL, whether a new page loaded, and any dialog the action opened."
+	add(ToolBrowserClick, "Click an element", "Click an element by its reference from the last snapshot. It is scrolled into view and must be shown, "+
+		"enabled and on top at its centre: one under an overlay or a frame fails as covered, and is never clicked."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab","ref"],"properties":{
+  "tab":{"type":"string"},"ref":{"type":"string"},
+  "button":{"enum":["left","right","middle"],"description":"Default left."},
+  "count":{"type":"integer","minimum":1,"maximum":3,"description":"2 for a double click; default 1."}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct {
+				Tab, Ref, Button string
+				Count            int
+			}
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			res, err := b.Click(ctx, c, in.Tab, Click{Ref: in.Ref, Button: in.Button, Count: in.Count})
+			return answer(ctx, c, ToolBrowserClick, in.Tab, "", res, err)
+		})
+	add(ToolBrowserType, "Type into a field", "Type text into a text field by reference, replacing its text (empty text clears it); submit presses "+
+		"Enter after it. Password, one-time code and payment card fields are refused: secrets are entered only by sign_in or by a person."+settles,
+		fmt.Sprintf(`{"type":"object","additionalProperties":false,"required":["tab","ref","text"],"properties":{
+  "tab":{"type":"string"},"ref":{"type":"string"},"text":{"type":"string","maxLength":%d},"submit":{"type":"boolean"}}}`, maxTypeText), acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct {
+				Tab, Ref string
+				Text     *string
+				Submit   bool
+			}
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			if in.Text == nil {
+				return nil, fmt.Errorf("%w: give text (empty clears the field)", ErrBrowserInput)
+			}
+			res, err := b.Type(ctx, c, in.Tab, Typing{Ref: in.Ref, Text: *in.Text, Submit: in.Submit})
+			return answer(ctx, c, ToolBrowserType, in.Tab, *in.Text, res, err)
+		})
+	add(ToolBrowserSelect, "Pick an option", "Pick an option of a list box (a select element) by its value or its label."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab","ref","option"],"properties":{
+  "tab":{"type":"string"},"ref":{"type":"string"},"option":{"type":"string","description":"The option's value or label."}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct{ Tab, Ref, Option string }
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			res, err := b.Select(ctx, c, in.Tab, in.Ref, in.Option)
+			return answer(ctx, c, ToolBrowserSelect, in.Tab, "", res, err)
+		})
+	add(ToolBrowserCheck, "Check a box", "Check or uncheck a checkbox, radio button or switch by reference, with a click that must reach it; "+
+		"one already in that state is left alone."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab","ref","checked"],"properties":{
+  "tab":{"type":"string"},"ref":{"type":"string"},"checked":{"type":"boolean"}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct {
+				Tab, Ref string
+				Checked  *bool
+			}
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			if in.Checked == nil {
+				return nil, fmt.Errorf("%w: give checked", ErrBrowserInput)
+			}
+			res, err := b.Check(ctx, c, in.Tab, in.Ref, *in.Checked)
+			return answer(ctx, c, ToolBrowserCheck, in.Tab, "", res, err)
+		})
+	add(ToolBrowserPress, "Press a key", "Press a key in the focused element: Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp, ArrowDown, "+
+		"ArrowLeft, ArrowRight, Home, End, PageUp or PageDown, or a chord such as Control+A or Shift+Tab. Type text with browser_type."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab","key"],"properties":{"tab":{"type":"string"},"key":{"type":"string"}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct{ Tab, Key string }
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			res, err := b.Press(ctx, c, in.Tab, in.Key)
+			return answer(ctx, c, ToolBrowserPress, in.Tab, "", res, err)
+		})
+	add(ToolBrowserScroll, "Scroll", "Scroll an element into view by reference, or scroll the page, or the element named, up, down, left or right "+
+		"by most of the viewport."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab"],"properties":{
+  "tab":{"type":"string"},"ref":{"type":"string"},"direction":{"enum":["up","down","left","right"]}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct{ Tab, Ref, Direction string }
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			res, err := b.Scroll(ctx, c, in.Tab, Scroll{Ref: in.Ref, Direction: in.Direction})
+			return answer(ctx, c, ToolBrowserScroll, in.Tab, "", res, err)
+		})
+	add(ToolBrowserHover, "Hover over an element", "Move the pointer over an element by reference, as for a menu that opens on hover; "+
+		"it must be on top at its centre, as for a click."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab","ref"],"properties":{"tab":{"type":"string"},"ref":{"type":"string"}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct{ Tab, Ref string }
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			res, err := b.Hover(ctx, c, in.Tab, in.Ref)
+			return answer(ctx, c, ToolBrowserHover, in.Tab, "", res, err)
+		})
+	add(ToolBrowserDialog, "Answer a dialog", "Answer the JavaScript dialog (alert, confirm or prompt) open on a tab, which snapshots and "+
+		"action results show: accept, with text for a prompt, or dismiss. The page does nothing else until it is answered."+settles,
+		`{"type":"object","additionalProperties":false,"required":["tab"],"properties":{
+  "tab":{"type":"string"},"accept":{"type":"boolean"},"dismiss":{"type":"boolean"},"text":{"type":"string","description":"A prompt's answer."}}}`, acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct {
+				Tab             string
+				Accept, Dismiss bool
+				Text            string
+			}
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			res, err := b.Dialog(ctx, c, in.Tab, DialogAnswer{Accept: in.Accept, Dismiss: in.Dismiss, Text: in.Text})
+			return answer(ctx, c, ToolBrowserDialog, in.Tab, in.Text, res, err)
+		})
+	add(ToolBrowserSteps, "Run steps on a tab", fmt.Sprintf("Run up to %d steps on one tab, in order. Each step is one of %s, with that tool's "+
+		"arguments and checks. References come from the snapshot taken before the call: after a step loads a new page, later references fail "+
+		"as stale. It stops at the first step that fails and returns each step's outcome and one snapshot of the page.", maxSteps, strings.Join(StepActions, ", ")),
+		fmt.Sprintf(`{"type":"object","additionalProperties":false,"required":["tab","steps"],"properties":{
+  "tab":{"type":"string"},
+  "steps":{"type":"array","minItems":1,"maxItems":%d,"items":{"type":"object","additionalProperties":false,"required":["action"],"properties":{
+    "action":{"enum":["%s"]},
+    "ref":{"type":"string"},"button":{"enum":["left","right","middle"]},"count":{"type":"integer","minimum":1,"maximum":3},
+    "text":{"type":"string"},"submit":{"type":"boolean"},"option":{"type":"string"},"checked":{"type":"boolean"},
+    "key":{"type":"string"},"direction":{"enum":["up","down","left","right"]},"url":{"type":"string"},
+    "timeout":{"type":"integer","minimum":1,"maximum":%d}}}}}}`, maxSteps, strings.Join(StepActions, `","`), int(maxWait.Seconds())), acting,
+		func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error) {
+			var in struct {
+				Tab   string `json:"tab"`
+				Steps []Step `json:"steps"`
+			}
+			if err := mcp.DecodeArgs(args, &in); err != nil {
+				return nil, err
+			}
+			// Each step is a line of its own, written as it ends.
+			lctx := context.WithoutCancel(ctx)
+			text, url, err := b.Steps(ctx, c, in.Tab, in.Steps, func(o StepOutcome) {
+				l := LogLine{Tool: o.Step.tool(), Tab: in.Tab, Step: o.N, Origin: Origin(o.URL), Outcome: outcome(o.Err)}
+				if o.Result != nil {
+					l.Target = o.Result.Target
+					if o.Step.Action == "type" {
+						l.Text = capText(*o.Step.Text)
+					}
+				}
+				b.record(lctx, c, l)
+			})
+			if err != nil {
+				b.record(ctx, c, LogLine{Tool: ToolBrowserSteps, Tab: in.Tab, Outcome: outcome(err)})
+				return nil, err
+			}
+			return mcp.TextResult(wrap(ctx, "browser:"+Origin(url), text)), nil
 		})
 }

@@ -202,8 +202,17 @@ A bot with a computer is served browser tools on its MCP server; a bot without o
 | `browser_navigate {tab, url \| back \| forward \| reload}` | Moves a tab. A closed or fenced tab reopens at the URL given or its last one. |
 | `browser_snapshot {tab}` | The page as text: one line per element, each with a reference such as `@3:0:51`, those in view first. |
 | `browser_screenshot {tab, ref?}` | A PNG of the viewport, or of one element. |
-| `browser_wait {tab, text \| ref \| url, timeout?}` | Waits up to 30 seconds for text, an element or a URL. |
+| `browser_wait {tab, text \| ref \| url, timeout?}` | Waits for text, an element or a URL: 10 seconds unless `timeout` says otherwise, at most 30. |
 | `browser_close {tab}` | Closes a tab. |
+| `browser_click {tab, ref, button?, count?}` | Clicks an element: left, right or middle, once, twice or three times. |
+| `browser_hover {tab, ref}` | Moves the pointer over an element, as for a menu that opens on hover. |
+| `browser_type {tab, ref, text, submit?}` | Replaces a field's text (empty text clears it); `submit` presses Enter after it. |
+| `browser_select {tab, ref, option}` | Picks an option of a list box by its value or its label. |
+| `browser_check {tab, ref, checked}` | Checks or unchecks a checkbox, radio button or switch; one already in that state is left alone. |
+| `browser_press {tab, key}` | Presses a key in the focused element: Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown, or a chord such as `Control+A` or `Shift+Tab`. |
+| `browser_scroll {tab, ref?, direction?}` | Scrolls an element into view, or the page or an element by most of the viewport. |
+| `browser_dialog {tab, accept \| dismiss, text?}` | Answers the alert, confirm or prompt open on a tab. |
+| `browser_steps {tab, steps}` | Runs up to 20 of the acting tools and `browser_wait` on one tab, in order, and returns each step's outcome and one snapshot. |
 
 What they return:
 
@@ -212,10 +221,13 @@ What they return:
 - **Snapshots.** At most 200 elements and 20,000 characters. A snapshot that repeats the last one is `(page unchanged)`. Password, one-time-code and card fields show no value. `challenge: needs-person` marks a CAPTCHA or similar, which the bot must not try to solve.
 - **Untrusted.** Everything a page says reaches the agent inside the untrusted-data envelope, with the daemon's secret values and secret-looking URL parameters (`token`, `code`, `sig` and the like) redacted.
 - **Fencing.** If the browser exits or contact with the computer is lost while an action is in flight, the action is reported as `uncertain` and its tab is **fenced**. A fenced tab takes no action until it is navigated, so nothing is repeated by accident.
+- **Acting.** An action finds its element by reference, scrolls it into view, and needs it shown and enabled. A click, hover or check also needs the element on top at its centre: one under an overlay, a cookie banner or another frame fails as `covered` and is never clicked. The action then waits for the page to settle and reports its URL, whether a new page loaded, and any dialog it opened. While a dialog is open, the page does nothing else, so every action but `browser_dialog` is refused.
+- **Typing.** `browser_type` refuses password, one-time-code and payment card fields: secrets reach a page only through a person, or `sign_in` once the vault serves it. `browser_press` takes letters and digits only in a chord with Control, Alt or Meta, and refuses paste.
+- **Steps.** `browser_steps` stops at the first step that fails, and the steps after it do not run. Its references come from the snapshot taken before the call, so after a step loads a new page, later references fail as stale; a `wait` step can wait for the new page first. Each step is checked, refused and logged as the tool it names.
 - **Holds.** While a person has control of the computer, every browser tool is refused with `person_has_control`.
 - **Time.** A call ends after 60 seconds, a wait after its timeout plus 10.
 
-Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin and the outcome, redacted as it is written. Screenshots are not logged, only that one was taken.
+Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret. Screenshots are not logged, only that one was taken.
 
 ## Logins
 

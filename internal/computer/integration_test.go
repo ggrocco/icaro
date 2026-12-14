@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -253,10 +256,93 @@ func browserTools(t *testing.T, ctx context.Context, m *Manager, st *store.Store
 	if res, err := b.Navigate(ctx, c, tab, Navigation{Back: true}); err != nil || res.URL != "about:blank" {
 		t.Fatalf("back: %+v %v", res, err)
 	}
+	actingTools(t, ctx, b, c, tab)
 	if err := b.Close(ctx, c, tab); err != nil {
 		t.Fatal(err)
 	}
 	if tabs, err := b.Tabs(ctx, c); err != nil || len(tabs) != 0 {
 		t.Fatalf("tabs after close: %+v %v", tabs, err)
+	}
+}
+
+// actingForm is a page to act on: fields, a box, a list, a button that
+// reports what was entered in the title, one under an overlay, and one
+// that asks.
+const actingForm = `<title>Form</title>
+<input id=email aria-label=Email>
+<input type=password aria-label=Password>
+<input type=checkbox id=agree><label for=agree>Agree</label>
+<select aria-label=Country><option value=br>Brazil</option><option value=pt>Portugal</option></select>
+<button onclick="document.title='bought '+document.getElementById('email').value+' '+document.querySelector('select').value+' '+document.getElementById('agree').checked">Buy</button>
+<div style="position:relative"><button>Under</button><div style="position:absolute;left:0;top:0;width:300px;height:100%;background:#eee"></div></div>
+<button onclick="alert('Sure?')">Delete</button>
+<div style="height:3000px"></div>`
+
+// actingTools drives the acting tools on a page loaded from a data URL,
+// which the tools themselves never open.
+func actingTools(t *testing.T, ctx context.Context, b *Browsers, c Caller, tab string) {
+	t.Helper()
+	_, err := b.call(ctx, c, &browserOp{name: "load", tab: tab, acts: true, navigates: true, run: func(ctx context.Context, x *opEnv) (any, error) {
+		if err := x.session(ctx); err != nil {
+			return nil, err
+		}
+		_, _, err := x.navigate(ctx, "data:text/html,"+url.PathEscape(actingForm))
+		return nil, err
+	}}, time.Minute)
+	if err != nil {
+		t.Fatalf("load the form: %v", err)
+	}
+	text, _, err := b.Snapshot(ctx, c, tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := map[string]string{}
+	for _, m := range regexp.MustCompile(`(@\d+:\d+:\d+) (\w+) "([^"]*)"`).FindAllStringSubmatch(text, -1) {
+		refs[m[2]+" "+m[3]] = m[1]
+	}
+	ref := func(name string) string {
+		t.Helper()
+		r, ok := refs[name]
+		if !ok {
+			t.Fatalf("no %s in\n%s", name, text)
+		}
+		return r
+	}
+	if _, err := b.Type(ctx, c, tab, Typing{Ref: ref("textbox Email"), Text: "pat@example.com"}); err != nil {
+		t.Fatalf("type: %v", err)
+	}
+	if _, err := b.Type(ctx, c, tab, Typing{Ref: ref("textbox Password"), Text: "x"}); !errors.Is(err, ErrRefused) {
+		t.Fatalf("password: %v", err)
+	}
+	if res, err := b.Check(ctx, c, tab, ref("checkbox Agree"), true); err != nil || res.Checked == nil || !*res.Checked {
+		t.Fatalf("check: %+v %v", res, err)
+	}
+	if res, err := b.Select(ctx, c, tab, ref("combobox Country"), "Portugal"); err != nil || res.Selected != "Portugal" {
+		t.Fatalf("select: %+v %v", res, err)
+	}
+	if _, err := b.Click(ctx, c, tab, Click{Ref: ref("button Under")}); !errors.Is(err, ErrNotActionable) || !strings.Contains(err.Error(), "covered") {
+		t.Fatalf("covered: %v", err)
+	}
+	if res, err := b.Click(ctx, c, tab, Click{Ref: ref("button Buy")}); err != nil || res.Title != "bought pat@example.com pt true" || res.Changed {
+		t.Fatalf("click: %+v %v", res, err)
+	}
+	if res, err := b.Click(ctx, c, tab, Click{Ref: ref("button Delete")}); err != nil || res.Dialog != `alert "Sure?"` {
+		t.Fatalf("a click that asks: %+v %v", res, err)
+	}
+	if _, err := b.Dialog(ctx, c, tab, DialogAnswer{Accept: true}); err != nil {
+		t.Fatalf("dialog: %v", err)
+	}
+	if _, err := b.Scroll(ctx, c, tab, Scroll{Direction: "down"}); err != nil {
+		t.Fatalf("scroll: %v", err)
+	}
+	empty := ""
+	out, _, err := b.Steps(ctx, c, tab, []Step{
+		{Action: "type", Ref: ref("textbox Email"), Text: &empty},
+		{Action: "press", Key: "Tab"},
+		{Action: "hover", Ref: ref("button Buy")},
+		{Action: "click", Ref: ref("button Buy")},
+	}, func(StepOutcome) {})
+	if err != nil || !strings.Contains(out, "step 4 click") || strings.Contains(out, "failed") || !strings.Contains(out, `"bought pt true"`) {
+		t.Fatalf("steps: %v\n%s", err, out)
 	}
 }

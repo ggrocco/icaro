@@ -501,9 +501,9 @@ func TestBrowserConnectFailures(t *testing.T) {
 	be.fc.mu.Lock()
 	be.fc.down = 2
 	be.fc.mu.Unlock()
-	discovers := be.fc.calledN("Target.setDiscoverTargets")
+	discovers, dials := be.fc.calledN("Target.setDiscoverTargets"), be.fc.dialCount()
 	be.fc.cut()
-	eventually(t, "a new connection", func() bool { _, err := be.b.Tabs(ctx, be.c); return err == nil })
+	eventually(t, "a new connection", func() bool { _, err := be.b.Tabs(ctx, be.c); return err == nil && be.fc.dialCount() > dials })
 	if n := be.fc.calledN("Target.setDiscoverTargets") - discovers; n != 3 {
 		t.Fatalf("discover called %d times", n)
 	}

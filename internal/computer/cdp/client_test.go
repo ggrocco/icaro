@@ -254,6 +254,59 @@ func TestClientRefusesBadInput(t *testing.T) {
 	}
 }
 
+// TestClientFlush: a call's answer can overtake events queued ahead of
+// it; a flush waits until the reader has taken them.
+func TestClientFlush(t *testing.T) {
+	a, b := net.Pipe()
+	c := NewClient(a)
+	defer func() { _ = c.Close() }()
+	fakeBrowser(t, b, func(m Message) [][]byte {
+		return [][]byte{[]byte(`{"method":"Page.frameStartedLoading","params":{}}`), []byte(`{"method":"Page.frameNavigated","params":{}}`),
+			[]byte(`{"id":` + itoa(m.ID) + `,"result":{}}`)}
+	})
+	ctx := context.Background()
+	if err := c.Flush(ctx); err != nil {
+		t.Fatalf("nothing queued: %v", err)
+	}
+	if err := c.Call(ctx, "", "Page.reload", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	flushed := make(chan error, 1)
+	go func() { flushed <- c.Flush(ctx) }()
+	for _, want := range []string{"Page.frameStartedLoading", "Page.frameNavigated"} {
+		select {
+		case err := <-flushed:
+			t.Fatalf("flushed before %s was taken: %v", want, err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if ev := <-c.Events(); ev.Method != want {
+			t.Fatalf("event %s, want %s", ev.Method, want)
+		}
+	}
+	if err := <-flushed; err != nil {
+		t.Fatal(err)
+	}
+
+	// A flush ends with its context or the connection.
+	if err := c.Call(ctx, "", "Page.reload", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := c.Flush(cctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unread events: %v", err)
+	}
+	go func() { flushed <- c.Flush(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+	_ = c.Close()
+	if err := <-flushed; !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed while waiting: %v", err)
+	}
+	if err := c.Flush(ctx); !errors.Is(err, ErrClosed) {
+		t.Fatalf("closed: %v", err)
+	}
+}
+
 func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)

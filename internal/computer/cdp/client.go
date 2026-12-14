@@ -39,6 +39,7 @@ type Client struct {
 	forget  chan int64
 	writes  chan []byte
 	events  chan Event
+	flushes chan chan struct{}
 	closing chan struct{}
 	done    chan struct{}
 	once    sync.Once
@@ -59,6 +60,7 @@ func NewClient(conn io.ReadWriteCloser) *Client {
 		forget:  make(chan int64),
 		writes:  make(chan []byte),
 		events:  make(chan Event),
+		flushes: make(chan chan struct{}),
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -83,6 +85,28 @@ func (c *Client) Err() error {
 		return c.err
 	default:
 		return nil
+	}
+}
+
+// Flush returns once every event that arrived before it has been taken
+// from Events. A call's answer can reach its caller while events that
+// came ahead of it on the connection still wait in the queue; a caller
+// that flushes, then asks the reader of Events, sees their effects.
+func (c *Client) Flush(ctx context.Context) error {
+	done := make(chan struct{})
+	// The loop never blocks, so only its end stops it taking the flush.
+	select {
+	case c.flushes <- done:
+	case <-c.done:
+		return ErrClosed
+	}
+	select {
+	case <-done:
+		return nil
+	case <-c.done:
+		return ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -199,6 +223,14 @@ func (c *Client) loop(frames <-chan Message, failed <-chan error) {
 	calls := map[int64]chan Message{}
 	var outbox []pending
 	var queue []Event
+	// A flush waits until taken reaches the count of events that had
+	// arrived when it came.
+	type flush struct {
+		at   int64
+		done chan struct{}
+	}
+	var flushes []flush
+	var arrived, taken int64
 	end := func(err error) {
 		c.err = err
 		_ = c.conn.Close()
@@ -244,9 +276,21 @@ func (c *Client) loop(frames <-chan Message, failed <-chan error) {
 				return
 			}
 			queue = append(queue, Event{Method: m.Method, SessionID: m.SessionID, Params: m.Params})
+			arrived++
+		case done := <-c.flushes:
+			if taken == arrived {
+				close(done)
+				continue
+			}
+			flushes = append(flushes, flush{at: arrived, done: done})
 		case out <- head:
 			queue[0] = Event{}
 			queue = queue[1:]
+			taken++
+			for len(flushes) > 0 && flushes[0].at <= taken {
+				close(flushes[0].done)
+				flushes = flushes[1:]
+			}
 		case err := <-failed:
 			end(err)
 			return

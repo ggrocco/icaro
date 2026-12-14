@@ -52,6 +52,15 @@ type ActionResult struct {
 	Changed bool `json:"document_changed"`
 	// Error is why the page did not load, when it did not.
 	Error string `json:"error,omitempty"`
+	// Target is the role and name of the element acted on.
+	Target string `json:"target,omitempty"`
+	// Dialog is a JavaScript dialog the action opened, which holds the
+	// page until browser_dialog answers it.
+	Dialog string `json:"dialog,omitempty"`
+	// Selected is the label of the option browser_select picked.
+	Selected string `json:"selected,omitempty"`
+	// Checked is the state browser_check left.
+	Checked *bool `json:"checked,omitempty"`
 }
 
 // createTarget opens a new target for the op's tab and loads url in it;
@@ -352,69 +361,69 @@ func opSnapshot(redact func(string) string) func(context.Context, *opEnv) (any, 
 		if err := x.session(ctx); err != nil {
 			return nil, err
 		}
-		fs, err := x.frames(ctx)
+		s, err := x.snapshot(ctx, redact)
 		if err != nil {
 			return nil, err
 		}
-		url, title := x.info(ctx)
-		p := page{URL: url, Title: title, Rev: x.tab.Rev, Dialog: x.tab.Dialog}
-		var elems []element
-		var ids []string
-		for i, f := range fs {
-			if isChallenge(f.url, title) {
-				p.Challenge = true
-			}
-			if len(ids) == maxSnapshotFrames {
-				p.FramesLeft++
-				continue
-			}
-			params := map[string]any{}
-			if i > 0 {
-				params["frameId"] = f.id
-			}
-			var tree struct {
-				Nodes []axNode `json:"nodes"`
-			}
-			if err := x.c.Call(ctx, x.tab.Session, "Accessibility.getFullAXTree", params, &tree); err != nil {
-				if i == 0 {
-					return nil, err
-				}
-				// A frame in another process is out of reach here.
-				p.FramesLeft++
-				continue
-			}
-			elems = append(elems, candidates(len(ids), frameNodes{Nodes: tree.Nodes})...)
-			ids = append(ids, f.id)
-		}
-		x.dropSecretValues(ctx, elems)
-		x.markViewport(ctx, elems)
-		text := redact(formatSnapshot(p, elems))
-		x.update.frames = ids
+		return s, nil
+	}
+}
+
+// snapshot reads the page. While a JavaScript dialog is open the page
+// answers nothing else, so the snapshot shows only the dialog.
+func (x *opEnv) snapshot(ctx context.Context, redact func(string) string) (*snapshotOut, error) {
+	url, title := x.info(ctx)
+	p := page{URL: url, Title: title, Rev: x.tab.Rev, Dialog: x.tab.Dialog}
+	if p.Dialog != "" {
+		text := redact(formatSnapshot(p, nil) + "(the page waits for the dialog: answer it with browser_dialog)\n")
 		x.update.last = &text
-		if text == x.tab.Last {
-			return &snapshotOut{Text: fmt.Sprintf("(page unchanged)   rev %d\n", x.tab.Rev), URL: url}, nil
-		}
 		return &snapshotOut{Text: text, URL: url}, nil
 	}
-}
-
-// sensitiveField reports whether an input's attributes make it a field
-// whose value is never shown: a password, a one-time code or a card.
-func sensitiveField(attrs []string) bool {
-	for i := 0; i+1 < len(attrs); i += 2 {
-		k, v := strings.ToLower(attrs[i]), strings.ToLower(attrs[i+1])
-		switch {
-		case k == "type" && v == "password":
-			return true
-		case k == "autocomplete" && (strings.Contains(v, "password") || strings.Contains(v, "one-time-code") || strings.Contains(v, "cc-")):
-			return true
-		}
+	fs, err := x.frames(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return false
+	var elems []element
+	var ids []string
+	for i, f := range fs {
+		if isChallenge(f.url, title) {
+			p.Challenge = true
+		}
+		if len(ids) == maxSnapshotFrames {
+			p.FramesLeft++
+			continue
+		}
+		params := map[string]any{}
+		if i > 0 {
+			params["frameId"] = f.id
+		}
+		var tree struct {
+			Nodes []axNode `json:"nodes"`
+		}
+		if err := x.c.Call(ctx, x.tab.Session, "Accessibility.getFullAXTree", params, &tree); err != nil {
+			if i == 0 {
+				return nil, err
+			}
+			// A frame in another process is out of reach here.
+			p.FramesLeft++
+			continue
+		}
+		elems = append(elems, candidates(len(ids), frameNodes{Nodes: tree.Nodes})...)
+		ids = append(ids, f.id)
+	}
+	x.dropSecretValues(ctx, elems)
+	x.markViewport(ctx, elems)
+	text := redact(formatSnapshot(p, elems))
+	x.update.frames = ids
+	x.update.last = &text
+	if text == x.tab.Last {
+		return &snapshotOut{Text: fmt.Sprintf("(page unchanged)   rev %d\n", x.tab.Rev), URL: url}, nil
+	}
+	return &snapshotOut{Text: text, URL: url}, nil
 }
 
-// dropSecretValues removes the values of password, code and card fields,
-// and values that are only mask characters.
+// dropSecretValues removes the values of secret fields (secretKind) and
+// values that are only mask characters.
 func (x *opEnv) dropSecretValues(ctx context.Context, elems []element) {
 	for i := range elems {
 		e := &elems[i]
@@ -430,7 +439,7 @@ func (x *opEnv) dropSecretValues(ctx context.Context, elems []element) {
 				Attributes []string `json:"attributes"`
 			} `json:"node"`
 		}
-		if err := x.c.Call(ctx, x.tab.Session, "DOM.describeNode", map[string]any{"backendNodeId": e.backend}, &r); err != nil || sensitiveField(r.Node.Attributes) {
+		if err := x.c.Call(ctx, x.tab.Session, "DOM.describeNode", map[string]any{"backendNodeId": e.backend}, &r); err != nil || secretKind(r.Node.Attributes) != "" {
 			e.value = "" // when in doubt, leave it out
 		}
 	}
@@ -498,19 +507,20 @@ func (x *opEnv) box(ctx context.Context, backend int64) (box, error) {
 	return b, nil
 }
 
-// resolve checks a reference against the tab and returns its node.
-func (x *opEnv) resolve(ref string) (int64, error) {
+// resolveRef checks a reference against the tab and returns its node and
+// its frame's id.
+func (x *opEnv) resolveRef(ref string) (int64, string, error) {
 	r, err := ParseRef(ref)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if r.Rev != x.tab.Rev {
-		return 0, fmt.Errorf("%w: %s is from revision %d of the page, which is now at revision %d; take a new snapshot", ErrStale, ref, r.Rev, x.tab.Rev)
+		return 0, "", fmt.Errorf("%w: %s is from revision %d of the page, which is now at revision %d; take a new snapshot", ErrStale, ref, r.Rev, x.tab.Rev)
 	}
 	if r.Frame >= len(x.tab.Frames) {
-		return 0, fmt.Errorf("%w: %s names a frame the last snapshot did not show; take a new snapshot", ErrStale, ref)
+		return 0, "", fmt.Errorf("%w: %s names a frame the last snapshot did not show; take a new snapshot", ErrStale, ref)
 	}
-	return r.Backend, nil
+	return r.Backend, x.tab.Frames[r.Frame], nil
 }
 
 // opScreenshot captures the viewport, or one element.
@@ -521,7 +531,7 @@ func opScreenshot(ref string) func(context.Context, *opEnv) (any, error) {
 		}
 		params := map[string]any{"format": "png"}
 		if ref != "" {
-			backend, err := x.resolve(ref)
+			backend, _, err := x.resolveRef(ref)
 			if err != nil {
 				return nil, err
 			}
@@ -588,26 +598,34 @@ func opWait(c Condition) func(context.Context, *opEnv) (any, error) {
 		if err := x.session(ctx); err != nil {
 			return nil, err
 		}
-		var backend int64
-		if c.Ref != "" {
-			var err error
-			if backend, err = x.resolve(c.Ref); err != nil {
-				return nil, err
-			}
+		res, err := x.wait(ctx, c)
+		if err != nil {
+			return nil, err
 		}
-		deadline := time.Now().Add(c.Timeout)
-		for {
-			if x.met(ctx, c, backend) {
-				return x.result(ctx, false, ""), nil
-			}
-			if time.Now().After(deadline) {
-				return nil, fmt.Errorf("%w: the condition did not hold within %s", ErrBrowserInput, c.Timeout)
-			}
-			select {
-			case <-time.After(250 * time.Millisecond):
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+		return res, nil
+	}
+}
+
+func (x *opEnv) wait(ctx context.Context, c Condition) (*ActionResult, error) {
+	var backend int64
+	if c.Ref != "" {
+		var err error
+		if backend, _, err = x.resolveRef(c.Ref); err != nil {
+			return nil, err
+		}
+	}
+	deadline := time.Now().Add(c.Timeout)
+	for {
+		if x.met(ctx, c, backend) {
+			return x.result(ctx, false, ""), nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%w: the condition did not hold within %s", ErrBrowserInput, c.Timeout)
+		}
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
 }

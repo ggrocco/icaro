@@ -61,7 +61,9 @@ func TestBrowserTools(t *testing.T) {
 	srv := mcp.NewServer("icaro", "test", "")
 	RegisterBrowserTools(srv, be.b, callers)
 	cl := mcp.InProcess(srv, mcp.Caller{})
-	all := []string{ToolBrowserClose, ToolBrowserNavigate, ToolBrowserOpen, ToolBrowserScreenshot, ToolBrowserSnapshot, ToolBrowserTabs, ToolBrowserWait}
+	all := []string{ToolBrowserCheck, ToolBrowserClick, ToolBrowserClose, ToolBrowserDialog, ToolBrowserHover, ToolBrowserNavigate, ToolBrowserOpen,
+		ToolBrowserPress, ToolBrowserScreenshot, ToolBrowserScroll, ToolBrowserSelect, ToolBrowserSnapshot, ToolBrowserSteps, ToolBrowserTabs,
+		ToolBrowserType, ToolBrowserWait}
 
 	// Only a bot with a computer is served the tools.
 	if tools, err := cl.ListTools(ctx); err != nil || len(tools) != 0 {
@@ -271,5 +273,110 @@ func TestBrowserChallenge(t *testing.T) {
 	busy := be.open(be.c, "https://busy.test/").Tab
 	if text := be.snapshot(busy); !strings.Contains(text, "(3 frames not shown)") {
 		t.Fatalf("frame cap:\n%s", text)
+	}
+}
+
+func TestBrowserActingTools(t *testing.T) {
+	be := newBrowserEnv(t)
+	ctx := context.Background()
+	callers := &fakeCallers{c: be.c, has: true}
+	srv := mcp.NewServer("icaro", "test", "")
+	RegisterBrowserTools(srv, be.b, callers)
+	cl := mcp.InProcess(srv, mcp.Caller{})
+	tab := be.form()
+	ref := func(b int64) string { return be.ref(tab, b) }
+	logged := func() []LogLine {
+		t.Helper()
+		raw, err := os.ReadFile(be.lay.BotBrowserLog(be.owner.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []LogLine
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var l LogLine
+			if err := json.Unmarshal([]byte(line), &l); err != nil {
+				t.Fatalf("log line %q: %v", line, err)
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{ToolBrowserHover, map[string]any{"tab": tab, "ref": ref(53)}, `"target": "button \"Menu\""`},
+		{ToolBrowserScroll, map[string]any{"tab": tab, "direction": "down"}, `"document_changed": false`},
+		{ToolBrowserSelect, map[string]any{"tab": tab, "ref": ref(58), "option": "Brazil"}, `"selected": "Brazil"`},
+		{ToolBrowserCheck, map[string]any{"tab": tab, "ref": ref(52), "checked": true}, `"checked": true`},
+		{ToolBrowserType, map[string]any{"tab": tab, "ref": ref(55), "text": "pat " + testSecret}, `"target": "textbox \"Email\""`},
+		{ToolBrowserClick, map[string]any{"tab": tab, "ref": ref(54)}, `"dialog": "alert \"Sure?\""`},
+		{ToolBrowserDialog, map[string]any{"tab": tab, "accept": true}, `"tab": "` + tab + `"`},
+	} {
+		res, text := call(t, cl, c.tool, c.args)
+		if res.IsError {
+			t.Fatalf("%s: %s", c.tool, text)
+		}
+		if source, body := unwrap(t, text); source != "browser:https://shop.test" || !strings.Contains(body, c.want) || strings.Contains(body, testSecret) {
+			t.Fatalf("%s: %s", c.tool, text)
+		}
+	}
+	eventually(t, "the dialog to close", func() bool { return !strings.Contains(be.snapshot(tab), "Sure?") })
+	if res, text := call(t, cl, ToolBrowserPress, map[string]any{"tab": tab, "key": "Enter"}); res.IsError || !strings.Contains(text, `"document_changed": true`) {
+		t.Fatalf("press %s", text)
+	}
+	if _, err := be.b.Navigate(ctx, be.c, tab, Navigation{URL: formURL}); err != nil {
+		t.Fatal(err)
+	}
+	// A refused field gets nothing typed, and the text is not logged.
+	if res, text := call(t, cl, ToolBrowserType, map[string]any{"tab": tab, "ref": ref(56), "text": "pw-typed"}); !res.IsError || !strings.Contains(text, "password field") {
+		t.Fatalf("password %s", text)
+	}
+	for name, args := range map[string]map[string]any{
+		ToolBrowserType:  {"tab": tab, "ref": ref(55)},
+		ToolBrowserCheck: {"tab": tab, "ref": ref(52)},
+		ToolBrowserSteps: {"tab": tab, "steps": []any{}},
+	} {
+		if res, text := call(t, cl, name, args); !res.IsError || !strings.Contains(text, "invalid input") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+
+	// A batch is one line per step, and one answer.
+	buy := ref(50)
+	res, text := call(t, cl, ToolBrowserSteps, map[string]any{"tab": tab, "steps": []any{
+		map[string]any{"action": "type", "ref": ref(55), "text": "batch"},
+		map[string]any{"action": "click", "ref": buy},
+		map[string]any{"action": "click", "ref": buy},
+	}})
+	source, body := unwrap(t, text)
+	if res.IsError || source != "browser:https://shop.test" || !strings.Contains(body, "step 3 click "+buy+": failed: stale") ||
+		!strings.Contains(body, "page https://shop.test/next") {
+		t.Fatalf("steps %s", text)
+	}
+
+	lines := logged()
+	raw, _ := json.Marshal(lines)
+	if strings.Contains(string(raw), testSecret) || strings.Contains(string(raw), "pw-typed") {
+		t.Fatalf("log leaks:\n%s", raw)
+	}
+	byTool := map[string][]LogLine{}
+	for _, l := range lines {
+		byTool[l.Tool] = append(byTool[l.Tool], l)
+	}
+	if typed := byTool[ToolBrowserType]; len(typed) != 3 || typed[0].Text != "pat ***" || typed[0].Target != `textbox "Email"` ||
+		typed[0].Origin != "https://shop.test" || typed[1].Text != "" || typed[2].Text != "batch" || typed[2].Step != 1 {
+		t.Fatalf("typing lines %+v", typed)
+	}
+	if clicks := byTool[ToolBrowserClick]; len(clicks) != 3 || clicks[1].Step != 2 || clicks[2].Step != 3 || !strings.HasPrefix(clicks[2].Outcome, "error: stale") {
+		t.Fatalf("click lines %+v", clicks)
+	}
+	if steps := byTool[ToolBrowserSteps]; len(steps) != 1 || !strings.HasPrefix(steps[0].Outcome, "error: invalid input") {
+		t.Fatalf("steps lines %+v", steps)
+	}
+	if capText(strings.Repeat("é", maxLoggedText+1)) != strings.Repeat("é", maxLoggedText)+"…" {
+		t.Fatal("capText")
 	}
 }

@@ -75,21 +75,37 @@ func TestChallenge(t *testing.T) {
 	}
 }
 
-func TestSensitiveField(t *testing.T) {
+func TestSecretKind(t *testing.T) {
+	const pw, code, card = "a password field", "a one-time code field", "a payment card field"
 	for _, c := range []struct {
 		attrs []string
-		want  bool
+		want  string
 	}{
-		{[]string{"type", "PASSWORD"}, true},
-		{[]string{"name", "x", "autocomplete", "current-password"}, true},
-		{[]string{"autocomplete", "one-time-code"}, true},
-		{[]string{"autocomplete", "cc-number"}, true},
-		{[]string{"type", "text", "autocomplete", "email"}, false},
-		{[]string{"type"}, false},
-		{nil, false},
+		{[]string{"type", "PASSWORD"}, pw},
+		{[]string{"name", "x", "autocomplete", "current-password"}, pw},
+		{[]string{"type", "text", "name", "user_passwd"}, pw},
+		{[]string{"aria-label", "Your PWD"}, pw},
+		{[]string{"autocomplete", "one-time-code"}, code},
+		{[]string{"autocomplete", "cc-number"}, card},
+		{[]string{"name", "cardNumber"}, card},
+		{[]string{"placeholder", "CVV"}, card},
+		{[]string{"id", "expiry-date"}, card},
+		{[]string{"name", "otp", "maxlength", "6"}, code},
+		{[]string{"aria-label", "Verification code", "inputmode", "numeric"}, code},
+		{[]string{"name", "pin", "type", "tel"}, code},
+		{[]string{"name", "sms_code", "type", "number"}, code},
+		{[]string{"name", "auth-code", "inputmode", "decimal"}, code},
+		// Code-like by name but not by length, or a code that is no secret.
+		{[]string{"name", "otp"}, ""},
+		{[]string{"name", "otp", "maxlength", "x"}, ""},
+		{[]string{"name", "zip code", "maxlength", "5"}, ""},
+		{[]string{"placeholder", "Promo code", "maxlength", "8"}, ""},
+		{[]string{"type", "text", "autocomplete", "email"}, ""},
+		{[]string{"type"}, ""},
+		{nil, ""},
 	} {
-		if got := sensitiveField(c.attrs); got != c.want {
-			t.Errorf("sensitiveField(%v) = %v", c.attrs, got)
+		if got := secretKind(c.attrs); got != c.want {
+			t.Errorf("secretKind(%v) = %q, want %q", c.attrs, got, c.want)
 		}
 	}
 }

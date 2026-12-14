@@ -38,6 +38,7 @@ var (
 const (
 	DefaultCallTimeout = 60 * time.Second
 	maxWait            = 30 * time.Second
+	defaultWait        = 10 * time.Second
 	navTimeout         = 15 * time.Second
 	// browserWait bounds how long a new connection waits for the
 	// computer's browser: the supervisor serves its socket before Chrome
@@ -268,6 +269,7 @@ type driver struct {
 	ops       chan *browserOp
 	results   chan opDone
 	waits     chan *eventWait
+	views     chan viewReq
 	quit      chan struct{}
 	done      chan struct{}
 }
@@ -277,6 +279,12 @@ type opDone struct {
 	tab string
 	res opResult
 	upd tabUpdate
+}
+
+// viewReq asks the loop for a tab's state as it is now.
+type viewReq struct {
+	tab   string
+	reply chan tabView
 }
 
 // eventWait is an op waiting for an event of its tab's session.
@@ -289,7 +297,7 @@ type eventWait struct {
 
 func newDriver(b *Browsers, owner Owner, id, container string) *driver {
 	return &driver{b: b, owner: owner, id: id, container: container, ops: make(chan *browserOp), results: make(chan opDone),
-		waits: make(chan *eventWait), quit: make(chan struct{}), done: make(chan struct{})}
+		waits: make(chan *eventWait), views: make(chan viewReq), quit: make(chan struct{}), done: make(chan struct{})}
 }
 
 // ended reports whether the driver's loop is over.
@@ -377,6 +385,12 @@ func (d *driver) run(parent context.Context) {
 			d.finish(ctx, st, r)
 		case w := <-d.waits:
 			st.waits = append(st.waits, w)
+		case r := <-d.views:
+			var v tabView
+			if t := st.tabs[r.tab]; t != nil {
+				v = t.view()
+			}
+			r.reply <- v
 		case ev, ok := <-c.Events():
 			if !ok {
 				d.fail(ctx, st, c.Err())
@@ -745,13 +759,9 @@ func (d *driver) event(ctx context.Context, st *driverState, ev cdp.Event) {
 			}
 		}
 	case "Page.javascriptDialogOpening":
-		var p struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(ev.Params, &p) == nil {
-			if t := d.bySession(st, ev.SessionID); t != nil {
-				t.dialog = fmt.Sprintf("%s %q", p.Type, oneLine(p.Message))
+		if t := d.bySession(st, ev.SessionID); t != nil {
+			if line := dialogLine(ev.Params); line != "" {
+				t.dialog = line
 			}
 		}
 	case "Page.javascriptDialogClosed":
@@ -834,6 +844,27 @@ func tabInfo(row *store.ComputerTabRow) TabInfo {
 		state = "closed"
 	}
 	return TabInfo{Tab: row.ID, Title: oneLine(row.Title), Origin: Origin(row.URL), URL: RedactURL(row.URL), State: state}
+}
+
+// refresh reads the tab's revision and dialog from the loop, which moves
+// them as events arrive while the op runs. It first lets the loop read
+// every event that came before, so an answer the op already has is never
+// newer than the state it reads, nor than the waits the loop has woken.
+func (x *opEnv) refresh(ctx context.Context) {
+	if x.c.Flush(ctx) != nil {
+		return
+	}
+	r := viewReq{tab: x.tab.ID, reply: make(chan tabView, 1)}
+	select {
+	case x.d.views <- r:
+	case <-ctx.Done():
+		return
+	case <-x.d.done:
+		return
+	}
+	if v := <-r.reply; v.ID != "" {
+		x.tab.Rev, x.tab.Dialog = v.Rev, v.Dialog
+	}
 }
 
 // expect registers a wait for an event on the op's tab session before
