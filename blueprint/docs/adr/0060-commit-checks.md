@@ -1,6 +1,11 @@
 # ADR 0060 — Commit checks: runs report their status to GitHub and GitLab
 
-**Status:** Proposed.
+**Status:** Accepted. Open questions settled for [Phase 25](../phases/25-commit-checks.md):
+- a step skipped because a need failed reports `cancelled`, with the reason in the summary; a step skipped by its own `when` reports `skipped`;
+- `summary` and `annotations` render a step that did not run as empty, not as an error;
+- `rerun` on a workflow with GitHub write access is a validation warning, not an error.
+
+Relations:
 - Extends [ADR 0007](0007-integration-manifests.md) and [ADR 0015](0015-manifest-schema-webhook-pipeline.md): manifest schema v1 gains a `checks` section, which maps Ícaro's run and step states to a provider's actions. Manifests still execute no code.
 - Extends [ADR 0013](0013-workflow-execution-semantics.md): a workflow gains a `checks` block, published by the daemon outside the step graph, so a failed or cancelled run still reports.
 - GitHub check runs need the GitHub App of [ADR 0041](0041-github-app-mode.md) (Part A). Without it, GitHub falls back to commit statuses, which a token can write.
@@ -39,52 +44,72 @@ These are ordinary actions: a step may call them as it can call any action today
 
 ### 2. A `checks` section in the manifest
 
-A manifest declares how the daemon reports to it, as data:
+A manifest declares how the daemon reports to it, as data. `checks` is a map of named **reporters**:
 
 ```yaml
 checks:
-  target:                       # inputs the workflow's checks block must give
-    repo: { type: string, required: true }
-    sha: { type: string, required: true }
-  create: create-check-run      # first report; output `id` is kept as check.id
-  update: update-check-run      # later reports; gets check.id
-  annotations: { per_request: 50, max: 1000 }
-  states:                       # Ícaro state -> action inputs
-    queued:    { status: queued }
-    running:   { status: in_progress }
-    waiting:   { status: in_progress }   # approval, wait, await, call, bot
-    succeeded: { status: completed, conclusion: success }
-    failed:    { status: completed, conclusion: failure }
-    cancelled: { status: completed, conclusion: cancelled }
-    timed_out: { status: completed, conclusion: timed_out }
-    skipped:   { status: completed, conclusion: skipped }
-  fallback: statuses            # another checks entry, used when create's auth is not configured
+  statuses:
+    description: Commit statuses.
+    default: true                # the reporter a workflow gets when it names none
+    target:                      # what the workflow's checks block must give
+      project_id: { type: number, required: true }
+      sha: { type: string, required: true }
+      ref: { type: string }
+    create: create-commit-status # every report; a reporter may add `update` for later ones
+    inputs:                      # the actions' inputs, as templates over check.*
+      project_id: "${{ check.target.project_id }}"
+      sha: "${{ check.target.sha }}"
+      ref: "${{ check.target.ref }}"
+      name: "${{ check.name }}"
+      state: "${{ check.state }}"
+      description: "${{ check.title }}"
+      target_url: "${{ check.details_url }}"
+    states:                      # Ícaro state -> check.state
+      queued: pending
+      running: running
+      waiting: running           # approval, wait, await, call, bot
+      succeeded: success
+      failed: failed
+      cancelled: canceled
+      skipped: skipped
+    limits: { title: 255 }
+    ignore: "error.status == 400 && contains(error.message, 'Cannot transition status')"
 ```
 
-- The daemon calls the actions with a fixed set of inputs: the `target` fields, `name`, `external_id`, the mapped state fields, `title`, `summary`, `text`, `details_url`, `annotations` and, on update, `check_id`. The action's templates decide what reaches the provider, so a third-party pack (Gitea, Bitbucket, Forgejo) adds reporting with YAML alone.
-- Without `update`, `create` is called every time. GitLab's commit statuses work this way: a status is keyed by `name` and `sha`, so posting again replaces it.
-- A `checks` section may define named variants (`checks.statuses`), selected by `fallback`. The bundled GitHub manifest's fallback maps to `create-commit-status`, with `pending`, `success`, `failure` and `error`. The fallback has no annotations, and no rerun.
-- Validation: the actions exist; every state is mapped; the inputs a state mapping names are inputs of the action; `annotations.per_request` is at least 1.
+- **`check.*`** is what the daemon knows about the check: `target.<field>` (the workflow's rendered target; a field it did not give is null), `name`, `step` (the step id, or null for the run's own check), `state` (the mapped value, a string or an object such as `{status: completed, conclusion: success}`), `title`, `summary`, `details_url` (null without `daemon.public_url`), `external_id` and `id` (the provider's id from the create action's `id` output, null before it). The templates decide what reaches the provider, so a third-party pack (Gitea, Bitbucket, Forgejo) adds reporting with YAML alone.
+- **`create` and `update`.** Without `update`, `create` is called every time. GitLab's commit statuses work this way: a status is keyed by `name` and `sha`, so posting again moves it.
+- **`limits`** cut `title` and `summary` to the provider's maxima (in characters, defaults 1,000 and 65,535), with a note that they were cut.
+- **`ignore`** is an optional condition over `error.status` and `error.message`: an action error it matches counts as sent. GitLab answers `400` to a transition into the state a status already has, which a restart can cause.
+- **Validation:**
+  - the actions exist, and every key of `inputs` is an input of `create` (and of `update`);
+  - every required input of the actions is covered;
+  - `check.*` references name known fields, and `check.target.<field>` a declared target field;
+  - all seven states are mapped;
+  - at most one reporter is `default`, and a manifest with several reporters marks one.
+- **Optional inputs left out.** In an action's `body.json`, a member whose value is exactly `${{ input.<name> }}` is left out of the request when that optional input was not given and has no default. Before, the request failed with a missing key. Reporters rely on it to send no `ref` or `target_url` rather than an empty one, which GitLab reads as a value.
+
+The bundled GitHub manifest's reporter, `statuses`, maps to `create-commit-status` (`pending`, `success`, `failure`, `error`). It has no annotations and no rerun. [Phase 25](../phases/25-commit-checks.md) Part B adds a `check-runs` reporter, `default` once the GitHub App is configured, with `statuses` as its `fallback` (a reporter field that Part B adds).
 
 ### 3. A `checks` block in the workflow
 
 ```yaml
 checks:
   - integration: github
+    reporter: statuses            # optional: the manifest's default reporter
     name: "icaro / ${{ workflow.name }}"
     target:
       repo: "${{ trigger.repo }}"
       sha: "${{ trigger.head_sha }}"
     steps: [build, test]          # optional: one more check per listed step
     summary: "${{ steps.test.outputs.report }}"          # optional Markdown, rendered at the end
-    annotations: "${{ fromJSON(steps.lint.outputs.annotations) }}"  # optional
-    rerun: true                   # optional, GitHub App only
+    annotations: "${{ fromJSON(steps.lint.outputs.annotations) }}"  # optional, Part B
+    rerun: true                   # optional, GitHub App only, Part B
 ```
 
-- `target`, `name` and `steps` are rendered when the run is created, from `trigger`, `env`, `run` and `workflow`. A run whose target renders empty (a manual run with no `trigger.head_sha`) reports nothing, and says so in its log once.
+- `target` and `name` are rendered when the run starts, from `trigger`, `env`, `run` and `workflow`. A run whose target renders empty (a manual run with no `trigger.head_sha`) reports nothing, and says so in its log once. A step's check is named `<name> / <step id>`.
 - `summary` and `annotations` are rendered when the run ends, and may read `steps.*`. A reference to a step that did not run yields nothing, instead of a missing-key error.
 - No field may read `secrets`.
-- Validation follows the rules for `uses` inputs: the integration exists and has a `checks` section, `target` covers its fields, listed `steps` exist, and `rerun` needs an integration with a rerun event.
+- Validation follows the rules for `uses` inputs: the integration and reporter exist, `target` covers the reporter's required fields and names no other, and listed `steps` exist.
 
 ### 4. The reporter
 

@@ -31,6 +31,20 @@ func (fakeCatalog) EventNames(string) []string {
 	return []string{"pull_request.opened", "push"}
 }
 func (fakeCatalog) Integrations() []string { return []string{"github", "slack"} }
+func (fakeCatalog) Reporter(integration, name string) (ReporterInfo, bool) {
+	if integration != "github" || (name != "" && name != "statuses") {
+		return ReporterInfo{}, false
+	}
+	return ReporterInfo{Integration: "github", Name: "statuses", Default: true, Target: map[string]InputInfo{
+		"repo": {Type: "string", Required: true}, "sha": {Type: "string", Required: true}, "ref": {Type: "string"},
+	}}, true
+}
+func (fakeCatalog) Reporters(integration string) []string {
+	if integration == "github" {
+		return []string{"statuses"}
+	}
+	return nil
+}
 
 func parseT(t *testing.T, src string, opts Options) (*Spec, Issues) {
 	t.Helper()
