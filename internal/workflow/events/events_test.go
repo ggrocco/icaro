@@ -91,3 +91,36 @@ func TestShutdownClosesSubscriptions(t *testing.T) {
 	}
 	late.Cancel()
 }
+
+func TestSubscribeAll(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := New(ctx)
+	all := b.SubscribeAll()
+	one := b.Subscribe("r1")
+	b.Publish(Event{Type: TypeRun, RunID: "r1", Status: "running"})
+	b.Publish(Event{Type: TypeRun, RunID: "r2", Status: "queued"})
+	if ev, _ := recv(t, all.C); ev.RunID != "r1" {
+		t.Fatalf("%+v", ev)
+	}
+	if ev, _ := recv(t, all.C); ev.RunID != "r2" {
+		t.Fatalf("%+v", ev)
+	}
+	if ev, _ := recv(t, one.C); ev.RunID != "r1" {
+		t.Fatalf("%+v", ev)
+	}
+	// A slow all-runs subscriber is dropped like any other.
+	for i := 0; i < 2*Buffer; i++ {
+		b.Publish(Event{Type: TypeLog, RunID: "r3"})
+	}
+	n := 0
+	for {
+		if _, ok := recv(t, all.C); !ok {
+			break
+		}
+		n++
+	}
+	if n == 0 || n > Buffer {
+		t.Fatalf("received %d before the drop", n)
+	}
+}

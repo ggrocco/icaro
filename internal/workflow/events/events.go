@@ -94,11 +94,13 @@ func (b *Bus) loop(ctx context.Context) {
 				}
 			}
 		case ev := <-b.pub:
-			for ch := range subs[ev.RunID] {
-				select {
-				case ch <- ev:
-				default:
-					drop(ev.RunID, ch) // slow subscriber: resync
+			for _, key := range []string{ev.RunID, allRuns} {
+				for ch := range subs[key] {
+					select {
+					case ch <- ev:
+					default:
+						drop(key, ch) // slow subscriber: resync
+					}
 				}
 			}
 		}
@@ -115,6 +117,13 @@ func (b *Bus) Publish(ev Event) {
 	case <-b.done:
 	}
 }
+
+// allRuns is the subscription key of SubscribeAll; no run has an empty id.
+const allRuns = ""
+
+// SubscribeAll follows every run. Like Subscribe, C is closed when the
+// subscriber falls too far behind, and it should resync and resubscribe.
+func (b *Bus) SubscribeAll() *Subscription { return b.Subscribe(allRuns) }
 
 // Subscribe follows one run.
 func (b *Bus) Subscribe(runID string) *Subscription {

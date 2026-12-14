@@ -53,6 +53,8 @@ type ActionError struct {
 	Ref    string
 	Status int
 	Msg    string
+	// RetryAfter is the provider's Retry-After, when it sent one.
+	RetryAfter time.Duration
 }
 
 func (e *ActionError) Error() string {
@@ -243,7 +245,7 @@ func (e *Executor) execute(ctx context.Context, ref string, rawInput map[string]
 		}
 	}
 	if !statusOK(resp.StatusCode, act.ExpectStatus) {
-		return nil, &ActionError{Ref: ref, Status: resp.StatusCode, Msg: snippet(raw)}
+		return nil, &ActionError{Ref: ref, Status: resp.StatusCode, Msg: snippet(raw), RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	env["response"] = map[string]any{"status": float64(resp.StatusCode), "headers": respHeaders, "body": respBody}
 	if act.Success != "" {
@@ -302,6 +304,21 @@ func (e *Executor) client(allowPrivate bool) *http.Client {
 		// Redirects could leave the declared hosts; refuse them.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// retryAfter reads a Retry-After header: delay seconds or an HTTP date.
+func retryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 func configuredHost(baseURL, host string) bool {

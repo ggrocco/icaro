@@ -25,6 +25,7 @@
 package expr
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -233,6 +234,30 @@ func (t *Template) Render(env Env) (string, error) {
 			continue
 		}
 		v, err := p.expr.Eval(env)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString(Stringify(v))
+	}
+	return sb.String(), nil
+}
+
+// RenderLenient is Render, except that an expression reading a key that
+// does not exist renders as nothing instead of failing the template. It
+// is for text shown to people, such as a check's summary, where a step
+// that did not run should leave a gap, not lose the whole text.
+func (t *Template) RenderLenient(env Env) (string, error) {
+	var sb strings.Builder
+	for _, p := range t.parts {
+		if p.expr == nil {
+			sb.WriteString(p.lit)
+			continue
+		}
+		v, err := p.expr.Eval(env)
+		var mk *MissingKeyError
+		if errors.As(err, &mk) {
+			continue
+		}
 		if err != nil {
 			return "", err
 		}

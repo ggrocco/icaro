@@ -107,7 +107,28 @@ func (v *validator) checkCheckTemplate(path, s string, roots []string) {
 			v.add(path, "checks cannot read secrets", "the check's name, target and summary are sent to the provider and stored with the run")
 			continue
 		}
+		if len(r.Path) > 1 && r.Path[0] == "env" && envReadsSecret(v.s.Env[r.Path[1]]) {
+			v.add(path, fmt.Sprintf("env.%s reads a secret, which checks cannot send", r.Path[1]), "the check's name, target and summary are sent to the provider and stored with the run")
+			continue
+		}
 		rest = append(rest, r)
 	}
 	v.checkRefs(path, rest, roots, -1)
+}
+
+// envReadsSecret reports whether a workflow env value references secrets.
+func envReadsSecret(val string) bool {
+	if !expr.Contains(val) {
+		return false
+	}
+	t, err := expr.ParseTemplate(val)
+	if err != nil {
+		return false
+	}
+	for _, r := range t.Refs() {
+		if len(r.Path) > 0 && r.Path[0] == "secrets" {
+			return true
+		}
+	}
+	return false
 }

@@ -10,6 +10,7 @@ version: 1
 name: ci-checks
 env:
   LABEL: ci
+  TOKEN: "x-${{ secrets.tok }}"
 triggers:
   - integration: github
     event: pull_request.opened
@@ -56,7 +57,7 @@ checks:
     name: "${{ secrets.x }}"
     target: { repo: "${{ trigger.rep }}", shaa: abc, ref: 3 }
     steps: [buld, nope-at-all]
-    summary: "${{ steps.tset.outputs.x }} ${{ env.LABLE }} ${{ steps.build.outputs.repport }}"
+    summary: "${{ steps.tset.outputs.x }} ${{ env.LABLE }} ${{ steps.build.outputs.repport }} ${{ env.TOKEN }}"
   - integration: gitlub
     name: x
     target: {}
@@ -79,6 +80,7 @@ checks:
 	mustHave(t, issues, "/checks/0/summary", "steps.tset: no such step", "steps.test")
 	mustHave(t, issues, "/checks/0/summary", "env.LABLE is not a workflow env variable", "env.LABEL")
 	mustHave(t, issues, "/checks/0/summary", "repport", "report")
+	mustHave(t, issues, "/checks/0/summary", "env.TOKEN reads a secret", "sent to the provider")
 	mustHave(t, issues, "/checks/1/integration", `unknown integration "gitlub"`, `did you mean "github"?`)
 	mustHave(t, issues, "/checks/2/integration", "integration slack has no checks reporter", "checks section")
 	mustHave(t, issues, "/checks/3/reporter", `no reporter "statusses"`, `did you mean "statuses"?`)
