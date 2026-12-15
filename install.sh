@@ -131,6 +131,9 @@ mkdir -p "$BIN_DIR"
 cp "$TMP/x/icaro" "$BIN_DIR/.icaro.tmp.$$"
 chmod 0755 "$BIN_DIR/.icaro.tmp.$$"
 mv -f "$BIN_DIR/.icaro.tmp.$$" "$BIN_DIR/icaro"
+# Tells the daemon this binary is its own to update (ADR 0060), even in
+# a directory a package manager would otherwise own.
+printf 'install.sh %s\n' "$VERSION" >"$BIN_DIR/.icaro-install"
 say "installed $BIN_DIR/icaro"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;

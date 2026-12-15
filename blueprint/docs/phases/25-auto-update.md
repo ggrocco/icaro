@@ -10,7 +10,7 @@
 ## Deliverables
 
 - [ ] **Release pipeline.** GoReleaser publishes `release.json` (`version`, `requires_manual`), listed in `checksums.txt`. `hack/sign` and `install.sh` are unchanged.
-- [ ] **Config.** New fields under `update`:
+- [x] **Config.** New fields under `update`:
   - `check` (default `true`);
   - `auto` (`off`, `notify` (default), `install`);
   - `channel` (`stable` (default), `prerelease`);
@@ -19,20 +19,20 @@
   - `max_defer` (default `72h`).
 
   Each field is validated with a structured error, and the client settings are unchanged.
-- [ ] **Store** (both dialects): an `update_state` table with one row. It holds:
+- [x] **Store** (both dialects): an `update_state` table with one row. It holds:
   - the current, latest and skipped versions, and the failed version;
   - `checked_at` and the last error;
   - the pending install: version, staged path, snapshot path, and handoff state.
 
   Writes use compare-and-set on the handoff state.
-- [ ] **Checker** in `internal/update`, run by an `updater` component wired in `internal/app`:
+- [x] **Checker** in `internal/update`, run by an `updater` component wired in `internal/app`:
   - first check 2 minutes after start, then on the interval with jitter;
   - `User-Agent: icaro/<version> (<os>/<arch>)` and no other identifying data;
   - channel filtering, plus the skipped and failed versions;
   - failures retried silently at the next interval.
 
   The clock and HTTP are faked in its unit tests.
-- [ ] **Install mode detection.** Each install is one of `self`, `package_manager` (Homebrew, deb, rpm, each with the command to run) or `unsupported` (binary not writable, Windows). `install.sh` writes the `.icaro-install` marker.
+- [x] **Install mode detection.** Each install is one of `self`, `package_manager` (Homebrew, deb, rpm, each with the command to run) or `unsupported` (binary not writable, Windows). `install.sh` writes the `.icaro-install` marker.
 - [ ] **Quiet moments.** One predicate over the session, assist, bot, terminal, takeover and run managers, asked over their channels with no new locks. It answers whether work is in flight and names what blocks. It covers:
   - in-flight assistant, agent-step and bot turns;
   - attached terminals;
@@ -51,7 +51,9 @@
   - `GET /api/v1/update` (`read`);
   - `POST /api/v1/update/check`, `/install`, `/skip` (`admin`);
   - an `update` SSE event.
-- [ ] **CLI.**
+
+  *Built except `POST /api/v1/update/install`, which comes with the background install. The event is served at `GET /api/v1/update/events`.*
+- [x] **CLI.**
   - `icaro update --check` reads the daemon's state when a daemon runs.
   - `icaro update --skip <version>`.
   - A once-a-day stderr hint on a TTY, never with `--json` or `--quiet`.
@@ -69,6 +71,8 @@
   | Last successful check older than 7 days while checks are on | warning |
   | Staged install waiting longer than `max_defer` | warning |
   | Last automatic install rolled back | warning |
+
+  *The first two are built; the other two come with the background install.*
 
 - [ ] **Docs.** `docs/upgrading.md` covers the policy, quiet moments, snapshots and rollback; also update `docs/desktop.md`, `docs/ui.md` and `README.md`. Refresh the screenshots that show the banner.
 
