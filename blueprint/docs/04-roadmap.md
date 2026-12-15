@@ -30,6 +30,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 14 (agent adapters) + 17 + ADRs 0051, 0052 accepted + S11 + S16 ──> 22  (post-GA)
 20 + 22 + ADRs 0053, 0054, 0056 accepted + S15 ──> 23  (post-GA)
 21 + 23 + ADR 0055 accepted + S17 ──> 24  (post-GA)
+8 + ADR 0060 accepted ──> 25  (post-GA)
 ```
 
 | Phase | Track | Depends on |
@@ -57,6 +58,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 | [22 — Bots](phases/22-bots.md) | Bots (post-GA) | Phase 14's agent adapters; 17 (parking and wake reused by the `bot` step); [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) accepted; spikes S11 and S16 |
 | [23 — Computers, browser tools and takeover](phases/23-computers.md) | Bots (post-GA) | 20, 22; [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) accepted; the resolved-address guard in the egress proxy; spike S15 |
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Bots (post-GA) | 21, 23; [ADR 0055](adr/0055-vault-sign-in.md) accepted; spike S17 |
+| [25 — Automatic updates](phases/25-auto-update.md) | Platform (post-GA) | 8; [ADR 0060](adr/0060-automatic-updates.md) accepted |
 
 ## Rules for every phase
 
@@ -98,6 +100,7 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [22 — Bots](phases/22-bots.md) | Built; S11 and S16 open | [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) are accepted. Every deliverable is built and tested, end to end against Docker with a fake CLI, except a bot's computer, which comes with Phase 23. Open: spikes S11 and S16, which must pass on real logins before bots are released |
 | [23 — Computers](phases/23-computers.md) | Not started | Waits on Phases 20 and 22, on [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) being accepted, and on spike S15 |
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
+| [25 — Automatic updates](phases/25-auto-update.md) | Not started | Waits on [ADR 0060](adr/0060-automatic-updates.md) being accepted |
 
 Open spikes:
 
