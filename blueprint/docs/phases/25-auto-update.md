@@ -40,19 +40,23 @@
   - steps in their first 30 seconds.
 
   `update.window` and `update.max_defer` apply on top.
-- [ ] **Background install.** Download, verify, stage and smoke-test through the existing Phase 8 code. Then:
+
+  *Built for assistant, bot and agent-step turns, steps in their first 30 seconds, and desktop viewers. The turns and steps are counted in the store (`UpdateBusy`, read-only queries) and the viewers by `desktopsvc`. Not yet covered: attached terminals, because `icaro sh` and `icaro claude` run `docker exec` themselves and the daemon cannot see them, so they need a lease; and takeover leases, which do not exist yet.*
+- [x] **Background install.** Download, verify, stage and smoke-test through the existing Phase 8 code. Then:
   - on SQLite, a `VACUUM INTO` snapshot under `~/.icaro/backups/`, keeping the last 2;
   - the swap;
   - handoff.
 
   A release whose signed `release.json` has `requires_manual: true` is only notified; a release without `release.json` counts as `false`.
-- [ ] **Handoff watcher.** A hidden `icaro update --watch-handoff` runs from `icaro.prev`. It starts the new daemon, through the service manager when one supervises it, and waits up to 60 seconds for the lock and a health response with the new version. Otherwise it rolls back: the binary, the snapshot when migrations ran, a restart on the old binary, and the version recorded as failed. `icaro update --yes` uses the same watcher.
-- [ ] **API** in a new `updatesvc` area package, with types mirrored in `internal/apiclient` (`TestWireMatchesDomain`):
+- [x] **Handoff watcher.** A hidden `icaro update --watch-handoff` runs from `icaro.prev`. It starts the new daemon, through the service manager when one supervises it, and waits up to 60 seconds for the lock and a health response with the new version. Otherwise it rolls back: the binary, the snapshot when migrations ran, a restart on the old binary, and the version recorded as failed. `icaro update --yes` uses the same watcher.
+
+  *The watcher cannot tell whether the new daemon migrated the database, so it restores the snapshot on every rollback after the new daemon started. Writes made by the new daemon in those seconds are dropped with it. Under systemd the watcher runs as a transient unit (`systemd-run --user`), outside the daemon's cgroup; elsewhere it runs in its own session. A rollback leaves a marker in the run directory, so the old daemon records the outcome even on Postgres, where there is no snapshot.*
+- [x] **API** in a new `updatesvc` area package, with types mirrored in `internal/apiclient` (`TestWireMatchesDomain`):
   - `GET /api/v1/update` (`read`);
   - `POST /api/v1/update/check`, `/install`, `/skip` (`admin`);
   - an `update` SSE event.
 
-  *Built except `POST /api/v1/update/install`, which comes with the background install. The event is served at `GET /api/v1/update/events`.*
+  *The event is served at `GET /api/v1/update/events`.*
 - [x] **CLI.**
   - `icaro update --check` reads the daemon's state when a daemon runs.
   - `icaro update --skip <version>`.
@@ -63,7 +67,7 @@
   - An Updates section in Settings: policy, channel, last check, pending install, last outcome.
   - A "rolled back" notice that links to the startup log.
 - [ ] **Desktop app.** A tray notification when a version first becomes available, and an **Install update** menu item, over `internal/apiclient` only.
-- [ ] **Doctor checks:**
+- [x] **Doctor checks:**
 
   | Check | Severity |
   |---|---|
@@ -72,9 +76,9 @@
   | Staged install waiting longer than `max_defer` | warning |
   | Last automatic install rolled back | warning |
 
-  *The first two are built; the other two come with the background install.*
-
 - [ ] **Docs.** `docs/upgrading.md` covers the policy, quiet moments, snapshots and rollback; also update `docs/desktop.md`, `docs/ui.md` and `README.md`. Refresh the screenshots that show the banner.
+
+  *`docs/upgrading.md` is done; the rest comes with the web UI and desktop work.*
 
 ## Acceptance criteria
 

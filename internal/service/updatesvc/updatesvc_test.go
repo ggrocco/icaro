@@ -3,6 +3,7 @@ package updatesvc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"icaro/internal/service"
@@ -135,5 +136,30 @@ func TestWatch(t *testing.T) {
 	}
 	if _, err := New(&fakeMonitor{sub: make(chan State), err: errors.New("db")}, policy, Install{}).Watch(context.Background()); err == nil {
 		t.Fatal("status error")
+	}
+}
+
+type fakeInstaller struct{ err error }
+
+func (f fakeInstaller) InstallNow(context.Context) error { return f.err }
+
+func TestInstall(t *testing.T) {
+	ctx := context.Background()
+	m := &fakeMonitor{st: State{Current: "v1.0.0", Latest: "v1.1.0", Pending: "v1.1.0"}}
+	var conflict *service.Conflict
+	if _, err := New(m, policy, Install{}).Install(ctx); !errors.As(err, &conflict) {
+		t.Fatalf("no installer: %v", err)
+	}
+	st, err := New(m, policy, Install{}).WithInstaller(fakeInstaller{}).Install(ctx)
+	if err != nil || st.Pending != "v1.1.0" {
+		t.Fatalf("install: %+v %v", st, err)
+	}
+	none := fakeInstaller{err: fmt.Errorf("%w: no newer release", update.ErrNoInstall)}
+	if _, err := New(m, policy, Install{}).WithInstaller(none).Install(ctx); !errors.As(err, &conflict) || conflict.Msg == "" {
+		t.Fatalf("nothing to install: %v", err)
+	}
+	var unavailable *service.Unavailable
+	if _, err := New(m, policy, Install{}).WithInstaller(fakeInstaller{err: update.ErrStopped}).Install(ctx); !errors.As(err, &unavailable) {
+		t.Fatalf("stopped: %v", err)
 	}
 }

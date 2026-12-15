@@ -16,6 +16,7 @@ import (
 //	GET  /api/v1/update/events  SSE: event update, data Status, on change (read)
 //	POST /api/v1/update/check   ask the release source now (admin)
 //	POST /api/v1/update/skip    {"version": "v1.2.3"} stops offering it; "" clears (admin)
+//	POST /api/v1/update/install install the newest release now; 202, the daemon restarts (admin)
 func RegisterUpdate(s *Server, u *updatesvc.Service) {
 	m := s.Mux()
 	m.Handle("GET /api/v1/update", s.Auth(service.ScopeRead, func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +34,14 @@ func RegisterUpdate(s *Server, u *updatesvc.Service) {
 			return
 		}
 		WriteJSON(w, http.StatusOK, st)
+	}))
+	m.Handle("POST /api/v1/update/install", s.Auth(service.ScopeAdmin, func(w http.ResponseWriter, r *http.Request) {
+		st, err := u.Install(r.Context())
+		if err != nil {
+			s.WriteError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusAccepted, st)
 	}))
 	m.Handle("POST /api/v1/update/skip", s.Auth(service.ScopeAdmin, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

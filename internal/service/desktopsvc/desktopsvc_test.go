@@ -54,12 +54,18 @@ func TestDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if s.Viewers() != 1 {
+		t.Fatalf("viewers: %d", s.Viewers())
+	}
 	var out strings.Builder
 	if err := v.Stream(ctx, strings.NewReader("RFB"), &out); err != nil || out.String() != "s1:RFB" {
 		t.Fatalf("%q %v", out.String(), err)
 	}
 	v.Close(ctx, nil)
 	v.Close(ctx, errors.New("cut"))
+	if s.Viewers() != 0 {
+		t.Fatalf("a view closes once: %d", s.Viewers())
+	}
 	if len(audit.got) != 3 || audit.got[0] != "alice s1 browser desktop_open ok " ||
 		!strings.HasPrefix(audit.got[1], "alice s1 browser desktop_close ok open 0s") ||
 		!strings.HasSuffix(audit.got[2], "error open 0s: cut") {

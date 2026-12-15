@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,11 @@ func (m *updateMonitor) Skip(_ context.Context, v string) (updatesvc.State, erro
 	return m.st, nil
 }
 
+// updateInstaller is a fake installer for the install route.
+type updateInstaller struct{ err error }
+
+func (i *updateInstaller) InstallNow(context.Context) error { return i.err }
+
 func (m *updateMonitor) Subscribe(context.Context) (<-chan updatesvc.State, error) { return m.sub, nil }
 
 func TestUpdateREST(t *testing.T) {
@@ -57,8 +63,9 @@ func TestUpdateREST(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srvAPI := New(service.New(service.Options{Store: st, Key: key, LogsDir: t.TempDir(), Log: quiet}), quiet)
 	m := &updateMonitor{st: updatesvc.State{Current: "v1.0.0", Latest: "v1.1.0", Available: true}, sub: make(chan updatesvc.State, 1)}
+	inst := &updateInstaller{}
 	RegisterUpdate(srvAPI, updatesvc.New(m, updatesvc.Policy{Auto: "notify", Channel: "stable", Checks: true},
-		update.Install{Mode: update.ModePackageManager, Command: "brew upgrade --cask icaro"}))
+		update.Install{Mode: update.ModePackageManager, Command: "brew upgrade --cask icaro"}).WithInstaller(inst))
 	srv := httptest.NewServer(srvAPI.Handler())
 	t.Cleanup(srv.Close)
 	reader, rhash, _ := crypto.NewToken()
@@ -89,7 +96,7 @@ func TestUpdateREST(t *testing.T) {
 	if !got.Available || got.Latest != "v1.1.0" || got.Policy.Auto != "notify" || got.Install.Command != "brew upgrade --cask icaro" {
 		t.Fatalf("status: %+v", got)
 	}
-	for _, path := range []string{"/api/v1/update/check", "/api/v1/update/skip"} {
+	for _, path := range []string{"/api/v1/update/check", "/api/v1/update/skip", "/api/v1/update/install"} {
 		if code, _ := call("POST", path, reader, `{}`); code != http.StatusForbidden {
 			t.Fatalf("%s needs admin, got %d", path, code)
 		}
@@ -113,6 +120,13 @@ func TestUpdateREST(t *testing.T) {
 	}
 	if code, _ := call("POST", "/api/v1/update/skip", admin, `{`); code != http.StatusBadRequest {
 		t.Fatalf("bad body: %d", code)
+	}
+	if code, body := call("POST", "/api/v1/update/install", admin, ""); code != http.StatusAccepted || !strings.Contains(body, `"latest": "v1.1.0"`) {
+		t.Fatalf("install: %d %s", code, body)
+	}
+	inst.err = fmt.Errorf("%w: it is managed by a package manager", update.ErrNoInstall)
+	if code, body := call("POST", "/api/v1/update/install", admin, ""); code != http.StatusConflict || !strings.Contains(body, "package manager") {
+		t.Fatalf("cannot install: %d %s", code, body)
 	}
 
 	// Events: the state on connect, then each change.

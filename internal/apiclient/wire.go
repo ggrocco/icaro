@@ -170,3 +170,10 @@ const (
 	UpdateModePackageManager = "package_manager"
 	UpdateModeUnsupported    = "unsupported"
 )
+
+// Update install outcomes (UpdateInstallRecord.Outcome).
+const (
+	UpdateInstalled  = "installed"
+	UpdateRolledBack = "rolled_back"
+	UpdateFailed     = "failed"
+)

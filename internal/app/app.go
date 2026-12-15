@@ -29,6 +29,7 @@ import (
 	"icaro/internal/preview"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
+	"icaro/internal/service/desktopsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/vault"
@@ -70,6 +71,8 @@ type App struct {
 	BotTurns *bots.Turns     // one headless CLI turn in a bot's container (ADR 0051)
 	BotInbox *bots.Inbox     // bots' threads, messages and deliveries (ADR 0052)
 	BotTools *bots.Tools     // bot sessions' MCP server: memory and bot tools (ADR 0052)
+	// Desktop is the session desktop viewer; nil without sessions.
+	Desktop *desktopsvc.Service
 	// SessionMCP is the MCP server each session kind is served, keyed by
 	// kind. The wirers record a server where they hand it to the session
 	// spine; a kind served none (a run session) is absent.

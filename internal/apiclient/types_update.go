@@ -10,17 +10,35 @@ import (
 // and how it was installed (ADR 0060).
 // It mirrors the JSON of updatesvc.Status.
 type UpdateStatus struct {
-	Current     string        `json:"current"`
-	Latest      string        `json:"latest,omitempty"`
-	Available   bool          `json:"available"`
-	NotesURL    string        `json:"notes_url,omitempty"`
-	CheckedAt   time.Time     `json:"checked_at,omitzero"`
-	LastSuccess time.Time     `json:"last_success,omitzero"`
-	LastError   string        `json:"last_error,omitempty"`
-	Skipped     string        `json:"skipped,omitempty"`
-	Failed      string        `json:"failed,omitempty"`
-	Policy      UpdatePolicy  `json:"policy"`
-	Install     UpdateInstall `json:"install"`
+	Current     string    `json:"current"`
+	Latest      string    `json:"latest,omitempty"`
+	Available   bool      `json:"available"`
+	NotesURL    string    `json:"notes_url,omitempty"`
+	CheckedAt   time.Time `json:"checked_at,omitzero"`
+	LastSuccess time.Time `json:"last_success,omitzero"`
+	LastError   string    `json:"last_error,omitempty"`
+	Skipped     string    `json:"skipped,omitempty"`
+	Failed      string    `json:"failed,omitempty"`
+	// Pending is the version staged and waiting to be swapped in, since
+	// PendingSince; Waiting says what for.
+	Pending      string    `json:"pending,omitempty"`
+	PendingSince time.Time `json:"pending_since,omitzero"`
+	Waiting      string    `json:"waiting,omitempty"`
+	// Manual is set when the latest release must be installed by hand.
+	Manual      bool                `json:"manual,omitempty"`
+	LastInstall UpdateInstallRecord `json:"last_install,omitzero"`
+	Policy      UpdatePolicy        `json:"policy"`
+	Install     UpdateInstall       `json:"install"`
+}
+
+// UpdateInstallRecord is the outcome of the daemon's last install.
+// It mirrors the JSON of update.InstallRecord.
+type UpdateInstallRecord struct {
+	Version string    `json:"version"`
+	From    string    `json:"from,omitempty"`
+	Outcome string    `json:"outcome"`
+	Error   string    `json:"error,omitempty"`
+	At      time.Time `json:"at,omitzero"`
 }
 
 // UpdatePolicy is the daemon's update settings.
@@ -51,6 +69,14 @@ func (c *Client) UpdateStatus(ctx context.Context) (*UpdateStatus, error) {
 func (c *Client) CheckUpdate(ctx context.Context) (*UpdateStatus, error) {
 	var out UpdateStatus
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/update/check", nil, &out)
+	return &out, err
+}
+
+// InstallUpdate asks the daemon to install the newest release now. The
+// daemon restarts once the new binary takes over.
+func (c *Client) InstallUpdate(ctx context.Context) (*UpdateStatus, error) {
+	var out UpdateStatus
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/update/install", nil, &out)
 	return &out, err
 }
 

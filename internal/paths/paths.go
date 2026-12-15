@@ -99,6 +99,10 @@ func (l Layout) Models() string { return filepath.Join(l.Root, "models") }
 // Skills holds skill bundles written by `icaro skill install`.
 func (l Layout) Skills() string { return filepath.Join(l.Root, "skills") }
 
+// Backups holds the database snapshots an automatic update writes before
+// it swaps the binary (ADR 0060).
+func (l Layout) Backups() string { return filepath.Join(l.Root, "backups") }
+
 // PrivateDirs are created with 0700.
 func (l Layout) PrivateDirs() []string {
 	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Bots(), l.Models()}

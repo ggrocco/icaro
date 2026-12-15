@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"icaro/internal/service"
@@ -29,6 +30,7 @@ type Audit interface {
 type Service struct {
 	sessions Sessions
 	audit    Audit
+	open     atomic.Int64 // views not yet closed
 }
 
 // New returns the service.
@@ -40,6 +42,7 @@ type View struct {
 	id      string
 	who     vault.Actor
 	started time.Time
+	closed  atomic.Bool
 }
 
 // Open finds session id's desktop and records principal opening it. With
@@ -53,8 +56,13 @@ func (s *Service) Open(ctx context.Context, principal, id string) (*View, error)
 	if err := s.audit.Record(ctx, who, vault.ActionDesktop, vault.OutcomeOK, ""); err != nil {
 		return nil, errors.Join(errors.New("audit the desktop open"), err)
 	}
+	s.open.Add(1)
 	return &View{s: s, id: tgt.SessionID, who: who, started: time.Now()}, nil
 }
+
+// Viewers returns how many desktop views are open: an automatic update
+// waits for them to close (ADR 0060).
+func (s *Service) Viewers() int { return int(s.open.Load()) }
 
 // Stream relays the session's screen: in carries the viewer's input, out
 // the screen, until either ends.
@@ -64,6 +72,9 @@ func (v *View) Stream(ctx context.Context, in io.Reader, out io.Writer) error {
 
 // Close records the view ending, with err when it ended in one.
 func (v *View) Close(ctx context.Context, err error) {
+	if v.closed.CompareAndSwap(false, true) {
+		v.s.open.Add(-1)
+	}
 	outcome, reason := vault.OutcomeOK, "open "+time.Since(v.started).Round(time.Second).String()
 	if err != nil {
 		outcome, reason = vault.OutcomeError, reason+": "+err.Error()

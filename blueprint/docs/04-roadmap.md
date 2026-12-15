@@ -100,7 +100,7 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [22 — Bots](phases/22-bots.md) | Built; S11 and S16 open | [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) are accepted. Every deliverable is built and tested, end to end against Docker with a fake CLI, except a bot's computer, which comes with Phase 23. Open: spikes S11 and S16, which must pass on real logins before bots are released |
 | [23 — Computers](phases/23-computers.md) | Not started | Waits on Phases 20 and 22, on [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) being accepted, and on spike S15 |
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
-| [25 — Automatic updates](phases/25-auto-update.md) | Not started | [ADR 0060](adr/0060-automatic-updates.md) is accepted; no spike gates it |
+| [25 — Automatic updates](phases/25-auto-update.md) | In progress | [ADR 0060](adr/0060-automatic-updates.md) is accepted. The checker, notices, background install, handoff watcher and rollback are built; the web UI, desktop app, `release.json` in the release pipeline and the terminal lease remain |
 
 Open spikes:
 

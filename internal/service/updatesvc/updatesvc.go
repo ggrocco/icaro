@@ -24,6 +24,11 @@ type Monitor interface {
 	Subscribe(ctx context.Context) (<-chan State, error)
 }
 
+// Installer is what the service needs of update.Installer.
+type Installer interface {
+	InstallNow(ctx context.Context) error
+}
+
 // Policy is the daemon's update settings as clients see them.
 type Policy struct {
 	Auto    string `json:"auto"`    // off, notify or install
@@ -41,14 +46,39 @@ type Status struct {
 
 // Service serves the update state.
 type Service struct {
-	m       Monitor
-	policy  Policy
-	install Install
+	m         Monitor
+	installer Installer
+	policy    Policy
+	install   Install
 }
 
 // New returns the service.
 func New(m Monitor, policy Policy, install Install) *Service {
 	return &Service{m: m, policy: policy, install: install}
+}
+
+// WithInstaller lets the service install releases (POST
+// /api/v1/update/install).
+func (s *Service) WithInstaller(in Installer) *Service {
+	s.installer = in
+	return s
+}
+
+// Install installs the newest known release now, without waiting for a
+// quiet moment. It returns once the install has started: the daemon
+// restarts when the new binary takes over. Nothing to install, or a
+// binary the daemon may not replace, is a conflict.
+func (s *Service) Install(ctx context.Context) (*Status, error) {
+	if s.installer == nil {
+		return nil, &service.Conflict{Msg: "this daemon cannot install updates"}
+	}
+	if err := s.installer.InstallNow(ctx); err != nil {
+		if errors.Is(err, update.ErrNoInstall) {
+			return nil, &service.Conflict{Msg: err.Error()}
+		}
+		return nil, mapErr(err)
+	}
+	return s.Status(ctx)
 }
 
 func (s *Service) status(st State) *Status {

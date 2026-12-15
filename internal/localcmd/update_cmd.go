@@ -24,17 +24,23 @@ var currentVersion = cli.Version
 func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	var check, rollback, yes, noRestart bool
 	var target, skip string
+	var h handoff
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update icaro to the latest signed release (or --rollback)",
 		Long: `Downloads the release archive, checksums.txt and its ed25519 signature,
 verifies both, smoke-tests the new binary, swaps it in atomically and keeps
-the previous binary for --rollback. Config and the database under ~/.icaro are
-never touched; a running daemon is restarted and re-attaches its sessions.`,
+the previous binary for --rollback. A running daemon is handed off to the new
+binary: it is stopped, a SQLite database is snapshotted under ~/.icaro/backups,
+and the new daemon is started and must answer with the new version within 60s,
+else the binary and the snapshot are rolled back. Sessions re-attach.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig(opts)
 			if err != nil {
 				return err
+			}
+			if h.watch {
+				return runWatch(cmd.Context(), opts, cfg, h, cmd.ErrOrStderr())
 			}
 			exe, err := host.executable()
 			if err != nil {
@@ -124,7 +130,19 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 				return err
 			}
 			fmt.Fprintf(out, "installed %s at %s (previous kept as %s)\n", plan.Latest, exe, update.PrevPath(exe))
-			return restart()
+			if noRestart {
+				return nil
+			}
+			// The same watcher as an automatic install: the daemon comes
+			// back on the new binary, or the update is rolled back.
+			ran, err := handOffManually(cmd.Context(), opts, cfg, exe, currentVersion(), plan.Latest, out)
+			if err != nil {
+				return fmt.Errorf("binary updated, but the daemon did not come back on it: %w", err)
+			}
+			if ran {
+				fmt.Fprintf(out, "daemon restarted on %s\n", plan.Latest)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "only report whether an update is available")
@@ -135,6 +153,17 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 	cmd.Flags().StringVar(&skip, "skip", "", "tell the daemon not to offer this version again (e.g. v0.3.0)")
 	for _, f := range []string{"check", "rollback", "version", "yes"} {
 		cmd.MarkFlagsMutuallyExclusive("skip", f)
+	}
+	// The handoff watcher the daemon starts from the previous binary
+	// (ADR 0060); not for people.
+	cmd.Flags().BoolVar(&h.watch, "watch-handoff", false, "run the update handoff watcher")
+	cmd.Flags().StringVar(&h.from, "from", "", "the version handed off from")
+	cmd.Flags().StringVar(&h.to, "to", "", "the version handed off to")
+	cmd.Flags().StringVar(&h.exe, "exe", "", "the binary the new version was swapped into")
+	cmd.Flags().StringVar(&h.snapshot, "snapshot", "", "the database snapshot to restore on rollback")
+	cmd.Flags().BoolVar(&h.service, "service", false, "the login service runs the daemon")
+	for _, f := range []string{"watch-handoff", "from", "to", "exe", "snapshot", "service"} {
+		_ = cmd.Flags().MarkHidden(f)
 	}
 	return cmd
 }
@@ -169,6 +198,12 @@ func printDaemonUpdate(w io.Writer, st *apiclient.UpdateStatus) {
 		fmt.Fprintf(w, "icaro %s: %s is not offered (skipped or rolled back); icaro update --version %s --yes installs it\n", st.Current, st.Latest, st.Latest)
 	default:
 		fmt.Fprintf(w, "icaro %s is up to date (latest %s)\n", st.Current, st.Latest)
+	}
+	if st.Pending != "" {
+		fmt.Fprintf(w, "%s is staged, waiting for %s\n", st.Pending, st.Waiting)
+	}
+	if li := st.LastInstall; li.Outcome == apiclient.UpdateRolledBack {
+		fmt.Fprintf(w, "the install of %s was rolled back: %s\n", li.Version, li.Error)
 	}
 	if st.LastError != "" {
 		fmt.Fprintf(w, "the last check failed: %s\n", st.LastError)
