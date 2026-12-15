@@ -151,7 +151,7 @@
     },
     "check": {
       "additionalProperties": false,
-      "description": "A commit check (ADR 0060): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter.",
+      "description": "A commit check (ADR 0061): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter.",
       "properties": {
         "integration": {
           "description": "Integration manifest name; its manifest must declare a checks reporter.",
@@ -395,7 +395,7 @@
   "description": "A workflow orchestrates sessions (ADR 0002). It is not general-purpose CI. Data flow between steps is part of the contract: steps expose `outputs`, later steps reference them via ${{ steps.<id>.outputs.<key> }} interpolation. Runs started by an integration trigger also expose the normalized event payload as ${{ trigger.<key> }} (ADR 0007).",
   "properties": {
     "checks": {
-      "description": "Commit checks (ADR 0060): the daemon reports the run's status, and listed steps', to the commit it is about through an integration's checks reporter (GitHub and GitLab commit statuses). Reporting happens outside the step graph, so failures, cancellations and waits show, and it never fails or delays the run.",
+      "description": "Commit checks (ADR 0061): the daemon reports the run's status, and listed steps', to the commit it is about through an integration's checks reporter (GitHub and GitLab commit statuses). Reporting happens outside the step graph, so failures, cancellations and waits show, and it never fails or delays the run.",
       "items": {
         "$ref": "#/$defs/check"
       },

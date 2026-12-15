@@ -322,7 +322,7 @@ steps:
 
 ## Commit checks
 
-A `checks` block makes the daemon report the run's state to the commit it is about, the way CI servers do ([ADR 0060](../blueprint/docs/adr/0060-commit-checks.md)). Reporting is done by the daemon, outside the step graph, so a failed, cancelled or timed-out run still reports, and an approval or await shows as pending.
+A `checks` block makes the daemon report the run's state to the commit it is about, the way CI servers do ([ADR 0061](../blueprint/docs/adr/0061-commit-checks.md)). Reporting is done by the daemon, outside the step graph, so a failed, cancelled or timed-out run still reports, and an approval or await shows as pending.
 
 ```yaml workflow
 version: 1

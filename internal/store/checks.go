@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Check states recorded in run_checks.state (ADR 0060); "" is a check
+// Check states recorded in run_checks.state (ADR 0061); "" is a check
 // that has not been accepted by the provider yet.
 const (
 	CheckQueued    = "queued"
@@ -29,7 +29,7 @@ func CheckDone(state string) bool {
 	return false
 }
 
-// RunCheck is one commit check of a run (ADR 0060): the run's own, or a
+// RunCheck is one commit check of a run (ADR 0061): the run's own, or a
 // step's (StepID set).
 type RunCheck struct {
 	RunID       string

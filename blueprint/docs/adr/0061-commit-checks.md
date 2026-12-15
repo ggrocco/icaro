@@ -1,6 +1,6 @@
-# ADR 0060 — Commit checks: runs report their status to GitHub and GitLab
+# ADR 0061 — Commit checks: runs report their status to GitHub and GitLab
 
-**Status:** Accepted. Open questions settled for [Phase 25](../phases/25-commit-checks.md):
+**Status:** Accepted. Open questions settled for [Phase 26](../phases/26-commit-checks.md):
 - a step skipped because a need failed reports `cancelled`, with the reason in the summary; a step skipped by its own `when` reports `skipped`;
 - `summary` and `annotations` render a step that did not run as empty, not as an error;
 - `rerun` on a workflow with GitHub write access is a validation warning, not an error.
@@ -88,7 +88,7 @@ checks:
   - at most one reporter is `default`, and a manifest with several reporters marks one.
 - **Optional inputs left out.** In an action's `body.json`, a member whose value is exactly `${{ input.<name> }}` is left out of the request when that optional input was not given and has no default. Before, the request failed with a missing key. Reporters rely on it to send no `ref` or `target_url` rather than an empty one, which GitLab reads as a value.
 
-The bundled GitHub manifest's reporter, `statuses`, maps to `create-commit-status` (`pending`, `success`, `failure`, `error`). It has no annotations and no rerun. [Phase 25](../phases/25-commit-checks.md) Part B adds a `check-runs` reporter, `default` once the GitHub App is configured, with `statuses` as its `fallback` (a reporter field that Part B adds).
+The bundled GitHub manifest's reporter, `statuses`, maps to `create-commit-status` (`pending`, `success`, `failure`, `error`). It has no annotations and no rerun. [Phase 26](../phases/26-commit-checks.md) Part B adds a `check-runs` reporter, `default` once the GitHub App is configured, with `statuses` as its `fallback` (a reporter field that Part B adds).
 
 ### 3. A `checks` block in the workflow
 
@@ -171,4 +171,4 @@ Anyone with write access to the repository can press Re-run, so it is opt-in per
 - Manifest schema v1 gains `checks`, and the workflow schema gains `checks`. Both schemas, their published copies, the drift tests and the `FuzzParse` targets change together.
 - New daemon code: the reporter, the `run_checks` table in both dialects, and a rerun handler on the webhook path, which starts runs from an external event and is reviewed as security-boundary code ([03-security](../03-security.md)).
 - Reporting is best effort. A provider outage leaves a check stale until it recovers, and doctor shows it; the run itself is unaffected.
-- Implementation is [Phase 25](../phases/25-commit-checks.md).
+- Implementation is [Phase 26](../phases/26-commit-checks.md).

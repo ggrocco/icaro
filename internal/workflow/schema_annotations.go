@@ -12,7 +12,7 @@ var fieldAnnotations = map[string]string{
 	"Spec.env":                "{\"description\": \"Workflow-level environment, available to every step and to interpolation as ${{ env.<key> }}. Values may reference secrets via ${{ secrets.<key> }}; secrets are resolved by the daemon's secret store and never inlined.\"}",
 	"Spec.triggers":           "{\"description\": \"Single source of truth for what starts a workflow. Built-in triggers are `manual` and `cron`; everything else is an integration trigger referencing a manifest event (ADR 0007). There is no separate top-level `schedule`; a cron trigger carries its own expression.\"}",
 	"Spec.outputs":            "{\"description\": \"Workflow outputs (ADR 0038): a map from name to an expression over the steps' outputs, evaluated when a run succeeds. A call step that calls this workflow exposes them as its outputs. Expressions may use steps, trigger, env, run and workflow, but not secrets.\"}",
-	"Spec.checks":             "{\"maxItems\": 10, \"description\": \"Commit checks (ADR 0060): the daemon reports the run's status, and listed steps', to the commit it is about through an integration's checks reporter (GitHub and GitLab commit statuses). Reporting happens outside the step graph, so failures, cancellations and waits show, and it never fails or delays the run.\"}",
+	"Spec.checks":             "{\"maxItems\": 10, \"description\": \"Commit checks (ADR 0061): the daemon reports the run's status, and listed steps', to the commit it is about through an integration's checks reporter (GitHub and GitLab commit statuses). Reporting happens outside the step graph, so failures, cancellations and waits show, and it never fails or delays the run.\"}",
 	"Spec.steps":              "{\"minItems\": 1}",
 	"CheckSpec.integration":   "{\"pattern\": \"^[a-z][a-z0-9-]{1,62}$\", \"description\": \"Integration manifest name; its manifest must declare a checks reporter.\"}",
 	"CheckSpec.reporter":      "{\"pattern\": \"^[a-z][a-z0-9-]{1,62}$\", \"description\": \"The manifest's reporter to use; defaults to its default reporter.\"}",
@@ -73,6 +73,6 @@ const (
 	callDescription               = "A call step (ADR 0038): another workflow runs as a child of this run, with its own steps, workspace, concurrency and history."
 	agentDescription              = "An agent step (ADR 0037): the profile's agent CLI runs one unattended, one-shot task in /workspace."
 	awaitDescription              = "Waits for a verified integration event correlated to the run by a rendered key (ADR 0032)."
-	checkDescription              = "A commit check (ADR 0060): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter."
+	checkDescription              = "A commit check (ADR 0061): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter."
 	botDescription                = "A bot step (ADR 0052): a message posted to a persistent bot's inbox, with origin workflow:<run>/<step>, and the bot's reply."
 )

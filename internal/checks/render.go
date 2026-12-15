@@ -225,7 +225,7 @@ func runText(run *store.Run, spec *workflow.Spec, c *store.RunCheck, state strin
 }
 
 // renderSummary renders the workflow's summary over its steps; a step
-// that did not run renders as nothing (ADR 0060).
+// that did not run renders as nothing (ADR 0061).
 func renderSummary(src string, run *store.Run, spec *workflow.Spec, steps []*store.StepRun) string {
 	t, err := expr.ParseTemplate(src)
 	if err != nil {

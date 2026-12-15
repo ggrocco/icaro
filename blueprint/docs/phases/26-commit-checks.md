@@ -1,8 +1,8 @@
-# Phase 25 — Commit checks
+# Phase 26 — Commit checks
 
-**Objective:** a workflow run reports its status, a summary and annotations to the commit it is about, as GitHub check runs (or commit statuses with a token) and GitLab commit statuses, and a GitHub **Re-run** reruns it, as proposed in [ADR 0060](../adr/0060-commit-checks.md).
+**Objective:** a workflow run reports its status, a summary and annotations to the commit it is about, as GitHub check runs (or commit statuses with a token) and GitLab commit statuses, and a GitHub **Re-run** reruns it, as proposed in [ADR 0061](../adr/0061-commit-checks.md).
 
-**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs ADR 0060 **accepted**, with its open questions settled:
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs ADR 0061 **accepted**, with its open questions settled:
 
 - whether a step skipped because a need failed reports `cancelled` or `skipped`;
 - whether `summary` and `annotations` may read steps that did not run (empty) or are a validation error;

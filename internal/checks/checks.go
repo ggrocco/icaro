@@ -1,5 +1,5 @@
 // Package checks publishes workflow runs' status to the commits they are
-// about (ADR 0060): GitHub and GitLab commit statuses, through the
+// about (ADR 0061): GitHub and GitLab commit statuses, through the
 // checks reporters of integration manifests.
 //
 // The reporter runs outside the step graph. It watches the event bus for

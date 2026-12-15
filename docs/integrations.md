@@ -131,7 +131,7 @@ integrations:
 
 ## Commit checks
 
-A workflow's [`checks` block](workflows.md#commit-checks) reports its runs to commits through a manifest's **reporters** ([ADR 0060](../blueprint/docs/adr/0060-commit-checks.md)). The bundled `github` and `gitlab` manifests each have one, `statuses`, over their `create-commit-status` action. A third-party pack adds reporting for another forge with YAML alone:
+A workflow's [`checks` block](workflows.md#commit-checks) reports its runs to commits through a manifest's **reporters** ([ADR 0061](../blueprint/docs/adr/0061-commit-checks.md)). The bundled `github` and `gitlab` manifests each have one, `statuses`, over their `create-commit-status` action. A third-party pack adds reporting for another forge with YAML alone:
 
 ```yaml
 checks:

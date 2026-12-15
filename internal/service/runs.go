@@ -43,11 +43,11 @@ type RunInfo struct {
 	StartedAt  *string         `json:"started_at,omitempty"`
 	FinishedAt *string         `json:"finished_at,omitempty"`
 	Steps      []StepInfo      `json:"steps,omitempty"`
-	// Checks are the commit checks the run reports (ADR 0060).
+	// Checks are the commit checks the run reports (ADR 0061).
 	Checks []CheckInfo `json:"checks,omitempty"`
 }
 
-// CheckInfo is the API view of a run's commit check (ADR 0060): where it
+// CheckInfo is the API view of a run's commit check (ADR 0061): where it
 // reports, the last state the provider accepted ("" before the first),
 // why it reports nothing (off), and the last failed report.
 type CheckInfo struct {

@@ -245,7 +245,7 @@ export function RunDetail({ id }: { id: string }) {
   );
 }
 
-// CommitChecks lists the checks the run reports to its commit (ADR 0060):
+// CommitChecks lists the checks the run reports to its commit (ADR 0061):
 // what the forge was last told, and why a check is off or failing.
 function CommitChecks({ checks }: { checks: RunCheck[] }) {
   return (

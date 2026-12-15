@@ -21,7 +21,7 @@ type WorkflowAction struct {
 }
 
 // WorkflowReporter describes an integration's checks reporter: the
-// target fields a workflow's checks block gives it (ADR 0060).
+// target fields a workflow's checks block gives it (ADR 0061).
 // It mirrors the JSON of workflow.ReporterInfo.
 type WorkflowReporter struct {
 	Integration string                   `json:"integration"`

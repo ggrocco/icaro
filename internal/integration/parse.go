@@ -284,7 +284,7 @@ func (v *validator) action(name string, a Action) {
 	}
 }
 
-// reporters checks the checks section (ADR 0060): the actions exist and
+// reporters checks the checks section (ADR 0061): the actions exist and
 // take the inputs, every check.* reference is known, and one reporter is
 // the default when there are several.
 func (v *validator) reporters() {

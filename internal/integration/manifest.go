@@ -18,12 +18,12 @@ type Manifest struct {
 	Triggers    *Triggers              `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 	Actions     map[string]Action      `json:"actions,omitempty" yaml:"actions,omitempty"`
 	// Checks are the reporters that publish workflow runs' status to
-	// this integration (ADR 0060).
+	// this integration (ADR 0061).
 	Checks map[string]Reporter `json:"checks,omitempty" yaml:"checks,omitempty"`
 }
 
 // Reporter maps a run's or a step's state to this integration's actions
-// (ADR 0060). The daemon renders Inputs over the check.* root and calls
+// (ADR 0061). The daemon renders Inputs over the check.* root and calls
 // Create for the first report and Update, when set, for later ones.
 type Reporter struct {
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`

@@ -7,7 +7,7 @@ import (
 	"icaro/internal/expr"
 )
 
-// checkChecks validates the workflow's checks block (ADR 0060): the
+// checkChecks validates the workflow's checks block (ADR 0061): the
 // integration and its reporter exist, the target covers the reporter's
 // required fields and names no other, listed steps exist, and nothing
 // reads a secret, since everything is sent to the provider.
@@ -54,7 +54,7 @@ func (v *validator) checkReporter(base string, c CheckSpec) {
 		names := cat.Reporters(c.Integration)
 		switch {
 		case len(names) == 0:
-			v.add(base+"/integration", fmt.Sprintf("integration %s has no checks reporter", c.Integration), "its manifest needs a checks section (ADR 0060)")
+			v.add(base+"/integration", fmt.Sprintf("integration %s has no checks reporter", c.Integration), "its manifest needs a checks section (ADR 0061)")
 		case c.Reporter == "":
 			v.add(base+"/reporter", fmt.Sprintf("integration %s has no default reporter", c.Integration), "name one: "+strings.Join(names, ", "))
 		default:

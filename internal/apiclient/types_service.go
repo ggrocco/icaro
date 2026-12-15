@@ -30,11 +30,11 @@ type Run struct {
 	StartedAt  *string         `json:"started_at,omitempty"`
 	FinishedAt *string         `json:"finished_at,omitempty"`
 	Steps      []Step          `json:"steps,omitempty"`
-	// Checks are the commit checks the run reports (ADR 0060).
+	// Checks are the commit checks the run reports (ADR 0061).
 	Checks []RunCheck `json:"checks,omitempty"`
 }
 
-// RunCheck is a run's commit check (ADR 0060): where it reports, the last
+// RunCheck is a run's commit check (ADR 0061): where it reports, the last
 // state the provider accepted ("" before the first), why it reports
 // nothing (Off), and the last failed report.
 // It mirrors the JSON of service.CheckInfo.

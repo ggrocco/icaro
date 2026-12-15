@@ -391,7 +391,7 @@ var wholeInput = regexp.MustCompile(`^\$\{\{\s*input\.([a-z][a-z0-9_]*)\s*\}\}$`
 
 // omitAbsent leaves out of a JSON body template every object member whose
 // value is exactly ${{ input.<name> }} for an input that was not given
-// and has no default (ADR 0060), instead of failing on a missing key.
+// and has no default (ADR 0061), instead of failing on a missing key.
 func omitAbsent(v any, given map[string]any) any {
 	switch v := v.(type) {
 	case map[string]any:

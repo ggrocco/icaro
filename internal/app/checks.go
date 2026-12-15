@@ -13,7 +13,7 @@ import (
 	"icaro/internal/store"
 )
 
-// The checks reporter (ADR 0060) publishes runs' status to the commits
+// The checks reporter (ADR 0061) publishes runs' status to the commits
 // they are about, through the integrations' checks reporters. It needs
 // the integration hub (50) and the workflow event bus (60).
 func init() {
@@ -49,7 +49,7 @@ type checkRows interface {
 const failingFor = time.Hour
 
 // CheckReportChecks is the CheckFactory form of the check-reports check
-// (ADR 0060), for the daemon and for `icaro doctor` without a daemon.
+// (ADR 0061), for the daemon and for `icaro doctor` without a daemon.
 func CheckReportChecks(_ context.Context, _ *config.Config, st *store.Store, _ *docker.Engine) []doctor.Check {
 	return []doctor.Check{checkReportsCheck(st, time.Now)}
 }

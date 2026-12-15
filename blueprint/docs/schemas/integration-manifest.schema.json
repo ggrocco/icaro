@@ -43,7 +43,7 @@
     },
     "checks": {
       "type": "object",
-      "description": "Reporters that publish workflow runs' status to this integration (ADR 0060), by name. Each maps Icaro's check states to the integration's actions; the daemon renders inputs over ${{ check.* }}.",
+      "description": "Reporters that publish workflow runs' status to this integration (ADR 0061), by name. Each maps Icaro's check states to the integration's actions; the daemon renders inputs over ${{ check.* }}.",
       "propertyNames": {"pattern": "^[a-z][a-z0-9-]{1,62}$"},
       "additionalProperties": {"$ref": "#/$defs/reporter"}
     }

@@ -194,7 +194,7 @@ export interface RunInfo {
 }
 
 // RunCheck is one commit check a run reports through an integration's
-// checks reporter (ADR 0060). off says why it is not reported at all;
+// checks reporter (ADR 0061). off says why it is not reported at all;
 // error and attempts describe failing reports, which keep being retried.
 export interface RunCheck {
   integration: string;

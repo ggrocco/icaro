@@ -288,7 +288,7 @@ func printRun(w io.Writer, run *apiclient.Run) {
 	}
 }
 
-// printChecks shows the commit checks a run reports (ADR 0060).
+// printChecks shows the commit checks a run reports (ADR 0061).
 func printChecks(w io.Writer, checks []apiclient.RunCheck) {
 	if len(checks) == 0 {
 		return

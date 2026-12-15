@@ -977,7 +977,7 @@ h1 .badge {
   box-shadow: var(--shadow-sm);
 }
 
-/* Commit checks under a run (ADR 0060). */
+/* Commit checks under a run (ADR 0061). */
 .commit-checks {
   margin-top: 24px;
 }

@@ -226,7 +226,7 @@ func TestExecuteReportsRenderErrors(t *testing.T) {
 	f.respond = func(w http.ResponseWriter, r *http.Request) { t.Errorf("no request may be sent, got %s", r.URL) }
 	// An optional input without a default is undefined when omitted; using
 	// it anywhere in the request is an error, not an empty string, except
-	// as a whole JSON body member, which is left out (ADR 0060).
+	// as a whole JSON body member, which is left out (ADR 0061).
 	for action, want := range map[string]string{
 		"in-url":      "render url",
 		"in-query":    "render query x",

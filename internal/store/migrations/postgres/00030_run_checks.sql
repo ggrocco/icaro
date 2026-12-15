@@ -1,5 +1,5 @@
 -- +goose Up
--- Commit checks (ADR 0060).
+-- Commit checks (ADR 0061).
 --
 -- run_checks holds one row per check a run reports: the run's own (step_id
 -- '') and one per step its workflow's checks block lists, idx being the

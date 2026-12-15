@@ -8,7 +8,7 @@ import (
 	"icaro/internal/expr"
 )
 
-// CheckReport is one report of a commit check (ADR 0060): what the daemon
+// CheckReport is one report of a commit check (ADR 0061): what the daemon
 // knows about it, exposed to the reporter's inputs as check.*.
 type CheckReport struct {
 	Integration string

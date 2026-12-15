@@ -24,13 +24,13 @@ type Spec struct {
 	// that calls it.
 	Outputs map[string]string `json:"outputs,omitempty" yaml:"outputs,omitempty"`
 	// Checks report the run's status, and listed steps', to the commit it
-	// is about (ADR 0060). The daemon publishes them outside the step
+	// is about (ADR 0061). The daemon publishes them outside the step
 	// graph, so a failed or cancelled run still reports.
 	Checks []CheckSpec `json:"checks,omitempty" yaml:"checks,omitempty"`
 	Steps  []StepSpec  `json:"steps" yaml:"steps"`
 }
 
-// CheckSpec is one commit check (ADR 0060), published through an
+// CheckSpec is one commit check (ADR 0061), published through an
 // integration's checks reporter.
 type CheckSpec struct {
 	Integration string `json:"integration" yaml:"integration"`
@@ -245,14 +245,14 @@ type Catalog interface {
 	ActionRefs() []string
 	EventNames(integration string) []string
 	Integrations() []string
-	// Reporter resolves an integration's checks reporter (ADR 0060); an
+	// Reporter resolves an integration's checks reporter (ADR 0061); an
 	// empty name is the integration's default reporter.
 	Reporter(integration, name string) (ReporterInfo, bool)
 	// Reporters lists an integration's reporters.
 	Reporters(integration string) []string
 }
 
-// ReporterInfo describes an integration's checks reporter (ADR 0060).
+// ReporterInfo describes an integration's checks reporter (ADR 0061).
 type ReporterInfo struct {
 	Integration string               `json:"integration"`
 	Name        string               `json:"name"`
