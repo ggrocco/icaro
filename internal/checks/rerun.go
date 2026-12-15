@@ -71,10 +71,9 @@ func (r *Rerunner) ObserveEvents(ctx context.Context, integ, deliveryID string, 
 // handle checks one rerun event and reruns what it names.
 func (r *Rerunner) handle(ctx context.Context, deliveryID string, ev integration.EventResult) []integration.WorkflowResult {
 	p := ev.Payload
+	// The reason is recorded on the delivery, not logged: it quotes the
+	// payload, which is untrusted.
 	refuse := func(why string) []integration.WorkflowResult {
-		if r.Log != nil {
-			r.Log.Info("check rerun refused", "reason", why)
-		}
 		return []integration.WorkflowResult{{Skipped: "rerun refused: " + why}}
 	}
 	if r.Store == nil || r.Enqueue == nil || r.AppID == nil {
