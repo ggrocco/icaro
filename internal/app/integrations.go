@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"icaro/internal/config"
+	"icaro/internal/githubapp"
 	"icaro/internal/integration"
 	"icaro/internal/scheduler"
 	"icaro/internal/service/integrationsvc"
@@ -22,10 +23,22 @@ var integrationAreas sync.Map // *App -> *integrationsArea
 func init() {
 	RegisterWirer(50, "integrations", func(_ context.Context, a *App) error {
 		settings := func(name string) config.IntegrationConfig { return a.Cfg.Integrations[name] }
-		hub := integration.NewHub(integration.HubOptions{
+		o := integration.HubOptions{
 			Dir: a.Layout.Integrations(), Store: a.Store, Secrets: a.Secrets,
 			Webhooks: a.Cfg.Webhooks, Settings: settings, Log: a.Log.With("component", "integrations"),
-		})
+		}
+		if a.Store != nil {
+			// GitHub App installation events keep their record current.
+			o.Observers = append(o.Observers, &githubapp.Installations{Store: a.Store, Log: a.Log.With("component", "github-app")})
+		}
+		if a.Secrets != nil {
+			// The GitHub App provider (ADR 0041) mints installation tokens
+			// for actions whose auth is github-app.
+			apps := githubapp.New(githubapp.Options{Secrets: a.Secrets, Log: a.Log.With("component", "github-app")})
+			a.Add(apps)
+			o.Apps = apps
+		}
+		hub := integration.NewHub(o)
 		sched := scheduler.New(scheduler.Options{Store: a.Store, Log: a.Log.With("component", "scheduler")})
 		sched.SetSpecSource(integration.StoreSpecs{Store: a.Store})
 		integrationAreas.Store(a, &integrationsArea{hub: hub, sched: sched})

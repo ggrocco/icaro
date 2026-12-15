@@ -105,7 +105,7 @@
       "required": ["kind"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["bearer", "header", "basic", "query", "none"]},
+        "kind": {"enum": ["bearer", "header", "basic", "query", "none", "github-app"]},
         "credential": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
         "header": {"type": "string", "maxLength": 100},
         "prefix": {"type": "string", "maxLength": 50},
@@ -196,7 +196,13 @@
             "url": {"type": "string", "maxLength": 2000},
             "headers": {"type": "object", "additionalProperties": {"type": "string"}},
             "query": {"type": "object", "additionalProperties": {"type": "string"}},
-            "auth": {"type": "string"},
+            "auth": {
+              "description": "The auth to use, or an ordered list: the first whose credentials are configured is used (ADR 0041).",
+              "oneOf": [
+                {"type": "string"},
+                {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}}
+              ]
+            },
             "body": {
               "type": "object",
               "additionalProperties": false,
@@ -215,7 +221,22 @@
           "additionalProperties": {"type": "string", "maxLength": 2000}
         },
         "expect_status": {"type": "array", "items": {"type": "integer", "minimum": 100, "maximum": 599}},
-        "success": {"type": "string", "maxLength": 2000, "description": "Optional condition over response that must hold for the call to succeed."}
+        "success": {"type": "string", "maxLength": 2000, "description": "Optional condition over response that must hold for the call to succeed."},
+        "app": {
+          "type": "object",
+          "description": "The installation token a github-app auth mints for this action: one repository and the least permissions (ADR 0041).",
+          "required": ["repository", "permissions"],
+          "additionalProperties": false,
+          "properties": {
+            "repository": {"type": "string", "maxLength": 500, "description": "Template over input and config giving owner/name."},
+            "permissions": {
+              "type": "object",
+              "maxProperties": 40,
+              "propertyNames": {"pattern": "^[a-z][a-z_]{1,62}$"},
+              "additionalProperties": {"enum": ["read", "write"]}
+            }
+          }
+        }
       }
     }
   }

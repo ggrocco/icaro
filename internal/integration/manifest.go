@@ -4,6 +4,8 @@
 // code; everything they can do is listed in the permission summary.
 package integration
 
+import "encoding/json"
+
 // ManifestVersion is the manifest schema version this binary understands.
 const ManifestVersion = 1
 
@@ -90,6 +92,16 @@ const (
 	AuthBasic  = "basic"
 	AuthQuery  = "query"
 	AuthNone   = "none"
+	// AuthGitHubApp authenticates as a GitHub App (ADR 0041): the daemon's
+	// provider mints an installation token from the integration's own
+	// app_id and app_private_key credentials. It names no credential.
+	AuthGitHubApp = "github-app"
+)
+
+// App credential names (ADR 0041), under the manifest's own integration.
+const (
+	CredAppID         = "app_id"
+	CredAppPrivateKey = "app_private_key"
 )
 
 // AuthRef says how a stored credential is attached to a request. The
@@ -181,6 +193,64 @@ type Action struct {
 	// Success is an optional condition over response that must also hold
 	// (for APIs that answer 200 with {"ok": false}).
 	Success string `json:"success,omitempty" yaml:"success,omitempty"`
+	// App says what installation token a github-app auth mints for this
+	// action (ADR 0041).
+	App *ActionApp `json:"app,omitempty" yaml:"app,omitempty"`
+}
+
+// ActionApp is an action's GitHub App token request: one repository and
+// the least permissions the call needs.
+type ActionApp struct {
+	// Repository is a template over input and config giving owner/name.
+	Repository string `json:"repository" yaml:"repository"`
+	// Permissions maps GitHub permission names to read or write.
+	Permissions map[string]string `json:"permissions" yaml:"permissions"`
+}
+
+// GitHubPermissions are the GitHub App permission names an action's app
+// block may ask for (repository and organization permissions).
+var GitHubPermissions = map[string]bool{
+	"actions": true, "administration": true, "attestations": true, "checks": true, "codespaces": true,
+	"contents": true, "custom_properties": true, "dependabot_secrets": true, "deployments": true,
+	"discussions": true, "environments": true, "issues": true, "members": true, "merge_queues": true,
+	"metadata": true, "organization_administration": true, "organization_custom_roles": true,
+	"organization_hooks": true, "organization_packages": true, "organization_plan": true,
+	"organization_projects": true, "organization_secrets": true, "organization_self_hosted_runners": true,
+	"organization_user_blocking": true, "packages": true, "pages": true, "pull_requests": true,
+	"repository_hooks": true, "repository_projects": true, "secret_scanning_alerts": true, "secrets": true,
+	"security_events": true, "single_file": true, "statuses": true, "team_discussions": true,
+	"vulnerability_alerts": true, "workflows": true,
+}
+
+// AuthList names the auths an action may use, in order of preference: the
+// executor uses the first whose credentials are configured (ADR 0041). It
+// is written as one name or a list.
+type AuthList []string
+
+// UnmarshalJSON accepts a string or a list of strings.
+func (l *AuthList) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*l = nil
+		if one != "" {
+			*l = AuthList{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*l = many
+	return nil
+}
+
+// MarshalJSON writes one name as a string, several as a list.
+func (l AuthList) MarshalJSON() ([]byte, error) {
+	if len(l) == 1 {
+		return json.Marshal(l[0])
+	}
+	return json.Marshal([]string(l))
 }
 
 // Input is a typed action input.
@@ -198,7 +268,7 @@ type Request struct {
 	Headers map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
 	Query   map[string]string `json:"query,omitempty" yaml:"query,omitempty"`
 	Body    *Body             `json:"body,omitempty" yaml:"body,omitempty"`
-	Auth    string            `json:"auth,omitempty" yaml:"auth,omitempty"`
+	Auth    AuthList          `json:"auth,omitempty" yaml:"auth,omitempty"`
 }
 
 // Body is exactly one of JSON, Form or Raw.

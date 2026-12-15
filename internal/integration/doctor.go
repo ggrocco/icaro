@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -141,10 +142,16 @@ func PlanCredential(m *Manifest, cred string, settings config.IntegrationConfig)
 	}
 	var used []string
 	for _, a := range m.Auth {
-		if a.Credential != "" {
-			used = append(used, a.Credential)
+		names := []string{a.Credential}
+		if a.Kind == AuthGitHubApp {
+			names = []string{CredAppID, CredAppPrivateKey}
 		}
-		if a.Credential == cred {
+		for _, n := range names {
+			if n != "" {
+				used = append(used, n)
+			}
+		}
+		if cred != "" && slices.Contains(names, cred) {
 			hosts := append([]string{}, m.Hosts...)
 			if settings.BaseURL != "" {
 				if u, err := url.Parse(settings.BaseURL); err == nil && u.Hostname() != "" && !hostDeclared(hosts, u.Hostname()) {

@@ -384,12 +384,15 @@ Store `<integration>.<name>` in the daemon's secret store. The value is read fro
 Action credentials are bound to the manifest's hosts (plus a configured base_url host)
 unless --host is given; the executor refuses to send them anywhere else. Webhook
 secrets (webhook_secret) are only used to verify inbound requests and get no binding.
+A GitHub App (ADR 0041) needs app_id and app_private_key; give the key with --file
+or pipe the whole PEM to stdin. The daemon checks it is an RSA key before storing it.
 
 ```text
 icaro credential add INTEGRATION [NAME] [flags]
 ```
 
 ```text
+      --file string    read the value from this file instead of stdin (e.g. a GitHub App's .pem private key)
       --host strings   bind to these hosts instead of the manifest's (repeatable; *.domain allowed)
       --yes            store without asking to confirm the binding
 ```

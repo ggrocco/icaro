@@ -424,7 +424,12 @@ func (n *callNode) eval(env Env) (any, error) {
 	for i, a := range n.args {
 		v, err := a.eval(env)
 		if err != nil {
-			return nil, err
+			// coalesce reads an absent key as null, so it can give a field
+			// a default where the source may leave it out (ADR 0009).
+			if _, missing := err.(*MissingKeyError); !missing || n.name != "coalesce" {
+				return nil, err
+			}
+			v = nil
 		}
 		args[i] = v
 	}

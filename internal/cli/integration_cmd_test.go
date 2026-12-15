@@ -2,8 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -116,6 +122,25 @@ func TestCredentialCommands(t *testing.T) {
 		t.Fatalf("empty value: %v\n%s", err, out)
 	}
 	failCLI(t, "", "credential", "add", "nope", "--yes")
+
+	// A GitHub App key is a multi-line PEM: read whole from stdin or --file,
+	// and checked by the daemon before it is stored.
+	k, _ := rsa.GenerateKey(rand.Reader, 2048)
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}))
+	if out, err := runCLI(t, keyPEM, "credential", "add", "github", "app_private_key", "--yes"); err != nil || !strings.Contains(out, "stored github.app_private_key") {
+		t.Fatalf("pem on stdin: %v\n%s", err, out)
+	}
+	keyFile := filepath.Join(t.TempDir(), "app.pem")
+	if err := os.WriteFile(keyFile, []byte(keyPEM+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "", "credential", "add", "github", "app_private_key", "--yes", "--file", keyFile); err != nil || !strings.Contains(out, "stored github.app_private_key") {
+		t.Fatalf("pem from --file: %v\n%s", err, out)
+	}
+	if out, err := runCLI(t, "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n", "credential", "add", "github", "app_private_key", "--yes"); err == nil || !strings.Contains(err.Error(), "not an RSA private key") {
+		t.Fatalf("a bad key is refused: %v\n%s", err, out)
+	}
+	failCLI(t, "no such file", "credential", "add", "github", "app_id", "--yes", "--file", filepath.Join(t.TempDir(), "none"))
 
 	wantCLI(t, []string{"credential", "list"}, "NAME", "github.token", "github.webhook_secret", "ghe.example.com")
 	failCLI(t, "pass --yes", "credential", "remove", "github.token")

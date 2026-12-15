@@ -1,6 +1,8 @@
-# GitHub: repository webhooks (HMAC X-Hub-Signature-256) and REST actions.
-# Credentials: github.webhook_secret (webhook secret), github.token (PAT or
-# fine-grained token, bound to api.github.com).
+# GitHub: repository or GitHub App webhooks (HMAC X-Hub-Signature-256) and
+# REST actions. Credentials: github.webhook_secret (webhook secret), and
+# github.app_id + github.app_private_key (a GitHub App, ADR 0041) or
+# github.token (PAT or fine-grained token), bound to api.github.com. Actions
+# use the App when its credentials exist, else the token.
 version: 1
 name: github
 description: GitHub repositories, pull requests, issues and commit statuses.
@@ -10,6 +12,7 @@ config:
     default: https://api.github.com
     description: REST API base URL; set integrations.github.base_url for GitHub Enterprise Server.
 auth:
+  app: { kind: github-app }
   token: { kind: bearer, credential: token }
 triggers:
   verify: { kind: hmac-sha256, header: X-Hub-Signature-256, prefix: "sha256=", encoding: hex }
@@ -31,6 +34,7 @@ triggers:
         draft: "${{ body.pull_request.draft }}"
         merged: "${{ body.pull_request.merged }}"
         sender: "${{ body.sender.login }}"
+        installation_id: &inst "${{ coalesce(body.installation.id, 0) }}"
     pull_request.synchronize:
       description: New commits were pushed to a pull request.
       match: "headers['x-github-event'] == 'pull_request' && body.action == 'synchronize'"
@@ -51,6 +55,7 @@ triggers:
         deleted: "${{ body.deleted }}"
         commit_count: "${{ length(body.commits) }}"
         compare_url: "${{ body.compare }}"
+        installation_id: *inst
     check_suite.completed:
       description: A check suite (CI on a commit) finished; see trigger.conclusion.
       match: "headers['x-github-event'] == 'check_suite' && body.action == 'completed'"
@@ -61,6 +66,7 @@ triggers:
         conclusion: "${{ body.check_suite.conclusion }}"
         app: "${{ body.check_suite.app.slug }}"
         url: "${{ body.check_suite.url }}"
+        installation_id: *inst
     issue_comment.created:
       description: A comment was added to an issue or pull request.
       match: "headers['x-github-event'] == 'issue_comment' && body.action == 'created'"
@@ -71,6 +77,37 @@ triggers:
         comment: "${{ body.comment.body }}"
         author: "${{ body.comment.user.login }}"
         url: "${{ body.comment.html_url }}"
+        installation_id: *inst
+    installation.created:
+      description: The GitHub App was installed on an account.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'created'"
+      payload: &installation
+        installation_id: "${{ body.installation.id }}"
+        account: "${{ body.installation.account.login }}"
+        target_type: "${{ body.installation.target_type }}"
+        repository_selection: "${{ body.installation.repository_selection }}"
+        suspended: "${{ body.installation.suspended_at != null }}"
+        sender: "${{ body.sender.login }}"
+    installation.deleted:
+      description: The GitHub App was uninstalled from an account.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'deleted'"
+      payload: *installation
+    installation.suspend:
+      description: The GitHub App's installation was suspended.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'suspend'"
+      payload: *installation
+    installation.unsuspend:
+      description: The GitHub App's installation was unsuspended.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'unsuspend'"
+      payload: *installation
+    installation_repositories.added:
+      description: Repositories were added to the GitHub App's installation.
+      match: "headers['x-github-event'] == 'installation_repositories' && body.action == 'added'"
+      payload: *installation
+    installation_repositories.removed:
+      description: Repositories were removed from the GitHub App's installation.
+      match: "headers['x-github-event'] == 'installation_repositories' && body.action == 'removed'"
+      payload: *installation
 actions:
   create-issue-comment:
     description: Comment on an issue or pull request.
@@ -82,9 +119,10 @@ actions:
       method: POST
       url: "${{ config.base_url }}/repos/${{ input.repo }}/issues/${{ input.number }}/comments"
       headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
-      auth: token
+      auth: [app, token]
       body:
         json: { body: "${{ input.body }}" }
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
     expect_status: [201]
     outputs:
       id: "${{ response.body.id }}"
@@ -100,9 +138,10 @@ actions:
       method: POST
       url: "${{ config.base_url }}/repos/${{ input.repo }}/issues"
       headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
-      auth: token
+      auth: [app, token]
       body:
         json: { title: "${{ input.title }}", body: "${{ input.body }}", labels: "${{ input.labels }}" }
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
     expect_status: [201]
     outputs:
       number: "${{ response.body.number }}"
@@ -120,13 +159,14 @@ actions:
       method: POST
       url: "${{ config.base_url }}/repos/${{ input.repo }}/statuses/${{ input.sha }}"
       headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
-      auth: token
+      auth: [app, token]
       body:
         json:
           state: "${{ input.state }}"
           context: "${{ input.context }}"
           description: "${{ input.description }}"
           target_url: "${{ input.target_url }}"
+    app: { repository: "${{ input.repo }}", permissions: { statuses: write } }
     expect_status: [201]
     outputs:
       id: "${{ response.body.id }}"

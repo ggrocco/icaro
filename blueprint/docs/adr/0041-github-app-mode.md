@@ -1,6 +1,10 @@
 # ADR 0041 — GitHub App mode: one install for triggers, actions and step access
 
-**Status:** Proposed. Would amend [MVP cut 9](../02-decisions-risks.md#mandatory-mvp-cuts) ("token/PAT first") for the `github` integration only, and take the "GitHub App mode" row out of the [deferred designs](../02-decisions-risks.md#deferred-designs). Extends [ADR 0028](0028-credential-injection.md) (the injection relay) to a second kind of credential. Gated by a new spike, S13.
+**Status:** Accepted. Amends [MVP cut 9](../02-decisions-risks.md#mandatory-mvp-cuts) ("token/PAT first") for the `github` integration only, and takes the "GitHub App mode" row out of the [deferred designs](../02-decisions-risks.md#deferred-designs). Extends [ADR 0028](0028-credential-injection.md) (the injection relay) to a second kind of credential. Step access is gated by a new spike, S13. Open questions settled for [Phase 18](../phases/18-github-app.md):
+- PAT or App is chosen per action by an ordered `auth` list; the first entry whose credentials are configured is used;
+- `integrations.github.step_permissions` defaults to `contents: read` and `metadata: read`;
+- a step that checks out pull-request code and asks for a write permission is a validation warning, not an error;
+- the token-in-environment fallback is allowed only behind an explicit `github.token_in_env: true`, which validation flags.
 
 ## Context
 

@@ -12,7 +12,7 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 
 | Integration | Events | Actions |
 |---|---|---|
-| `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `push`, `check_suite.completed`, `issue_comment.created` | `create-issue-comment`, `create-issue`, `create-commit-status` |
+| `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `push`, `check_suite.completed`, `issue_comment.created`, `installation.created/deleted/suspend/unsuspend`, `installation_repositories.added/removed` | `create-issue-comment`, `create-issue`, `create-commit-status` |
 | `gitlab` | `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.merge_request`, `pipeline.updated` | `create-mr-note`, `create-commit-status` |
 | `slack` | `app_mention`, `message` | `post-message`, `post-reply`, `update-message` |
 | `jira` | `issue.created`, `issue.updated` | `create-issue`, `add-comment`, `transition` |
@@ -28,9 +28,10 @@ $ icaro integration show github
 github (pack builtin, github.yaml)
 GitHub repositories, pull requests, issues and commit statuses.
 hosts:  api.github.com
-auth:   token: bearer (credential github.token)
+auth:   app: github-app (credentials github.app_id, github.app_private_key; permissions issues:write, statuses:write)
+        token: bearer (credential github.token)
 verify: hmac-sha256
-event  pull_request.opened: trigger.{action, author, base_ref, draft, head_ref, head_sha, merged, pr_number, repo, sender, title, url}
+event  pull_request.opened: trigger.{action, author, base_ref, draft, head_ref, head_sha, installation_id, merged, pr_number, repo, sender, title, url}
 ...
 action github.create-issue-comment(body:string!, number:number!, repo:string!) -> id, url
 ...
@@ -77,6 +78,19 @@ icaro credential list                                           # names and host
 ```
 
 The binding defaults to the manifest's `hosts` plus the host of a `base_url` you configured. Use `--host` to choose it yourself (a hostname, or a wildcard such as `*.example.com`; a top-level wildcard like `*.com` is refused, in a binding and in a manifest's `hosts`), and `--yes` to skip the confirmation. `<integration>.webhook_secret` verifies inbound webhooks and is never sent anywhere, so it has no binding. Credentials never enter a container, and a workflow cannot read one through `${{ secrets.NAME }}`: validation and the engine refuse any host-bound secret and any secret named `<integration>.<name>` for an installed integration. Use the integration's `uses:` actions instead.
+
+### GitHub App
+
+The `github` actions can act as a GitHub App instead of your personal token ([ADR 0041](../blueprint/docs/adr/0041-github-app-mode.md)). Create the App on GitHub, install it on the repositories you want, and store its id and private key:
+
+```sh
+printf %s "$APP_ID" | icaro credential add github app_id
+icaro credential add github app_private_key --file ./my-app.private-key.pem
+```
+
+The daemon checks that `app_id` is a number and that the key is an RSA private key (the PEM GitHub downloads), and binds both to `api.github.com`, or to your GitHub Enterprise host when `integrations.github.base_url` is set. The key never leaves the daemon: for each action it signs a short-lived JWT and mints an installation token for **one repository** with only the permissions that action declares (`create-issue-comment` and `create-issue` get `issues: write`, `create-commit-status` gets `statuses: write`). Tokens are cached in memory until five minutes before they expire; a `401` re-mints once. A run started by an App delivery uses the delivery's `trigger.installation_id`; a manual run looks the installation up once per hour.
+
+Every `github` action lists its auth as `[app, token]`: it uses the App when `github.app_id` is set, and otherwise falls back to `github.token`, so a personal token keeps working unchanged. `installation.*` and `installation_repositories.*` deliveries keep the daemon's record of where the App is installed current.
 
 ## Webhooks
 
