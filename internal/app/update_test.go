@@ -106,7 +106,9 @@ func TestUpdateHandoffStore(t *testing.T) {
 
 type busyFunc func(time.Time) (store.UpdateBusy, error)
 
-func (f busyFunc) UpdateBusy(_ context.Context, since time.Time) (store.UpdateBusy, error) { return f(since) }
+func (f busyFunc) UpdateBusy(_ context.Context, since time.Time) (store.UpdateBusy, error) {
+	return f(since)
+}
 
 func TestUpdateQuiet(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)

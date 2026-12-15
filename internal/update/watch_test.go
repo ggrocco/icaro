@@ -14,13 +14,13 @@ import (
 // watchRig fakes the machine around Watch: a clock that each wait moves
 // on, the daemon lock, the daemon's health and what was done.
 type watchRig struct {
-	now     time.Time
-	locked  []bool // successive answers; the last repeats
-	lockErr error
-	health  func(started int) (string, error)
+	now                        time.Time
+	locked                     []bool // successive answers; the last repeats
+	lockErr                    error
+	health                     func(started int) (string, error)
 	startErr, stopErr, rollErr error
-	started int
-	did     []string
+	started                    int
+	did                        []string
 }
 
 func (r *watchRig) config(t *testing.T) WatchConfig {
