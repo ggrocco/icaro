@@ -578,6 +578,9 @@ func TestDoctorChecks(t *testing.T) {
 		}
 	}
 	inst(doctor.OK, "0 installation(s) recorded, none suspended")
+	// A removed installation is not counted.
+	f.st.installs = []*store.GitHubInstallation{{ID: 1, Account: "a"}, {ID: 2, Account: "gone", Removed: true}}
+	inst(doctor.OK, "1 installation(s) recorded, none suspended")
 	f.st.installs = []*store.GitHubInstallation{{ID: 1, Account: "a"}, {ID: 2, Account: "gone", Suspended: true, Removed: true}, {ID: 3, Account: "acme", Suspended: true}}
 	inst(doctor.Warning, "suspended installation(s): acme (3)")
 	f.st.err = errors.New("db down")
@@ -656,5 +659,32 @@ func TestProviderLastError(t *testing.T) {
 	}
 	if _, ok := p.LastError(ctx, r.Host); ok {
 		t.Fatal("cleared by a success")
+	}
+}
+
+func TestCheckAppNameLength(t *testing.T) {
+	if err := checkAppName(strings.Repeat("é", 34)); err != nil {
+		t.Fatalf("34 characters refused: %v", err)
+	}
+	if err := checkAppName(strings.Repeat("é", 35)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("35 characters: %v", err)
+	}
+}
+
+func TestPruneKeepsFinishedFlowsForTheirTTL(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	done := func(expired time.Duration) *flow {
+		return &flow{view: Flow{Status: "done", ExpiresAt: now.Add(-expired)}}
+	}
+	m := map[string]*flow{"edge": done(flowTTL), "past": done(flowTTL + time.Nanosecond), "fresh": done(time.Minute)}
+	prune(m, now)
+	if _, ok := m["edge"]; !ok {
+		t.Fatal("a finished flow was dropped exactly at its TTL")
+	}
+	if _, ok := m["fresh"]; !ok {
+		t.Fatal("a recently finished flow was dropped")
+	}
+	if _, ok := m["past"]; ok {
+		t.Fatal("a finished flow past its TTL was kept")
 	}
 }

@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-
-	"icaro/internal/config"
 )
 
 // AppTarget is what GitHub App setup needs from an integration whose
@@ -60,10 +58,7 @@ func (h *Hub) AppTarget(name string) (AppTarget, error) {
 	if !usesApp(m) {
 		return AppTarget{}, invalid("integration %q has no github-app auth", name)
 	}
-	var settings config.IntegrationConfig
-	if h.executor.Settings != nil {
-		settings = h.executor.Settings(name)
-	}
+	settings := h.executor.Settings(name) // NewHub always sets it
 	t, err := appTarget(m, settings.BaseURL)
 	if err != nil {
 		return AppTarget{}, err
