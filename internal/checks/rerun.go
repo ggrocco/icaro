@@ -73,7 +73,7 @@ func (r *Rerunner) handle(ctx context.Context, deliveryID string, ev integration
 	p := ev.Payload
 	refuse := func(why string) []integration.WorkflowResult {
 		if r.Log != nil {
-			r.Log.Info("check rerun refused", "event", ev.Event, "delivery", deliveryID, "reason", why)
+			r.Log.Info("check rerun refused", "reason", why)
 		}
 		return []integration.WorkflowResult{{Skipped: "rerun refused: " + why}}
 	}
@@ -215,7 +215,7 @@ func (r *Rerunner) rerun(ctx context.Context, deliveryID string, run *store.Run,
 	}
 	res.RunID, res.Deduplicated, res.Skipped = got.RunID, got.Deduplicated, got.Skipped
 	if r.Log != nil {
-		r.Log.Info("check rerun", "run", run.ID, "new_run", got.RunID, "by", actor, "delivery", deliveryID)
+		r.Log.Info("check rerun", "run", run.ID, "new_run", got.RunID)
 	}
 	return res
 }
