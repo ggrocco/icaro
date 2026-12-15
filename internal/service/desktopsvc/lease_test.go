@@ -37,6 +37,11 @@ type fakeComputers struct {
 	st        *store.Store
 	ensureErr error
 	got       chan string
+	sessions  map[string]bool // the sessions that have a computer
+}
+
+func (f *fakeComputers) HasComputer(_ context.Context, o computer.Owner) bool {
+	return o.Kind == store.ComputerOwnerSession && f.sessions[o.ID]
 }
 
 func (f *fakeComputers) Get(ctx context.Context, o computer.Owner) (*computer.Computer, error) {
@@ -135,7 +140,7 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 	if err := st.CreateBot(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	f := &leaseFixture{st: st, audit: &rows{}, comp: &fakeComputers{st: st, got: make(chan string, 64)},
+	f := &leaseFixture{st: st, audit: &rows{}, comp: &fakeComputers{st: st, got: make(chan string, 64), sessions: map[string]bool{"c1": true, "cboom": true}},
 		ses: relaySessions{got: make(chan string, 64)}}
 	f.scout = &bots.Bot{ID: row.ID, Name: "scout", Profile: "claude", Computer: "web", Status: bots.StatusActive}
 	f.s = New(f.ses, f.audit)
@@ -435,5 +440,86 @@ func TestMapErr(t *testing.T) {
 	var b bytes.Buffer
 	if err := FilterRFB(&b, strings.NewReader(hello+key), vo); err != nil || b.String() != "RFB 003.008\n\x01\x01" {
 		t.Fatalf("%q %v", b.String(), err)
+	}
+}
+
+// A coding session whose profile names a computer profile shows its
+// computer on its desktop, and its lease is the computer's (ADR 0053,
+// settled question 2).
+func TestSessionComputerLease(t *testing.T) {
+	ctx := context.Background()
+	f := newLeaseFixture(t)
+
+	// Before the computer ran there is nothing to take.
+	if _, err := f.s.TakeSession(ctx, "alice", "c1", viewerA); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("never ran: %v", err)
+	}
+	v, err := f.s.Open(ctx, "alice", "c1", viewerA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := f.comp.Get(ctx, computer.Session("c1"))
+	if c.ID == "" {
+		t.Fatal("the desktop did not start the computer")
+	}
+	in, done := streamed(v)
+	if _, err := io.WriteString(in, hello+key); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.TakeSession(ctx, "alice", "c1", viewerA)
+	if err != nil || got.Status != computer.TakeoverActive || got.ID == "" {
+		t.Fatalf("take %+v %v", got, err)
+	}
+	// The lease is the computer's: the agent's browser tools see it.
+	if row, err := f.st.OpenTakeover(ctx, c.ID); err != nil || row.Status != store.TakeoverActive {
+		t.Fatalf("lease %+v %v", row, err)
+	}
+	if _, err := io.WriteString(in, key); err != nil {
+		t.Fatal(err)
+	}
+	relayed(t, f.comp.got, "RFB 003.008\n\x01\x01"+key)
+	if got, err := f.s.ReleaseSession(ctx, "alice", "c1"); err != nil || got.Outcome != computer.TakeoverReturned {
+		t.Fatalf("release %+v %v", got, err)
+	}
+	_ = in.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	v.Close(ctx, nil)
+	want := []string{
+		"alice c1 coder desktop_open ok computer " + c.ID,
+		"alice c1  desktop_control ok computer " + c.ID,
+		"alice c1  desktop_control_end ok computer " + c.ID + ", returned: returned by alice",
+		"alice c1 coder desktop_close ok computer " + c.ID + ", open 0s",
+	}
+	if len(f.audit.got) != len(want) {
+		t.Fatalf("%q", f.audit.got)
+	}
+	for i, w := range want {
+		if f.audit.got[i] != w {
+			t.Fatalf("row %d: %q, want %q", i, f.audit.got[i], w)
+		}
+	}
+
+	// A session without a computer keeps its own desktop.
+	if v, err := f.s.Open(ctx, "alice", "s1", ""); err != nil || v.what != "" {
+		t.Fatalf("own desktop %+v %v", v, err)
+	}
+	// What cannot be read or started is said.
+	if _, err := f.s.Open(ctx, "alice", "cboom", ""); err == nil || errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("unreadable session: %v", err)
+	}
+	f.comp.ensureErr = fmt.Errorf("%w: session c1 is stopped", computer.ErrUnavailable)
+	var un *service.Unavailable
+	if _, err := f.s.Open(ctx, "alice", "c1", ""); !errors.As(err, &un) {
+		t.Fatalf("stopped: %v", err)
+	}
+	f.comp.ensureErr = nil
+	f.comp.sessions["c2"] = true
+	if _, err := f.st.EnsureComputer(ctx, store.ComputerOwnerSession, "c2", "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ReleaseSession(ctx, "alice", "c2"); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("nothing to release: %v", err)
 	}
 }

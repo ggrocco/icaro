@@ -41,10 +41,23 @@ const (
 // maxLoggedText caps what the browser log keeps of typed text.
 const maxLoggedText = 200
 
-// Caller is who calls a browser tool: a bot, the thread its turn works
-// on, and the delivery it answers.
+// Caller is who calls a browser tool: the computer's owner, the thread
+// whose tabs it sees, and the delivery it answers. A bot's thread is the
+// one its turn works on; a coding session has one thread, its own id, and
+// no delivery.
 type Caller struct {
-	Bot, Thread, Delivery string
+	Owner            Owner
+	Thread, Delivery string
+}
+
+// BotCaller is the caller for a bot's turn.
+func BotCaller(bot, thread, delivery string) Caller {
+	return Caller{Owner: Bot(bot), Thread: thread, Delivery: delivery}
+}
+
+// SessionCaller is the caller for a coding session.
+func SessionCaller(sessionID string) Caller {
+	return Caller{Owner: Session(sessionID), Thread: sessionID}
 }
 
 // Callers resolves the callers of browser tools from the MCP request.
@@ -60,7 +73,7 @@ type Callers interface {
 // call runs o for c on its bot's computer, starting it when it is not
 // running: it refuses a held computer, bounds the call, and records a use.
 func (b *Browsers) call(ctx context.Context, c Caller, o *browserOp, timeout time.Duration) (any, error) {
-	owner := Bot(c.Bot)
+	owner := c.Owner
 	comp, err := b.o.Computers.Ensure(ctx, owner)
 	if err != nil {
 		return nil, err
@@ -348,7 +361,8 @@ func capText(s string) string {
 // record appends a line to the caller's browser log, redacted as it is
 // written. The log is append-only; a failure to write it is logged.
 func (b *Browsers) record(ctx context.Context, c Caller, l LogLine) {
-	if !botIDRe.MatchString(c.Bot) {
+	path, err := b.o.Computers.LogPath(c.Owner)
+	if err != nil {
 		return
 	}
 	l.Time, l.Delivery, l.Thread = b.o.Now().UTC(), c.Delivery, c.Thread
@@ -357,19 +371,18 @@ func (b *Browsers) record(ctx context.Context, c Caller, l LogLine) {
 		return
 	}
 	line := append(b.redactor(ctx).Redact(raw), '\n')
-	path := b.o.Computers.o.Layout.BotBrowserLog(c.Bot)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		b.o.Log.Error("browser log", "bot", c.Bot, "err", err)
+		b.o.Log.Error("browser log", "owner", c.Owner.ID, "err", err)
 		return
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the path is the bot's own, from its checked id
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the path is the owner's own, from its checked id
 	if err != nil {
-		b.o.Log.Error("browser log", "bot", c.Bot, "err", err)
+		b.o.Log.Error("browser log", "owner", c.Owner.ID, "err", err)
 		return
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := f.Write(line); err != nil {
-		b.o.Log.Error("browser log", "bot", c.Bot, "err", err)
+		b.o.Log.Error("browser log", "owner", c.Owner.ID, "err", err)
 	}
 }
 
@@ -383,11 +396,36 @@ func outcome(err error) string {
 // RegisterBrowserTools adds the browser tools to a bots' MCP server
 // (ADR 0054). They are served only to bots with a computer.
 func RegisterBrowserTools(srv *mcp.Server, b *Browsers, callers Callers) {
-	visible := callers.HasComputer
-	caller := func(ctx context.Context, tool string) (Caller, error) {
+	registerBrowserTools(srv, b, callers.HasComputer, func(ctx context.Context, tool string) (Caller, error) {
 		bot, thread, delivery, err := callers.BrowserCaller(ctx, tool)
-		return Caller{Bot: bot, Thread: thread, Delivery: delivery}, err
+		return BotCaller(bot, thread, delivery), err
+	}, true)
+}
+
+// RegisterSessionBrowserTools adds the browser tools to the MCP server of
+// coding sessions (ADR 0053, settled question 2). They are served only to
+// a session whose profile names a computer profile, and without
+// browser_handoff, which ends a bot delivery: a person takes control of a
+// session's computer from its viewer.
+func RegisterSessionBrowserTools(srv *mcp.Server, b *Browsers) {
+	session := func(ctx context.Context) (string, bool) {
+		c, ok := mcp.CallerFrom(ctx)
+		return c.SessionID, ok && c.SessionID != ""
 	}
+	visible := func(ctx context.Context) bool {
+		id, ok := session(ctx)
+		return ok && b.o.Computers.HasComputer(ctx, Session(id))
+	}
+	registerBrowserTools(srv, b, visible, func(ctx context.Context, tool string) (Caller, error) {
+		id, ok := session(ctx)
+		if !ok {
+			return Caller{}, fmt.Errorf("%s is for a coding session", tool)
+		}
+		return SessionCaller(id), nil
+	}, false)
+}
+
+func registerBrowserTools(srv *mcp.Server, b *Browsers, visible func(context.Context) bool, caller func(context.Context, string) (Caller, error), handoff bool) {
 	readOnly := &mcp.Annotations{ReadOnlyHint: mcp.Bool(true), OpenWorldHint: mcp.Bool(true)}
 	acting := &mcp.Annotations{ReadOnlyHint: mcp.Bool(false), DestructiveHint: mcp.Bool(false), OpenWorldHint: mcp.Bool(true)}
 	add := func(name, title, desc, schema string, ann *mcp.Annotations, h func(ctx context.Context, c Caller, args json.RawMessage) (*mcp.ToolResult, error)) {
@@ -577,7 +615,9 @@ func RegisterBrowserTools(srv *mcp.Server, b *Browsers, callers Callers) {
 		})
 	answer := registerActingTools(add, b, acting, wrap, wrapJSON)
 	registerFileTools(add, b, readOnly, acting, wrapJSON, answer)
-	registerHandoffTool(add, b)
+	if handoff {
+		registerHandoffTool(add, b)
+	}
 }
 
 // registerActingTools adds the tools that act on a page (ADR 0054). Each

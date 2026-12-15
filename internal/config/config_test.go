@@ -474,6 +474,9 @@ computers:
     portal:
       egress: ["portal.vendor.com", "*.vendor-cdn.com", "private:billing.lan:443"]
     closed: {}
+profiles:
+  claude:
+    computer: web
 `
 	if err := os.WriteFile(filepath.Join(home, "config", "icaro.yaml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -481,6 +484,11 @@ computers:
 	cfg, err := Load("")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A coding profile names a computer profile (ADR 0053, settled
+	// question 2), merged over the built-in profile.
+	if p := cfg.Profiles["claude"]; p.Computer != "web" || p.Agent != "claude" || len(p.Egress) == 0 {
+		t.Fatalf("claude profile %+v", p)
 	}
 	c := cfg.Computers
 	if c.MaxActive != 2 || c.IdleTimeout != 15*time.Minute || c.HandoffTimeout != 30*time.Minute || len(c.Profiles) != 3 ||
@@ -512,8 +520,11 @@ computers:
 		"neg":      {Limits: ComputerLimits{Pids: -1}},
 	}
 	cfg.Computers = c
+	claude := cfg.Profiles["claude"]
+	claude.Computer = "gone"
+	cfg.Profiles["claude"] = claude
 	err = cfg.Validate()
-	for _, want := range []string{"computers.max_active must be >= 1", "computers.image must name an image", "computers.max_file_mb must be >= 1", "computers.idle_timeout must be > 0", "computers.handoff_timeout must be > 0",
+	for _, want := range []string{"computers.max_active must be >= 1", `profiles.claude.computer: "gone" is not in computers.profiles`, "computers.image must name an image", "computers.max_file_mb must be >= 1", "computers.idle_timeout must be > 0", "computers.handoff_timeout must be > 0",
 		`computer profile name "Bad Name"`, `computers.profiles.wide.egress: "private:*"`, `computers.profiles.wide.egress: "*:8443"`,
 		`computers.profiles.wide.egress: "https://x"`, "computers.profiles.wide.resolution", "computers.profiles.wide.shm_mb",
 		"computers.profiles.neg.limits must not be negative"} {

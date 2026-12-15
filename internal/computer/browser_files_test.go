@@ -74,6 +74,14 @@ func (w *fakeWorkspaces) CopyBotFile(botID, file string, dst io.Writer, limit in
 	return int64(n), err
 }
 
+func (w *fakeWorkspaces) SaveSessionFile(_ context.Context, id, dir, name string, src io.Reader, limit int64) (string, error) {
+	return w.SaveBotFile(id, dir, name, src, limit)
+}
+
+func (w *fakeWorkspaces) CopySessionFile(_ context.Context, id, file string, dst io.Writer, limit int64) (int64, error) {
+	return w.CopyBotFile(id, file, dst, limit)
+}
+
 // write puts a file in a bot's workspace.
 func (w *fakeWorkspaces) write(t *testing.T, botID, rel, data string) {
 	t.Helper()
@@ -174,7 +182,7 @@ func TestBrowserDownloads(t *testing.T) {
 
 	// Another conversation sees none of them; a download no tab can be
 	// named for shows to every conversation.
-	other := Caller{Bot: be.owner.ID, Thread: "th_b", Delivery: "d_2"}
+	other := Caller{Owner: Bot(be.owner.ID), Thread: "th_b", Delivery: "d_2"}
 	if dls, err := be.b.Downloads(ctx, other); err != nil || len(dls) != 0 {
 		t.Fatalf("another thread's %+v %v", dls, err)
 	}
@@ -271,7 +279,7 @@ func TestSaveDownload(t *testing.T) {
 	if _, err := be.b.saveDownload(ctx, be.owner, guid, "dir"); !errors.Is(err, safefile.ErrNotRegular) {
 		t.Fatalf("a directory: %v", err)
 	}
-	for _, o := range []Owner{{Kind: "session", ID: "s_1"}, Bot("../x"), Bot("b_none")} {
+	for _, o := range []Owner{{Kind: "robot", ID: "r1"}, Session("s_1"), Session(store.NewID()), Bot("../x"), Bot("b_none")} {
 		if _, err := be.b.saveDownload(ctx, o, guid, "x"); err == nil {
 			t.Errorf("%+v: saved", o)
 		}
@@ -534,18 +542,19 @@ func TestBrowserUploads(t *testing.T) {
 
 func TestStageUploads(t *testing.T) {
 	be := newBrowserEnv(t)
+	ctx := context.Background()
 	be.form() // the computer is up, and its directories made
 	be.ws.write(t, be.owner.ID, "cv.pdf", "cv")
-	// Not a bot's, or no workspaces: nothing to upload from.
-	if _, err := be.b.stageUploads(Owner{Kind: store.ComputerOwnerSession, ID: "s_1"}, []string{"cv.pdf"}); !errors.Is(err, ErrBrowserInput) {
-		t.Fatalf("a session: %v", err)
+	// No owner with a workspace, or no workspaces: nothing to upload from.
+	if _, err := be.b.stageUploads(ctx, Owner{Kind: "robot", ID: "r_1"}, []string{"cv.pdf"}); !errors.Is(err, ErrBrowserInput) {
+		t.Fatalf("another owner: %v", err)
 	}
 	b := NewBrowsers(BrowserOptions{Computers: be.m, Store: be.fs})
-	if _, err := b.stageUploads(be.owner, []string{"cv.pdf"}); err == nil || !strings.Contains(err.Error(), "no workspace") {
+	if _, err := b.stageUploads(ctx, be.owner, []string{"cv.pdf"}); err == nil || !strings.Contains(err.Error(), "no workspace") {
 		t.Fatalf("no workspaces: %v", err)
 	}
 	for _, o := range []Owner{Bot("../x"), Bot("b_none")} {
-		if _, err := be.b.stageUploads(o, []string{"cv.pdf"}); err == nil {
+		if _, err := be.b.stageUploads(ctx, o, []string{"cv.pdf"}); err == nil {
 			t.Errorf("%+v: staged", o)
 		}
 	}
@@ -554,7 +563,7 @@ func TestStageUploads(t *testing.T) {
 	old := daemonUID
 	t.Cleanup(func() { daemonUID = old })
 	daemonUID = func() int { return 0 }
-	paths, err := be.b.stageUploads(be.owner, []string{"cv.pdf"})
+	paths, err := be.b.stageUploads(ctx, be.owner, []string{"cv.pdf"})
 	if err != nil || len(paths) != 1 {
 		t.Fatalf("as root: %v %v", paths, err)
 	}
@@ -565,7 +574,7 @@ func TestStageUploads(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(uploads, 0o700) }) //nolint:gosec // and makes writable again
 	if os.Getuid() != 0 {
-		if _, err := be.b.stageUploads(be.owner, []string{"cv.pdf"}); err == nil {
+		if _, err := be.b.stageUploads(ctx, be.owner, []string{"cv.pdf"}); err == nil {
 			t.Fatal("staged into a read-only directory")
 		}
 	}

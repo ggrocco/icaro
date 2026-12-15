@@ -109,6 +109,14 @@ func (l Layout) BotUploads(id string) string { return filepath.Join(l.Bot(id), "
 // browser tool call (ADR 0054).
 func (l Layout) BotBrowserLog(id string) string { return filepath.Join(l.Bot(id), "browser.log") }
 
+// SessionComputers holds the computers of coding sessions (ADR 0053,
+// settled question 2), one directory per session, removed with it.
+func (l Layout) SessionComputers() string { return filepath.Join(l.Root, "computers") }
+
+// SessionComputer is one session's computer directory: its browser
+// profile, downloads, staged uploads and browser log.
+func (l Layout) SessionComputer(id string) string { return filepath.Join(l.SessionComputers(), id) }
+
 // Models holds local models the memory distiller runs (ADR 0036).
 func (l Layout) Models() string { return filepath.Join(l.Root, "models") }
 
@@ -117,7 +125,7 @@ func (l Layout) Skills() string { return filepath.Join(l.Root, "skills") }
 
 // PrivateDirs are created with 0700.
 func (l Layout) PrivateDirs() []string {
-	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Bots(), l.Models()}
+	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Bots(), l.SessionComputers(), l.Models()}
 }
 
 // Ensure creates the private directories and tightens their mode.

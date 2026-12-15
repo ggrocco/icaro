@@ -195,6 +195,27 @@ func TestDockerComputersStart(t *testing.T) {
 		t.Fatalf("closed microVM computer: %+v %+v %v", proxy, comp, f.connected)
 	}
 
+	// A coding session's computer with a preview: its proxy also joins
+	// the preview network, with no alias, and holds the route (ADR 0053,
+	// settled question 2).
+	d.PreviewNetwork = "icaro-preview"
+	r := computerSpec()
+	r.ID, r.Route = "c_sess", "app.localhost:8780=icaro-app-1a2b3c4d-web:3000"
+	f.connected = nil
+	ratt, err := d.Start(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy = f.created[len(f.created)-2]
+	if !strings.HasSuffix(strings.Join(proxy.Entrypoint, " "), "--route app.localhost:8780=icaro-app-1a2b3c4d-web:3000") ||
+		!slices.Equal(f.connected, []string{ratt.Network + "=" + ProxyAlias, "icaro-preview="}) {
+		t.Fatalf("routed proxy: %v %v", proxy.Entrypoint, f.connected)
+	}
+	d.PreviewNetwork = ""
+	if _, err := d.Start(ctx, r); err == nil || !strings.Contains(err.Error(), "no preview network") {
+		t.Fatalf("a route without a preview network: %v", err)
+	}
+
 	// A start removes what a crash left of the same computer first.
 	before := len(f.removed)
 	if _, err := d.Start(ctx, s); err != nil {
@@ -245,13 +266,22 @@ func TestDockerComputersStartFailures(t *testing.T) {
 			t.Fatalf("%s: a failed start leaves %v %v", method, f.containers, f.networks)
 		}
 	}
+	// A routed proxy that cannot join the preview network is removed.
+	routed := computerSpec()
+	routed.Route = "app.localhost:8780=svc:3000"
+	f := newComputerFake()
+	f.fail["ConnectNetwork#2"] = boom
+	if _, err := (&DockerComputers{Engine: f, HelperImage: "helper:1", PreviewNetwork: "icaro-preview"}).Start(ctx, routed); err == nil ||
+		err.Error() != "attach computer proxy to the preview network: boom" || len(f.containers) != 0 {
+		t.Fatalf("preview network: %v %v", err, f.containers)
+	}
 	// A proxy with no address on the computer's network cannot be named.
 	d := &DockerComputers{Engine: &noIPEngine{computerFake: newComputerFake()}, HelperImage: "helper:1"}
 	if _, err := d.Start(ctx, computerSpec()); err == nil || !strings.Contains(err.Error(), "no address") {
 		t.Fatalf("no proxy address: %v", err)
 	}
 	// A network that cannot be removed is logged, not fatal.
-	f := newComputerFake()
+	f = newComputerFake()
 	f.fail["RemoveNetwork"] = boom
 	f.networks["n"] = true
 	(&DockerComputers{Engine: f, Log: discard()}).Stop(ctx, ComputerAttachment{Network: "n"})

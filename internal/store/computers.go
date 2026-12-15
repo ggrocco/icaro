@@ -39,20 +39,24 @@ type ComputerRow struct {
 	ProxyID     string
 	Network     string
 	// Error is why the last start failed, cleared by the next one.
-	Error      string
+	Error string
+	// Route is the preview route the running computer's proxy holds
+	// ("host:port=service:port"), for a coding session's computer with a
+	// preview; empty otherwise.
+	Route      string
 	LastUsedAt *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
 
-const computerCols = `id, owner_kind, owner_id, profile, image, runtime, status, container_id, proxy_id, network, error, last_used_at, created_at, updated_at`
+const computerCols = `id, owner_kind, owner_id, profile, image, runtime, status, container_id, proxy_id, network, error, route, last_used_at, created_at, updated_at`
 
 func scanComputer(sc scanner) (*ComputerRow, error) {
 	var c ComputerRow
 	var used sql.NullString
 	var created, updated string
 	err := sc.Scan(&c.ID, &c.OwnerKind, &c.OwnerID, &c.Profile, &c.Image, &c.Runtime, &c.Status, &c.ContainerID, &c.ProxyID,
-		&c.Network, &c.Error, &used, &created, &updated)
+		&c.Network, &c.Error, &c.Route, &used, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -74,9 +78,9 @@ func (s *Store) EnsureComputer(ctx context.Context, ownerKind, ownerID, profile 
 	now := Now()
 	c := &ComputerRow{ID: "c_" + strings.ToLower(NewID()), OwnerKind: ownerKind, OwnerID: ownerID, Profile: profile,
 		Status: ComputerStopped, CreatedAt: now, UpdatedAt: now}
-	_, err := s.exec(ctx, `INSERT INTO computers (`+computerCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.exec(ctx, `INSERT INTO computers (`+computerCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		c.ID, c.OwnerKind, c.OwnerID, c.Profile, c.Image, c.Runtime, c.Status, c.ContainerID, c.ProxyID, c.Network, c.Error,
-		nil, ts(now), ts(now))
+		c.Route, nil, ts(now), ts(now))
 	if isUniqueViolation(err) {
 		// Another caller created it first.
 		return s.GetComputerByOwner(ctx, ownerKind, ownerID)
@@ -113,7 +117,7 @@ func (s *Store) ListComputers(ctx context.Context, statuses ...string) ([]*Compu
 }
 
 // UpdateComputer writes a computer's profile, image, runtime, status,
-// container, proxy, network and error with a compare-and-set from one of
+// container, proxy, network, error and route with a compare-and-set from one of
 // from, so a concurrent start or stop cannot be overwritten. A computer
 // in another status is ErrConflict; a missing one ErrNotFound.
 func (s *Store) UpdateComputer(ctx context.Context, c *ComputerRow, from ...string) error {
@@ -121,12 +125,12 @@ func (s *Store) UpdateComputer(ctx context.Context, c *ComputerRow, from ...stri
 		return errors.New("UpdateComputer needs at least one status to move from")
 	}
 	now := Now()
-	args := []any{c.Profile, c.Image, c.Runtime, c.Status, c.ContainerID, c.ProxyID, c.Network, c.Error, ts(now), c.ID}
+	args := []any{c.Profile, c.Image, c.Runtime, c.Status, c.ContainerID, c.ProxyID, c.Network, c.Error, c.Route, ts(now), c.ID}
 	for _, f := range from {
 		args = append(args, f)
 	}
 	res, err := s.exec(ctx, `UPDATE computers SET profile = ?, image = ?, runtime = ?, status = ?, container_id = ?, proxy_id = ?,
-		network = ?, error = ?, updated_at = ? WHERE id = ? AND status IN (`+placeholders(len(from))+`)`, args...)
+		network = ?, error = ?, route = ?, updated_at = ? WHERE id = ? AND status IN (`+placeholders(len(from))+`)`, args...)
 	if err != nil {
 		return err
 	}

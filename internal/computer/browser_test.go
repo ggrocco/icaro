@@ -37,7 +37,7 @@ func newBrowserEnv(t *testing.T) *benv {
 		CallTimeout: 5 * time.Second, Now: e.clk.now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	be.runBrowsers()
 	be.owner = e.bot("scout", "web")
-	be.c = Caller{Bot: be.owner.ID, Thread: "th_a", Delivery: "d_1"}
+	be.c = Caller{Owner: Bot(be.owner.ID), Thread: "th_a", Delivery: "d_1"}
 	be.fc.mu.Lock()
 	be.fc.downloadDir, be.fc.uploadDir = e.lay.BotDownloads(be.owner.ID), e.lay.BotUploads(be.owner.ID)
 	be.fc.mu.Unlock()
@@ -338,7 +338,7 @@ func TestBrowserThreads(t *testing.T) {
 	be := newBrowserEnv(t)
 	ctx := context.Background()
 	a := be.open(be.c, shopURL).Tab
-	other := Caller{Bot: be.c.Bot, Thread: "th_b"}
+	other := Caller{Owner: be.c.Owner, Thread: "th_b"}
 	b1 := be.open(other, "about:blank").Tab
 	b2 := be.open(other, "https://shop.test/next").Tab
 	if tabs := be.tabs(be.c); len(tabs) != 1 || tabs[0].Tab != a {
@@ -558,7 +558,7 @@ func TestBrowserConnectFailures(t *testing.T) {
 	// Errors from the computer.
 	be.fs.set("UpdateComputerTab", nil)
 	be.fs.set("DeleteComputerTab", nil)
-	if _, err := be.b.Tabs(ctx, Caller{Bot: "b_missing", Thread: "x"}); !errors.Is(err, ErrNotFound) {
+	if _, err := be.b.Tabs(ctx, Caller{Owner: Bot("b_missing"), Thread: "x"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("no bot: %v", err)
 	}
 	be.fs.set("GetComputer", errFake)
@@ -757,7 +757,7 @@ func TestBrowserEvents(t *testing.T) {
 	if pop.URL != "https://pop.test/x" || pop.Title != "Pop" || pop.State != "open" {
 		t.Fatalf("popup %+v", pop)
 	}
-	if tabs := be.tabs(Caller{Bot: be.c.Bot, Thread: "th_b"}); len(tabs) != 0 {
+	if tabs := be.tabs(Caller{Owner: be.c.Owner, Thread: "th_b"}); len(tabs) != 0 {
 		t.Fatalf("another thread sees the popup: %+v", tabs)
 	}
 	be.fc.emit("Target.targetInfoChanged", "", map[string]any{"targetInfo": map[string]any{"targetId": "P9", "type": "page", "url": "https://pop.test/two", "title": "Two"}})
@@ -870,7 +870,7 @@ func TestBrowsersLifecycle(t *testing.T) {
 		t.Fatalf("defaults %+v", b.o)
 	}
 	b.o.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
-	c := Caller{Bot: owner.ID, Thread: "th"}
+	c := Caller{Owner: Bot(owner.ID), Thread: "th"}
 	if _, err := b.Tabs(ctx, c); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "not started") {
 		t.Fatalf("before run: %v", err)
 	}

@@ -47,7 +47,7 @@ func TestComputers(t *testing.T) {
 		if err := s.UpdateComputer(ctx, c); err == nil {
 			t.Fatal("a move needs a status to move from")
 		}
-		c.Status = ComputerRunning
+		c.Status, c.Route = ComputerRunning, "app.localhost:8080=icaro-app-1a2b3c4d-web:3000"
 		if err := s.UpdateComputer(ctx, c, ComputerStarting); err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +60,7 @@ func TestComputers(t *testing.T) {
 		}
 		got, err := s.GetComputerByOwner(ctx, ComputerOwnerBot, "b_1")
 		if err != nil || got.Status != ComputerRunning || got.Image != "img@sha256:abc" || got.Runtime != "runsc" || got.ContainerID != "ctr" ||
-			got.ProxyID != "prx" || got.Network != "icaro-computer-b_1" || got.LastUsedAt == nil || !got.LastUsedAt.Equal(used) {
+			got.ProxyID != "prx" || got.Network != "icaro-computer-b_1" || got.Route != c.Route || got.LastUsedAt == nil || !got.LastUsedAt.Equal(used) {
 			t.Fatalf("get by owner: %+v %v", got, err)
 		}
 		if _, err := s.GetComputerByOwner(ctx, ComputerOwnerBot, "b_2"); !errors.Is(err, ErrNotFound) {

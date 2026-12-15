@@ -240,7 +240,8 @@ func newSessionCmd(opts *Options) *cobra.Command {
 		Use:   "desktop ID",
 		Short: "Open the session's desktop (its screen and browser) in the web UI",
 		Long: "Open the session's desktop (its screen and browser) in the web UI.\n\n" +
-			"The session's profile needs `desktop: {enabled: true}`. Whoever opens the desktop can type into the " +
+			"The session's profile needs `desktop: {enabled: true}`, or a computer profile (`computer: NAME`), whose " +
+			"computer the desktop shows, started if it is not running. Whoever opens the desktop can type into the " +
 			"session's browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

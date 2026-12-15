@@ -92,10 +92,12 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
   - Audit of lease starts and ends.
 
   *(The hub is `computer.Viewers`; the waiting delivery is queued again with a resume message rather than a new delivery (ADR 0052, amendment "waiting and resuming as built"), and a lease lost without a person deciding files the bot's request again (ADR 0056, settled questions 3 to 9). The CLI shows, returns and cancels a takeover; taking control needs the viewer.)*
-- [ ] **Computers for coding sessions** (ADR 0053, settled question 2).
+- [x] **Computers for coding sessions** (ADR 0053, settled question 2).
   - A profile names a computer profile, and its sessions get a computer built like a bot's, with the browser profile in the session's directory, removed with the session.
   - The browser tools on the session's MCP socket, without `browser_handoff`.
   - One automatic private entry in the computer's proxy, for the session's own preview.
+
+  *(`profiles.<name>.computer` gives agent sessions and agent steps a computer under `~/.icaro/computers/<session id>`, stopped with the session and removed with it. The preview entry is a route in the proxy to the preview's service, kept on the computer's record (ADR 0053, settled question 6). The session's desktop page shows the computer, and its Take control is the computer's lease.)*
 - [ ] **Session desktops on computers** (ADR 0053, settled question 3).
   - A profile's `desktop` facet gives the session a computer; the agent container runs the profile's ordinary image, with no Chrome, CDP endpoint or Playwright MCP.
   - The session desktop page and its viewer show the computer.
@@ -124,7 +126,7 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
 - [ ] Killing the computer mid-click marks the tab `fenced` and the action `uncertain`. After a restart, the tab is not reopened automatically.
 - [x] A bot's `browser_handoff` ends its delivery as `waiting`. While a person holds the lease, every agent tool on the computer is refused. Returning queues the resume delivery, and the bot continues from a fresh snapshot. *(`TestBrowserHandoff`, `TestInboxHandoff` and `TestViewersHandoff`: the resumed turn reads the fixed text, and the references from before fail as stale.)*
 - [x] A viewer without the lease sends key and pointer events that never reach x11vnc. This is checked against a recording x11vnc stand-in, for computers and for session desktops. A second person cannot take an active lease. *(`TestDesktopStandIn` in `internal/api`; the real x11vnc answers through the relay in `TestComputerLifecycleDocker`.)*
-- [ ] A coding session's computer reaches its own preview and no other session's. A desktop profile's session has no browser, CDP endpoint or Playwright MCP in its agent container, and its agent completes a check of its preview with the browser tools.
+- [ ] A coding session's computer reaches its own preview and no other session's. A desktop profile's session has no browser, CDP endpoint or Playwright MCP in its agent container, and its agent completes a check of its preview with the browser tools. *(The first sentence: `TestSessionComputerPreviewDocker` opens the session's preview by its address and is refused another preview's address, its service's name and the session's own service name. The rest comes with session desktops on computers.)*
 - [ ] `browser_steps` stops at its first failed step and reports each step's outcome; a step after a navigation fails as stale. `browser_snapshot {image: true}` is refused while a document is protected.
 - [ ] On Linux, the computer integration suite runs on Kata in the `kata` CI job and on runsc in the `gvisor` job. The default-runtime suite runs in the `integration` job.
 - [ ] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets. Exceptions for the Docker-backed computer adapter follow the container adapter's precedent.

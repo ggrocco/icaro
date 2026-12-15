@@ -42,6 +42,33 @@ type Workspaces interface {
 	// named relative to it or under /workspace, to dst, at most limit
 	// bytes.
 	CopyBotFile(botID, file string, dst io.Writer, limit int64) (int64, error)
+	// SaveSessionFile and CopySessionFile do the same in a coding
+	// session's workspace.
+	SaveSessionFile(ctx context.Context, sessionID, dir, name string, src io.Reader, limit int64) (string, error)
+	CopySessionFile(ctx context.Context, sessionID, file string, dst io.Writer, limit int64) (int64, error)
+}
+
+// saveFile saves src into dir of owner's workspace, which it has
+// (hasWorkspace).
+func (b *Browsers) saveFile(ctx context.Context, owner Owner, dir, name string, src io.Reader, limit int64) (string, error) {
+	if owner.Kind == store.ComputerOwnerSession {
+		return b.o.Workspaces.SaveSessionFile(ctx, owner.ID, dir, name, src, limit)
+	}
+	return b.o.Workspaces.SaveBotFile(owner.ID, dir, name, src, limit)
+}
+
+// copyFile copies file of owner's workspace, which it has
+// (hasWorkspace), to dst.
+func (b *Browsers) copyFile(ctx context.Context, owner Owner, file string, dst io.Writer, limit int64) (int64, error) {
+	if owner.Kind == store.ComputerOwnerSession {
+		return b.o.Workspaces.CopySessionFile(ctx, owner.ID, file, dst, limit)
+	}
+	return b.o.Workspaces.CopyBotFile(owner.ID, file, dst, limit)
+}
+
+// hasWorkspace reports whether owner has a workspace for its files.
+func (b *Browsers) hasWorkspace(owner Owner) bool {
+	return b.o.Workspaces != nil && (owner.Kind == store.ComputerOwnerBot || owner.Kind == store.ComputerOwnerSession)
 }
 
 const (
@@ -226,7 +253,7 @@ func (d *driver) saveDownload(ctx context.Context, guid, name string) {
 // regular file reached without a link, opened without blocking, within
 // the size limit.
 func (b *Browsers) saveDownload(ctx context.Context, owner Owner, guid, name string) (string, error) {
-	if owner.Kind != store.ComputerOwnerBot || b.o.Workspaces == nil {
+	if !b.hasWorkspace(owner) {
 		return "", fmt.Errorf("no workspace takes %s's downloads", owner.Kind)
 	}
 	_, dir, err := b.o.Computers.Dirs(owner)
@@ -248,7 +275,7 @@ func (b *Browsers) saveDownload(ctx context.Context, owner Owner, guid, name str
 	if fi.Size() > limit {
 		return "", b.tooLarge()
 	}
-	rel, err := b.o.Workspaces.SaveBotFile(owner.ID, workspaceDownloads, fileName(b.redactor(ctx).RedactString(name)), f, limit)
+	rel, err := b.saveFile(ctx, owner, workspaceDownloads, fileName(b.redactor(ctx).RedactString(name)), f, limit)
 	if err != nil {
 		return "", err
 	}
@@ -437,7 +464,7 @@ func (x *opEnv) doUpload(ctx context.Context, u Upload) (*ActionResult, error) {
 	if len(u.Files) > 1 && !multiple {
 		return nil, fmt.Errorf("%w: it takes one file", ErrBrowserInput)
 	}
-	paths, err := x.d.b.stageUploads(x.d.owner, u.Files)
+	paths, err := x.d.b.stageUploads(ctx, x.d.owner, u.Files)
 	if err != nil {
 		return nil, err
 	}
@@ -460,8 +487,8 @@ func (x *opEnv) doUpload(ctx context.Context, u Upload) (*ActionResult, error) {
 // the computer. The workspace's files are read as the session manager
 // reads them for a bot: regular files, reached without leaving the
 // workspace, within the size limit.
-func (b *Browsers) stageUploads(owner Owner, files []string) (paths []string, err error) {
-	if owner.Kind != store.ComputerOwnerBot || b.o.Workspaces == nil {
+func (b *Browsers) stageUploads(ctx context.Context, owner Owner, files []string) (paths []string, err error) {
+	if !b.hasWorkspace(owner) {
 		return nil, fmt.Errorf("%w: no workspace gives %s's uploads", ErrBrowserInput, owner.Kind)
 	}
 	dir, err := b.o.Computers.UploadDir(owner)
@@ -491,7 +518,7 @@ func (b *Browsers) stageUploads(owner Owner, files []string) (paths []string, er
 		if err != nil {
 			return nil, err
 		}
-		_, err = b.o.Workspaces.CopyBotFile(owner.ID, f, w, limit)
+		_, err = b.copyFile(ctx, owner, f, w, limit)
 		if cerr := w.Close(); err == nil {
 			err = cerr
 		}

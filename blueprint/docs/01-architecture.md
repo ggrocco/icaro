@@ -276,5 +276,6 @@ bot (bots table: name, profile, instructions, computer, status)
   - no credentials.
 
   The agent drives it only through the daemon's browser tools, which return accessibility snapshots wrapped as untrusted data, check every action, and log it.
+- **A coding session's computer.** A profile that names a computer profile gives its agent sessions and agent steps a computer built the same way. Its directory lives under `~/.icaro/computers/<session id>` and goes with the session, and its proxy holds one route, from the session's preview address to that preview's service ([ADR 0053](adr/0053-computers.md), settled question 6). The session's desktop page shows it.
 - **Saved logins.** Logins with `sign_in` delivery cannot be read with `vault_get`. `sign_in` checks the grant, the page and frame origins and the field kinds, then the computer types the values with focus and document checks. The values are never returned and are redacted everywhere.
 - **Watching and taking over.** People watch a computer through the desktop viewer, and take control through a lease that the daemon enforces on the VNC stream.

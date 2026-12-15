@@ -213,6 +213,20 @@ func (f *failStore) UpdateComputer(ctx context.Context, c *store.ComputerRow, fr
 	return f.Store.UpdateComputer(ctx, c, from...)
 }
 
+func (f *failStore) GetSession(ctx context.Context, id string) (*store.SessionRow, error) {
+	if err := f.err("GetSession"); err != nil {
+		return nil, err
+	}
+	return f.Store.GetSession(ctx, id)
+}
+
+func (f *failStore) DeleteComputer(ctx context.Context, id string) error {
+	if err := f.err("DeleteComputer"); err != nil {
+		return err
+	}
+	return f.Store.DeleteComputer(ctx, id)
+}
+
 // clock is a time the test moves and the manager reads.
 type clock struct{ ns atomic.Int64 }
 
@@ -379,8 +393,8 @@ func TestProfileRules(t *testing.T) {
 	if _, err := e.m.Ensure(ctx, gone); !errors.Is(err, ErrNoComputer) || !strings.Contains(err.Error(), "not in computers.profiles") {
 		t.Fatalf("unlisted profile: %v", err)
 	}
-	if _, err := e.m.Ensure(ctx, Owner{Kind: store.ComputerOwnerSession, ID: "s1"}); !errors.Is(err, ErrNoComputer) {
-		t.Fatalf("session owner: %v", err)
+	if _, err := e.m.Ensure(ctx, Owner{Kind: "robot", ID: "r1"}); !errors.Is(err, ErrNoComputer) {
+		t.Fatalf("other owner: %v", err)
 	}
 	if _, _, err := e.m.Dirs(Bot("../x")); !errors.Is(err, ErrNoComputer) {
 		t.Fatalf("a bad id names no directory: %v", err)
@@ -865,10 +879,10 @@ func TestStoreFailures(t *testing.T) {
 	}
 	e.fs.set("UpdateComputer", nil)
 	// A wipe needs the owner's directories.
-	if err := e.m.stop(ctx, &store.ComputerRow{ID: "c_x", OwnerKind: store.ComputerOwnerSession, OwnerID: "s"}, true); !errors.Is(err, ErrNoComputer) {
+	if err := e.m.stop(ctx, &store.ComputerRow{ID: "c_x", OwnerKind: store.ComputerOwnerSession, OwnerID: "../s"}, true); !errors.Is(err, ErrNoComputer) {
 		t.Fatalf("wipe without directories: %v", err)
 	}
-	if _, err := e.m.bringUp(ctx, &store.ComputerRow{ID: "c_x", OwnerKind: store.ComputerOwnerSession, OwnerID: "s", Profile: "web"}); !errors.Is(err, ErrNoComputer) {
+	if _, err := e.m.bringUp(ctx, &store.ComputerRow{ID: "c_x", OwnerKind: store.ComputerOwnerSession, OwnerID: "../s", Profile: "web"}); !errors.Is(err, ErrNoComputer) {
 		t.Fatalf("start without directories: %v", err)
 	}
 }

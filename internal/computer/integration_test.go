@@ -265,7 +265,7 @@ func browserTools(t *testing.T, ctx context.Context, m *Manager, st *store.Store
 	go func() { _ = b.Run(bctx); close(done) }()
 	<-b.started
 	defer func() { cancel(); <-done }()
-	c := Caller{Bot: owner.ID, Thread: "th_1", Delivery: "d_1"}
+	c := Caller{Owner: Bot(owner.ID), Thread: "th_1", Delivery: "d_1"}
 	start := time.Now()
 	res, err := b.Open(ctx, c, "about:blank")
 	if err != nil || res.URL != "about:blank" {
@@ -446,13 +446,13 @@ func fileTools(t *testing.T, ctx context.Context, b *Browsers, ws *fakeWorkspace
 			break
 		}
 	}
-	if dl.State != DownloadSaved || dl.Path != "/workspace/downloads/report.txt" || ws.read(c.Bot, "downloads/report.txt") != "hello report" {
-		t.Fatalf("downloaded %+v: %q", dl, ws.read(c.Bot, "downloads/report.txt"))
+	if dl.State != DownloadSaved || dl.Path != "/workspace/downloads/report.txt" || ws.read(c.Owner.ID, "downloads/report.txt") != "hello report" {
+		t.Fatalf("downloaded %+v: %q", dl, ws.read(c.Owner.ID, "downloads/report.txt"))
 	}
 
-	ws.write(t, c.Bot, "cv.txt", "curriculum")
-	ws.write(t, c.Bot, "a.txt", "a")
-	ws.write(t, c.Bot, "b.txt", "b")
+	ws.write(t, c.Owner.ID, "cv.txt", "curriculum")
+	ws.write(t, c.Owner.ID, "a.txt", "a")
+	ws.write(t, c.Owner.ID, "b.txt", "b")
 	if res, err := b.Upload(ctx, c, tab, Upload{Ref: refs["Photo"], Files: []string{"cv.txt"}}); err != nil || res.Title != "photo cv.txt 10" {
 		t.Fatalf("upload to an input: %+v %v", res, err)
 	}
@@ -471,5 +471,128 @@ func fileTools(t *testing.T, ctx context.Context, b *Browsers, ws *fakeWorkspace
 	}
 	if err != nil || !strings.Contains(view.Text, `"many a+b"`) || !strings.HasPrefix(string(view.Image), "\x89PNG") || view.NoImage != "" {
 		t.Fatalf("the chooser's files, and an image: %v %d bytes\n%s", err, len(view.Image), view.Text)
+	}
+}
+
+// TestSessionComputerPreviewDocker starts a coding session's computer for
+// real, with the route to its own preview (ADR 0053, settled question 2):
+// the browser opens the preview by the URL people use, and the proxy
+// refuses another preview, by its URL or its service's name, and the
+// session's own service by its name. Removing the session removes the
+// computer and its directory. It needs ICARO_TEST_COMPUTER_IMAGE.
+func TestSessionComputerPreviewDocker(t *testing.T) {
+	image := os.Getenv("ICARO_TEST_COMPUTER_IMAGE")
+	if image == "" {
+		t.Skip("set ICARO_TEST_COMPUTER_IMAGE (make image-computer)")
+	}
+	rt := os.Getenv("ICARO_TEST_RUNTIME")
+	if rt == "" {
+		rt = "runc"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	eng, err := docker.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+	st, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := st.UpsertProject(ctx, &store.Project{Name: "app", RootPath: "/src/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ses := &store.SessionRow{Kind: "agent", ProjectID: proj.ID, Profile: "coder", Branch: "b", WorktreePath: t.TempDir(), Status: "running"}
+	if err := st.CreateSession(ctx, ses); err != nil {
+		t.Fatal(err)
+	}
+	owner := Session(ses.ID)
+
+	suffix := make([]byte, 4)
+	_, _ = rand.Read(suffix)
+	ns := hex.EncodeToString(suffix)
+	// The previews' network, and two previews on it: the session's and
+	// another session's.
+	previews := "icaro-test-preview-" + ns
+	dockerOut(t, "network", "create", previews)
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", previews).Run() }) //nolint:gosec // the test's own network
+	for alias, text := range map[string]string{"app-web": "own-preview", "other-web": "other-preview"} {
+		name := "icaro-test-" + ns + "-" + alias
+		dockerOut(t, "run", "-d", "--name", name, "--network", previews, "--network-alias", alias, "mirror.gcr.io/library/busybox:1.36",
+			"sh", "-c", "mkdir /w && echo "+text+" > /w/index.html && exec httpd -f -p 8000 -h /w")
+		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() }) //nolint:gosec // the test's own container
+	}
+
+	dc := &container.DockerComputers{Engine: eng, HelperBinary: staticIcaro(t), Namespace: ns, PreviewNetwork: previews, Log: slog.Default()}
+	t.Cleanup(func() { _ = dc.Sweep(context.Background(), nil) })
+	cfg := &config.Config{
+		Limits:   config.Limits{MemoryMB: 2048, CPUs: 1, Pids: 1024},
+		Profiles: map[string]config.ProfileConfig{"coder": {Agent: "claude", Computer: "web"}},
+		Computers: config.ComputersConfig{MaxActive: 1, IdleTimeout: time.Hour, Image: image,
+			Profiles: map[string]config.ComputerProfile{"web": {Runtime: rt, Resolution: "1280x800", ShmMB: 1024}}},
+	}
+	m := New(Options{Store: st, Config: cfg, Layout: paths.Layout{Root: t.TempDir()}, Runtime: dc, Log: slog.Default(),
+		PickRuntime: func(ctx context.Context, configured string) (string, error) {
+			return container.ComputerRuntime(ctx, eng, configured, false)
+		},
+		PreviewRoute: func(context.Context, string) (string, error) { return "app.localhost:8780=app-web:8000", nil }})
+	rctx, rcancel := context.WithCancel(ctx)
+	runDone := make(chan struct{})
+	go func() { _ = m.Run(rctx); close(runDone) }()
+	<-m.started
+	defer func() { rcancel(); <-runDone }()
+
+	c, err := m.Ensure(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Status != store.ComputerRunning || c.Preview != "app.localhost:8780" {
+		t.Fatalf("computer %+v", c)
+	}
+	browserVersion(t, ctx, m, owner)
+	b := NewBrowsers(BrowserOptions{Computers: m, Store: st, Workspaces: &fakeWorkspaces{root: t.TempDir()}, Log: slog.Default()})
+	bctx, bcancel := context.WithCancel(ctx)
+	bDone := make(chan struct{})
+	go func() { _ = b.Run(bctx); close(bDone) }()
+	<-b.started
+	defer func() { bcancel(); <-bDone }()
+
+	caller := SessionCaller(ses.ID)
+	res, err := b.Open(ctx, caller, "http://app.localhost:8780/")
+	if err != nil {
+		t.Fatalf("open the preview: %v", err)
+	}
+	if text, _, err := b.Snapshot(ctx, caller, res.Tab); err != nil || !strings.Contains(text, "own-preview") {
+		t.Fatalf("the session's preview: %v\n%s", err, text)
+	}
+	for _, u := range []string{"http://other.localhost:8780/", "http://other-web:8000/", "http://app-web:8000/", "http://app.localhost:8000/"} {
+		if _, err := b.Navigate(ctx, caller, res.Tab, Navigation{URL: u}); err != nil {
+			t.Fatalf("navigate %s: %v", u, err)
+		}
+		text, _, err := b.Snapshot(ctx, caller, res.Tab)
+		if err != nil || strings.Contains(text, "-preview") || !strings.Contains(text, "is not in this profile's egress allowlist") {
+			t.Fatalf("%s was not refused: %v\n%s", u, err, text)
+		}
+	}
+
+	// Removing the session removes its computer and its directory.
+	browser, _, _ := m.Dirs(owner)
+	if err := m.SessionRemoved(ctx, ses.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := dockerOut(t, "ps", "-aq", "--filter", "label="+container.LabelComputer+"="+ns+"/"+c.ID); strings.TrimSpace(out) != "" {
+		t.Fatalf("containers left: %s", out)
+	}
+	if _, err := os.Stat(filepath.Dir(browser)); !os.IsNotExist(err) {
+		t.Fatalf("the session's computer directory was kept: %v", err)
+	}
+	if _, err := st.GetComputerByOwner(ctx, owner.Kind, owner.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the computer was kept: %v", err)
 	}
 }

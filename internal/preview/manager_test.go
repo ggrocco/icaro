@@ -377,6 +377,20 @@ func TestSessionHook(t *testing.T) {
 		p, err := e.st.GetPreview(e.ctx, id)
 		return err == nil && p.Status == store.PreviewRunning && p.SessionID == "S2" && p.ProjectID == "P1"
 	})
+	// A session's computer reaches its running preview by the address
+	// people open, mapped to the routed service (ADR 0053).
+	if r, err := e.m.ComputerRoute(e.ctx, "S2"); err != nil || r != "with.localhost:18780="+NameFor(dir).Alias+":8000" {
+		t.Fatalf("route: %q %v", r, err)
+	}
+	if r, err := e.m.ComputerRoute(e.ctx, "S1"); err != nil || r != "" {
+		t.Fatalf("a session without a preview has no route: %q %v", r, err)
+	}
+	if _, err := e.m.Down(e.ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.m.ComputerRoute(e.ctx, "S2"); err != nil || r != "" {
+		t.Fatalf("a stopped preview has no route: %q %v", r, err)
+	}
 	if err := e.m.WorktreeRemoved(e.ctx, "S2", dir); err != nil {
 		t.Fatal(err)
 	}

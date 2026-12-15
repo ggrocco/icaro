@@ -37,6 +37,13 @@ func (f *fakeDesktops) Desktop(_ context.Context, id string) (*session.DesktopTa
 	return &session.DesktopTarget{SessionID: "s1", Profile: "browser"}, nil
 }
 
+func (f *fakeDesktops) Get(_ context.Context, id string) (*session.Session, error) {
+	if id != "s1" {
+		return nil, session.ErrNotFound
+	}
+	return &session.Session{ID: "s1", Profile: "browser"}, nil
+}
+
 func (f *fakeDesktops) DesktopStream(ctx context.Context, _ string, in io.Reader, out io.Writer) error {
 	return f.stream(ctx, in, out)
 }
@@ -57,6 +64,9 @@ type deskComputers struct {
 	st   *store.Store
 	desk *fakeDesktops
 }
+
+// HasComputer: the sessions here keep their own desktops.
+func (c *deskComputers) HasComputer(context.Context, computer.Owner) bool { return false }
 
 func (c *deskComputers) Get(ctx context.Context, o computer.Owner) (*computer.Computer, error) {
 	row, err := c.st.GetComputerByOwner(ctx, o.Kind, o.ID)

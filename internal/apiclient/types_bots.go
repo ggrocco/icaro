@@ -44,14 +44,16 @@ type UpdateBotRequest struct {
 // BotComputer is a bot's computer (ADR 0053).
 // It mirrors the JSON of computer.Computer.
 type BotComputer struct {
-	ID         string     `json:"id"`
-	OwnerKind  string     `json:"owner_kind"`
-	OwnerID    string     `json:"owner_id"`
-	Profile    string     `json:"profile"`
-	Status     string     `json:"status"`
-	Runtime    string     `json:"runtime,omitempty"`
-	Image      string     `json:"image,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	ID        string `json:"id"`
+	OwnerKind string `json:"owner_kind"`
+	OwnerID   string `json:"owner_id"`
+	Profile   string `json:"profile"`
+	Status    string `json:"status"`
+	Runtime   string `json:"runtime,omitempty"`
+	Image     string `json:"image,omitempty"`
+	Error     string `json:"error,omitempty"`
+	// Preview is the preview address a session's computer reaches.
+	Preview    string     `json:"preview,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`

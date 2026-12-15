@@ -393,6 +393,9 @@ func TestAddUpdatesOwnerAndReportsStoreErrors(t *testing.T) {
 	if _, err := e.m.Add(e.ctx, AddRequest{Path: other}); !errors.Is(err, errBoom) {
 		t.Fatal(err)
 	}
+	if _, err := e.m.ComputerRoute(e.ctx, "S2"); !errors.Is(err, errBoom) {
+		t.Fatal(err)
+	}
 	e.st.set("ListPreviews", nil)
 	e.st.set("CreatePreview", errBoom)
 	if _, err := e.m.WorktreeAdded(e.ctx, "S", "P", other); !errors.Is(err, errBoom) {

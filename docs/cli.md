@@ -1277,7 +1277,7 @@ icaro session create [NAME] [flags]
 
 Open the session's desktop (its screen and browser) in the web UI.
 
-The session's profile needs `desktop: {enabled: true}`. Whoever opens the desktop can type into the session's browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.
+The session's profile needs `desktop: {enabled: true}`, or a computer profile (`computer: NAME`), whose computer the desktop shows, started if it is not running. Whoever opens the desktop can type into the session's browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.
 
 ```text
 icaro session desktop ID [flags]

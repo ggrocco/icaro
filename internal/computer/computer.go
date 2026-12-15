@@ -1,7 +1,8 @@
-// Package computer runs computers (ADR 0053): for a bot, a desktop and
-// browser in its own container, network and egress proxy, which the
-// daemon drives over the computer's bridge and people watch through its
-// viewer. The agent never reaches it.
+// Package computer runs computers (ADR 0053): for a bot, or a coding
+// session whose profile names a computer profile, a desktop and browser in
+// its own container, network and egress proxy, which the daemon drives
+// over the computer's bridge and people watch through its viewer. The
+// agent never reaches it.
 //
 // The manager starts a computer on first use, at most
 // computers.max_active at once, stops it after computers.idle_timeout
@@ -18,14 +19,17 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/sandbox"
 	"icaro/internal/paths"
+	"icaro/internal/session"
 	"icaro/internal/store"
 )
 
@@ -55,6 +59,10 @@ type Owner struct {
 // Bot is the owner of a bot's computer.
 func Bot(id string) Owner { return Owner{Kind: store.ComputerOwnerBot, ID: id} }
 
+// Session is the owner of a coding session's computer (ADR 0053, settled
+// question 2).
+func Session(id string) Owner { return Owner{Kind: store.ComputerOwnerSession, ID: id} }
+
 // Runtime is the container side of computers (container.DockerComputers).
 type Runtime interface {
 	Pin(ctx context.Context, ref string) (string, error)
@@ -69,6 +77,7 @@ type Runtime interface {
 // Store is what the manager needs of the store.
 type Store interface {
 	GetBot(ctx context.Context, ref string) (*store.BotRow, error)
+	GetSession(ctx context.Context, id string) (*store.SessionRow, error)
 	EnsureComputer(ctx context.Context, ownerKind, ownerID, profile string) (*store.ComputerRow, error)
 	GetComputer(ctx context.Context, id string) (*store.ComputerRow, error)
 	GetComputerByOwner(ctx context.Context, ownerKind, ownerID string) (*store.ComputerRow, error)
@@ -77,6 +86,7 @@ type Store interface {
 	TouchComputer(ctx context.Context, id string, now time.Time) error
 	OpenTakeover(ctx context.Context, computerID string) (*store.TakeoverRow, error)
 	DeleteComputerTabs(ctx context.Context, computerID string) error
+	DeleteComputer(ctx context.Context, id string) error
 }
 
 // Options configure a Manager.
@@ -88,6 +98,11 @@ type Options struct {
 	// PickRuntime returns the OCI runtime for a profile's runtime setting
 	// (container.ComputerRuntime).
 	PickRuntime func(ctx context.Context, configured string) (string, error)
+	// PreviewRoute returns the route a session's computer holds to the
+	// session's own preview, "host:port=service:port", or "" when it has
+	// no running preview (preview.Manager.ComputerRoute). Without it a
+	// session's computer reaches no preview.
+	PreviewRoute func(ctx context.Context, sessionID string) (string, error)
 	// UID and GID the computer runs as, which own its directories; they
 	// default to the daemon's user, or 1000 for a root daemon.
 	UID, GID int
@@ -101,11 +116,14 @@ type Options struct {
 
 // Computer is a computer as people and tools see it.
 type Computer struct {
-	ID         string     `json:"id"`
-	OwnerKind  string     `json:"owner_kind"`
-	OwnerID    string     `json:"owner_id"`
-	Profile    string     `json:"profile"`
-	Status     string     `json:"status"`
+	ID        string `json:"id"`
+	OwnerKind string `json:"owner_kind"`
+	OwnerID   string `json:"owner_id"`
+	Profile   string `json:"profile"`
+	Status    string `json:"status"`
+	// Preview is the preview address a session's running computer
+	// reaches, "host:port"; empty for a bot's.
+	Preview    string     `json:"preview,omitempty"`
 	Runtime    string     `json:"runtime,omitempty"`
 	Image      string     `json:"image,omitempty"`
 	Error      string     `json:"error,omitempty"`
@@ -115,7 +133,8 @@ type Computer struct {
 }
 
 func toComputer(r *store.ComputerRow) *Computer {
-	return &Computer{ID: r.ID, OwnerKind: r.OwnerKind, OwnerID: r.OwnerID, Profile: r.Profile, Status: r.Status,
+	preview, _, _ := strings.Cut(r.Route, "=")
+	return &Computer{ID: r.ID, OwnerKind: r.OwnerKind, OwnerID: r.OwnerID, Profile: r.Profile, Status: r.Status, Preview: preview,
 		Runtime: r.Runtime, Image: r.Image, Error: r.Error, LastUsedAt: r.LastUsedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
@@ -133,6 +152,7 @@ type request struct {
 	op      op
 	id      string // computer id
 	profile string // opEnsure: the profile the owner has now
+	route   string // opEnsure: the preview route the owner has now
 	ctx     context.Context
 	reply   chan error
 }
@@ -220,30 +240,103 @@ func (m *Manager) Profile(ctx context.Context, owner Owner) (string, error) {
 			return "", fmt.Errorf("%w: bot %s's computer profile %q is not in computers.profiles", ErrNoComputer, bot.Name, bot.Computer)
 		}
 		return bot.Computer, nil
+	case store.ComputerOwnerSession:
+		row, err := m.o.Store.GetSession(ctx, owner.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", fmt.Errorf("%w: session %q", ErrNotFound, owner.ID)
+		}
+		if err != nil {
+			return "", err
+		}
+		profile, err := m.sessionProfile(row)
+		if err != nil {
+			return "", err
+		}
+		if row.Status != session.StatusRunning {
+			return "", fmt.Errorf("%w: session %s is %s, so its computer does not run", ErrUnavailable, row.ID, row.Status)
+		}
+		return profile, nil
 	}
 	return "", fmt.Errorf("%w: computers for %q owners are not supported", ErrNoComputer, owner.Kind)
 }
 
-// botIDRe is the shape of a bot id; anything else never names a
-// directory.
-var botIDRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+// sessionProfile is the computer profile a session's agent profile names
+// (ADR 0053, settled question 2). Only coding sessions, an agent's or an
+// agent step's, have one.
+func (m *Manager) sessionProfile(row *store.SessionRow) (string, error) {
+	if row.Kind != session.KindAgent && row.Kind != session.KindStep {
+		return "", fmt.Errorf("%w: session %s is a %s session; only coding sessions have a computer", ErrNoComputer, row.ID, row.Kind)
+	}
+	name := m.o.Config.Profiles[row.Profile].Computer
+	if name == "" {
+		return "", fmt.Errorf("%w: session %s's profile %s names no computer; set profiles.%s.computer to a computer profile", ErrNoComputer, row.ID, row.Profile, row.Profile)
+	}
+	if _, ok := m.o.Config.Computers.Profiles[name]; !ok {
+		return "", fmt.Errorf("%w: session %s's computer profile %q is not in computers.profiles", ErrNoComputer, row.ID, name)
+	}
+	return name, nil
+}
+
+// HasComputer reports whether owner has a computer profile, whether or not
+// its computer may run now.
+func (m *Manager) HasComputer(ctx context.Context, owner Owner) bool {
+	_, err := m.Profile(ctx, owner)
+	return err == nil || errors.Is(err, ErrUnavailable)
+}
+
+// route is the preview route owner's computer holds: a running session's
+// own preview, or nothing.
+func (m *Manager) route(ctx context.Context, owner Owner) (string, error) {
+	if owner.Kind != store.ComputerOwnerSession || m.o.PreviewRoute == nil {
+		return "", nil
+	}
+	return m.o.PreviewRoute(ctx, owner.ID)
+}
+
+// botIDRe is the shape of a bot id, and sessionIDRe of a session's;
+// anything else never names a directory.
+var (
+	botIDRe     = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+)
+
+// ownerDirs are the host directories of an owner's computer.
+type ownerDirs struct {
+	browser, downloads, uploads, log string
+}
+
+// dirs returns owner's directories: a bot's under its own directory, a
+// session's under the session's computer directory, removed with it.
+func (m *Manager) dirs(owner Owner) (ownerDirs, error) {
+	switch {
+	case owner.Kind == store.ComputerOwnerBot && botIDRe.MatchString(owner.ID):
+		l := m.o.Layout
+		return ownerDirs{l.BotBrowser(owner.ID), l.BotDownloads(owner.ID), l.BotUploads(owner.ID), l.BotBrowserLog(owner.ID)}, nil
+	case owner.Kind == store.ComputerOwnerSession && sessionIDRe.MatchString(owner.ID):
+		d := m.o.Layout.SessionComputer(owner.ID)
+		return ownerDirs{filepath.Join(d, "browser"), filepath.Join(d, "downloads"), filepath.Join(d, "uploads"), filepath.Join(d, "browser.log")}, nil
+	}
+	return ownerDirs{}, fmt.Errorf("%w: no directories for %s %q", ErrNoComputer, owner.Kind, owner.ID)
+}
 
 // Dirs returns the host directories of owner's browser profile and
 // downloads.
 func (m *Manager) Dirs(owner Owner) (browser, downloads string, err error) {
-	if owner.Kind == store.ComputerOwnerBot && botIDRe.MatchString(owner.ID) {
-		return m.o.Layout.BotBrowser(owner.ID), m.o.Layout.BotDownloads(owner.ID), nil
-	}
-	return "", "", fmt.Errorf("%w: no directories for %s %q", ErrNoComputer, owner.Kind, owner.ID)
+	d, err := m.dirs(owner)
+	return d.browser, d.downloads, err
 }
 
 // UploadDir returns the host directory where files are staged for owner's
 // browser to upload; the computer mounts it read-only.
 func (m *Manager) UploadDir(owner Owner) (string, error) {
-	if _, _, err := m.Dirs(owner); err != nil {
-		return "", err
-	}
-	return m.o.Layout.BotUploads(owner.ID), nil
+	d, err := m.dirs(owner)
+	return d.uploads, err
+}
+
+// LogPath returns owner's browser log (ADR 0054).
+func (m *Manager) LogPath(owner Owner) (string, error) {
+	d, err := m.dirs(owner)
+	return d.log, err
 }
 
 // Get returns owner's computer. An owner with a computer profile that
@@ -261,9 +354,16 @@ func (m *Manager) Get(ctx context.Context, owner Owner) (*Computer, error) {
 		return nil, perr
 	}
 	if profile == "" {
-		// A paused bot's profile is still its own.
-		if bot, err := m.o.Store.GetBot(ctx, owner.ID); err == nil {
-			profile = bot.Computer
+		// A paused bot's, or a stopped session's, profile is still its own.
+		switch owner.Kind {
+		case store.ComputerOwnerBot:
+			if bot, err := m.o.Store.GetBot(ctx, owner.ID); err == nil {
+				profile = bot.Computer
+			}
+		case store.ComputerOwnerSession:
+			if row, err := m.o.Store.GetSession(ctx, owner.ID); err == nil {
+				profile, _ = m.sessionProfile(row)
+			}
 		}
 	}
 	return &Computer{OwnerKind: owner.Kind, OwnerID: owner.ID, Profile: profile, Status: store.ComputerStopped}, nil
@@ -277,11 +377,15 @@ func (m *Manager) Ensure(ctx context.Context, owner Owner) (*Computer, error) {
 	if err != nil {
 		return nil, err
 	}
+	route, err := m.route(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
 	row, err := m.o.Store.EnsureComputer(ctx, owner.Kind, owner.ID, profile)
 	if err != nil {
 		return nil, err
 	}
-	if err := m.ask(ctx, &request{op: opEnsure, id: row.ID, profile: profile}); err != nil {
+	if err := m.ask(ctx, &request{op: opEnsure, id: row.ID, profile: profile, route: route}); err != nil {
 		return nil, err
 	}
 	if row, err = m.o.Store.GetComputer(ctx, row.ID); err != nil {
@@ -342,6 +446,41 @@ func (m *Manager) StopBot(ctx context.Context, botID string) error {
 // ResetBot stops a bot's computer and wipes its browser profile
 // (bots.Computers).
 func (m *Manager) ResetBot(ctx context.Context, botID string) error { return m.Reset(ctx, Bot(botID)) }
+
+// SessionStopped stops a coding session's computer because the session
+// stopped (session.ComputerHook); its browser profile stays for the
+// session's next start. Before Run starts, Reconcile stops it.
+func (m *Manager) SessionStopped(ctx context.Context, sessionID string) error {
+	if err := m.Stop(ctx, Session(sessionID)); !errors.Is(err, errNotStarted) {
+		return err
+	}
+	return nil
+}
+
+// SessionRemoved removes a coding session's computer with the session
+// (session.ComputerHook): it stops it, forgets it and deletes its
+// directory, browser profile and downloads included (ADR 0053, settled
+// question 2).
+func (m *Manager) SessionRemoved(ctx context.Context, sessionID string) error {
+	owner := Session(sessionID)
+	d, err := m.dirs(owner)
+	if err != nil {
+		return err
+	}
+	if err := m.SessionStopped(ctx, sessionID); err != nil {
+		return err
+	}
+	row, err := m.o.Store.GetComputerByOwner(ctx, owner.Kind, owner.ID)
+	switch {
+	case err == nil:
+		if err := m.o.Store.DeleteComputer(ctx, row.ID); err != nil {
+			return err
+		}
+	case !errors.Is(err, store.ErrNotFound):
+		return err
+	}
+	return wipe(filepath.Dir(d.browser))
+}
 
 // Touch records a use of computer id, which postpones its idle stop.
 func (m *Manager) Touch(ctx context.Context, id string) error {
@@ -467,10 +606,11 @@ func (m *Manager) handle(ctx context.Context, l *loop, req *request) {
 	switch req.op {
 	case opEnsure:
 		switch {
-		case row.Status == store.ComputerRunning && row.Profile == req.profile:
+		case row.Status == store.ComputerRunning && row.Profile == req.profile && row.Route == req.route:
 			req.reply <- m.Touch(ctx, row.ID)
 		case row.Status == store.ComputerRunning:
-			// A new computer profile is a new boundary: stop, then start.
+			// A new computer profile is a new boundary, and a new preview
+			// route a new proxy: stop, then start.
 			l.pending[req.id] = append(l.pending[req.id], req)
 			m.begin(ctx, l, &request{op: opStop, id: req.id, ctx: context.WithoutCancel(ctx), reply: make(chan error, 1)}, row)
 		case m.active(ctx) >= m.MaxActive():
@@ -509,7 +649,7 @@ func (m *Manager) begin(ctx context.Context, l *loop, req *request, row *store.C
 	l.busy[req.id] = req
 	bg := context.WithoutCancel(ctx)
 	if req.op == opEnsure {
-		row.Status, row.Profile, row.Error = store.ComputerStarting, req.profile, ""
+		row.Status, row.Profile, row.Route, row.Error = store.ComputerStarting, req.profile, req.route, ""
 		if err := m.o.Store.UpdateComputer(ctx, row, store.ComputerStopped); err != nil {
 			delete(l.busy, req.id)
 			req.reply <- err
@@ -604,7 +744,7 @@ func (m *Manager) start(ctx context.Context, row *store.ComputerRow) error {
 	att, err := m.bringUp(ctx, row)
 	if err != nil {
 		row.Status, row.Error = store.ComputerStopped, err.Error()
-		row.ContainerID, row.ProxyID, row.Network = "", "", ""
+		row.ContainerID, row.ProxyID, row.Network, row.Route = "", "", "", ""
 		if uerr := m.o.Store.UpdateComputer(ctx, row, store.ComputerStarting); uerr != nil {
 			m.o.Log.Error("computers: record failed start", "computer", row.ID, "err", uerr)
 		}
@@ -625,12 +765,18 @@ func (m *Manager) bringUp(ctx context.Context, row *store.ComputerRow) (containe
 	if !ok {
 		return container.ComputerAttachment{}, fmt.Errorf("computer profile %q is not in computers.profiles", row.Profile)
 	}
-	owner := Owner{Kind: row.OwnerKind, ID: row.OwnerID}
-	browser, downloads, err := m.Dirs(owner)
+	d, err := m.dirs(Owner{Kind: row.OwnerKind, ID: row.OwnerID})
 	if err != nil {
 		return container.ComputerAttachment{}, err
 	}
-	uploads := m.o.Layout.BotUploads(owner.ID) // Dirs checked the owner
+	browser, downloads, uploads := d.browser, d.downloads, d.uploads
+	if row.OwnerKind == store.ComputerOwnerSession {
+		// The session's computer directory, made private before what is
+		// in it.
+		if err := m.ensureDir(filepath.Dir(browser)); err != nil {
+			return container.ComputerAttachment{}, err
+		}
+	}
 	// A new browser holds none of the files staged for the last one.
 	if err := os.RemoveAll(uploads); err != nil {
 		return container.ComputerAttachment{}, err
@@ -663,6 +809,7 @@ func (m *Manager) bringUp(ctx context.Context, row *store.ComputerRow) (containe
 		ID: row.ID, Image: row.Image, Runtime: rt, Resolution: prof.ScreenResolution(), ShmBytes: prof.ShmBytes(),
 		Limits: sandbox.Limits{MemoryBytes: lim.MemoryMB << 20, NanoCPUs: int64(lim.CPUs * 1e9), Pids: lim.Pids},
 		Egress: slices.Clone(prof.Egress), Browser: browser, Downloads: downloads, Uploads: uploads, User: m.User(),
+		Route: row.Route,
 	})
 }
 
@@ -698,7 +845,7 @@ func (m *Manager) stop(ctx context.Context, row *store.ComputerRow, wipeProfile 
 	if from != store.ComputerStopped {
 		m.o.Runtime.Stop(ctx, container.ComputerAttachment{Container: row.ContainerID, Proxy: row.ProxyID, Network: row.Network})
 	}
-	row.Status, row.ContainerID, row.ProxyID, row.Network = store.ComputerStopped, "", "", ""
+	row.Status, row.ContainerID, row.ProxyID, row.Network, row.Route = store.ComputerStopped, "", "", "", ""
 	if wipeProfile {
 		browser, _, err := m.Dirs(Owner{Kind: row.OwnerKind, ID: row.OwnerID})
 		if err != nil {
@@ -754,8 +901,12 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 
 // keep reports whether a running computer survives a restart.
 func (m *Manager) keep(ctx context.Context, row *store.ComputerRow) bool {
-	profile, err := m.Profile(ctx, Owner{Kind: row.OwnerKind, ID: row.OwnerID})
+	owner := Owner{Kind: row.OwnerKind, ID: row.OwnerID}
+	profile, err := m.Profile(ctx, owner)
 	if err != nil || profile != row.Profile {
+		return false
+	}
+	if route, err := m.route(ctx, owner); err != nil || route != row.Route {
 		return false
 	}
 	alive, err := m.o.Runtime.Alive(ctx, row.ContainerID)

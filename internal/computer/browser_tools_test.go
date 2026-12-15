@@ -25,7 +25,7 @@ type fakeCallers struct {
 }
 
 func (f *fakeCallers) BrowserCaller(context.Context, string) (bot, thread, delivery string, err error) {
-	return f.c.Bot, f.c.Thread, f.c.Delivery, f.err
+	return f.c.Owner.ID, f.c.Thread, f.c.Delivery, f.err
 }
 
 func (f *fakeCallers) HasComputer(context.Context) bool { return f.has }
@@ -214,7 +214,7 @@ func TestBrowserLogFailures(t *testing.T) {
 	be := newBrowserEnv(t)
 	ctx := context.Background()
 	// A bad bot id writes nowhere.
-	be.b.record(ctx, Caller{Bot: "../x"}, LogLine{Tool: ToolBrowserTabs, Outcome: "ok"})
+	be.b.record(ctx, Caller{Owner: Bot("../x")}, LogLine{Tool: ToolBrowserTabs, Outcome: "ok"})
 	if _, err := os.Stat(filepath.Join(be.lay.Root, "x")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("wrote outside: %v", err)
 	}
@@ -225,11 +225,11 @@ func TestBrowserLogFailures(t *testing.T) {
 	if err := os.WriteFile(be.lay.Bot("b_file"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	be.b.record(ctx, Caller{Bot: "b_file"}, LogLine{Tool: ToolBrowserTabs, Outcome: "ok"})
+	be.b.record(ctx, Caller{Owner: Bot("b_file")}, LogLine{Tool: ToolBrowserTabs, Outcome: "ok"})
 	if err := os.MkdirAll(be.lay.BotBrowserLog("b_dir"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	be.b.record(ctx, Caller{Bot: "b_dir"}, LogLine{Tool: ToolBrowserTabs, Outcome: "ok"})
+	be.b.record(ctx, Caller{Owner: Bot("b_dir")}, LogLine{Tool: ToolBrowserTabs, Outcome: "ok"})
 	if outcome(nil) != "ok" || outcome(errFake) != "error: fake failure" {
 		t.Fatal("outcome")
 	}

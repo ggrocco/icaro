@@ -319,8 +319,16 @@ func TestEgressProxyCommandServesUntilCanceled(t *testing.T) {
 	}
 	cctx, ccancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer ccancel()
-	if _, err := runCLICtx(cctx, "egress-proxy", "--computer", "--listen", "127.0.0.1:0", "--allow", "*,private:portal.lan:8443"); err != nil {
-		t.Fatalf("a computer's proxy takes *: %v", err)
+	if _, err := runCLICtx(cctx, "egress-proxy", "--computer", "--listen", "127.0.0.1:0", "--allow", "*,private:portal.lan:8443",
+		"--route", "app.localhost:8780=icaro-app-1a2b3c4d-web:3000"); err != nil {
+		t.Fatalf("a computer's proxy takes * and a preview route: %v", err)
+	}
+	// A route is a computer's alone, and is checked before listening.
+	if _, err := runCLICtx(context.Background(), "egress-proxy", "--listen", "127.0.0.1:0", "--route", "app.localhost:8780=svc:3000"); err == nil || !strings.Contains(err.Error(), "--computer") {
+		t.Fatalf("an agent profile's proxy took a route: %v", err)
+	}
+	if _, err := runCLICtx(context.Background(), "egress-proxy", "--computer", "--listen", "127.0.0.1:0", "--route", "app.localhost"); err == nil || !strings.Contains(err.Error(), "host:port=service:port") {
+		t.Fatalf("a bad route was accepted: %v", err)
 	}
 	if _, err := runCLICtx(context.Background(), "egress-proxy", "--listen", "256.0.0.1:99999"); err == nil {
 		t.Fatal("bad listen address accepted")

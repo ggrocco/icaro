@@ -38,17 +38,17 @@ func (b *Browsers) Handoff(ctx context.Context, c Caller, tab, message string) (
 	case strings.ContainsFunc(message, func(r rune) bool { return unicode.IsControl(r) && r != '\n' }):
 		return nil, errors.New("message must be plain text")
 	}
-	if c.Delivery == "" {
+	if c.Owner.Kind != store.ComputerOwnerBot || c.Delivery == "" {
 		return nil, errors.New("browser_handoff works only inside one of your turns")
 	}
 	if _, err := b.call(ctx, c, &browserOp{name: ToolBrowserHandoff, tab: tab, run: opFront}, b.o.CallTimeout); err != nil {
 		return nil, err
 	}
-	row, err := b.o.Store.GetComputerByOwner(ctx, store.ComputerOwnerBot, c.Bot)
+	row, err := b.o.Store.GetComputerByOwner(ctx, c.Owner.Kind, c.Owner.ID)
 	if err != nil {
 		return nil, err
 	}
-	t := &store.TakeoverRow{ComputerID: row.ID, RequestedBy: c.Bot, DeliveryID: c.Delivery, Tab: tab,
+	t := &store.TakeoverRow{ComputerID: row.ID, RequestedBy: c.Owner.ID, DeliveryID: c.Delivery, Tab: tab,
 		Message: b.redactor(ctx).RedactString(message)}
 	if err := b.o.Store.RequestTakeover(ctx, t); errors.Is(err, store.ErrConflict) {
 		return nil, fmt.Errorf("%w: a person already has, or was already asked to take, this computer; wait for them, or end your turn", ErrHeld)

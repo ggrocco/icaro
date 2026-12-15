@@ -26,6 +26,16 @@ func (fakeSessions) Desktop(_ context.Context, id string) (*session.DesktopTarge
 	return nil, session.ErrNotFound
 }
 
+func (fakeSessions) Get(_ context.Context, id string) (*session.Session, error) {
+	switch id {
+	case "c1", "c2":
+		return &session.Session{ID: id, Profile: "coder"}, nil
+	case "cboom":
+		return nil, errors.New("db down")
+	}
+	return nil, session.ErrNotFound
+}
+
 func (fakeSessions) DesktopStream(_ context.Context, id string, in io.Reader, out io.Writer) error {
 	b, _ := io.ReadAll(in)
 	_, err := out.Write(append([]byte(id+":"), b...))

@@ -2,6 +2,8 @@
 
 Some agent work needs a real browser: signing in to a dashboard, reproducing a bug in a web app, filling a form that has no API. A profile with a **desktop** gives each of its sessions a small Linux desktop with Google Chrome, which the agent drives through the [Playwright MCP server](https://github.com/microsoft/playwright-mcp) and which you can watch or take over from the web UI ([ADR 0050](../blueprint/docs/adr/0050-session-desktop.md)). Logins and tokens come from the [vault](vault.md), and every read is audited.
 
+A profile can instead name a **computer profile**, which gives each session a browser in a container of its own that the agent drives through daemon browser tools, with no DevTools endpoint in its reach: see [A session's computer](sessions.md#a-sessions-computer).
+
 ## The browser image
 
 `ghcr.io/ggrocco/icaro-agent-browser` is the agent base image (asdf, Node.js, and the Claude Code, Codex and Gemini CLIs) plus:

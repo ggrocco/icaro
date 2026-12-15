@@ -26,7 +26,7 @@ func TestBrowserHandoff(t *testing.T) {
 			t.Errorf("message %q accepted", msg)
 		}
 	}
-	if _, err := be.b.Handoff(ctx, Caller{Bot: be.c.Bot, Thread: be.c.Thread}, tab, "help"); err == nil {
+	if _, err := be.b.Handoff(ctx, Caller{Owner: be.c.Owner, Thread: be.c.Thread}, tab, "help"); err == nil {
 		t.Fatal("a handoff outside a turn")
 	}
 	if n := be.fc.calledN("Target.activateTarget"); n != 0 {

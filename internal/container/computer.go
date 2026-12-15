@@ -65,6 +65,11 @@ type ComputerSpec struct {
 	// User is the uid:gid the computer runs as, which owns Browser and
 	// Downloads.
 	User string
+	// Route, for a coding session's computer, maps its preview's address
+	// to the preview's service, "host:port=service:port" (ADR 0053,
+	// settled question 2): the proxy also joins the preview network and
+	// dials that service, and only it, for that address.
+	Route string
 }
 
 // ComputerAttachment is what a started computer holds.
@@ -88,6 +93,9 @@ type DockerComputers struct {
 	HelperBinary string
 	// OutsideNetwork is the network a proxy reaches the world on.
 	OutsideNetwork string
+	// PreviewNetwork is the network previews' services join
+	// (preview.Network), which the proxy of a computer with a route joins.
+	PreviewNetwork string
 	// Namespace scopes names and labels (see Namespace).
 	Namespace string
 	Log       *slog.Logger
@@ -192,11 +200,18 @@ func (d *DockerComputers) startProxy(ctx context.Context, s ComputerSpec, networ
 		Limits:      sandbox.Limits{MemoryBytes: 128 << 20, NanoCPUs: 5e8, Pids: 128, NoFile: 4096},
 	})
 	hc.RestartPolicy.Name = "unless-stopped"
+	entry := []string{"/icaro", "egress-proxy", "--computer", "--listen", fmt.Sprintf(":%d", ProxyPort),
+		"--allow", strings.Join(s.Egress, ",")}
+	if s.Route != "" {
+		if d.PreviewNetwork == "" {
+			return "", errors.New("the computer has a preview route but no preview network is configured")
+		}
+		entry = append(entry, "--route", s.Route)
+	}
 	spec := docker.Spec{
-		Name:  network + "-proxy",
-		Image: image,
-		Entrypoint: []string{"/icaro", "egress-proxy", "--computer", "--listen", fmt.Sprintf(":%d", ProxyPort),
-			"--allow", strings.Join(s.Egress, ",")},
+		Name:       network + "-proxy",
+		Image:      image,
+		Entrypoint: entry,
 		User:       "65534:65534",
 		Labels:     d.labels(s.ID, "proxy"),
 		HostConfig: hc,
@@ -213,6 +228,14 @@ func (d *DockerComputers) startProxy(ctx context.Context, s ComputerSpec, networ
 		if err := d.Engine.ConnectNetwork(ctx, network, id, []string{ProxyAlias}); err != nil {
 			_ = d.Engine.RemoveContainer(ctx, id)
 			return "", fmt.Errorf("attach computer proxy: %w", err)
+		}
+	}
+	if s.Route != "" {
+		// No alias: the proxy is only a client on the preview network,
+		// and its route names the one service it dials there.
+		if err := d.Engine.ConnectNetwork(ctx, d.PreviewNetwork, id, nil); err != nil {
+			_ = d.Engine.RemoveContainer(ctx, id)
+			return "", fmt.Errorf("attach computer proxy to the preview network: %w", err)
 		}
 	}
 	if err := d.Engine.StartContainer(ctx, id); err != nil {

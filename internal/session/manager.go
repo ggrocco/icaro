@@ -70,6 +70,8 @@ type Options struct {
 	Images  ImageResolver
 	Preview PreviewHook    // optional
 	Memory  MemoryAttacher // optional
+	// Computers follows coding sessions with a computer (optional).
+	Computers ComputerHook
 	// Bots serves bot sessions' MCP tools (optional).
 	Bots BotAttacher
 	// Assist serves the assistant's tools to assist sessions, and
@@ -138,6 +140,28 @@ func New(o Options) *Manager {
 
 // SetPreviewHook attaches the preview facet. Call before Run.
 func (m *Manager) SetPreviewHook(h PreviewHook) { m.o.Preview = h }
+
+// SetComputerHook attaches the computer facet of coding sessions. Call
+// before Run.
+func (m *Manager) SetComputerHook(h ComputerHook) { m.o.Computers = h }
+
+// computerEnded tells the computer manager that a coding session with a
+// computer stopped, or with removed that it is gone. A failure is logged:
+// the computer stops when idle, and Reconcile settles it at the next start.
+func (m *Manager) computerEnded(ctx context.Context, row *store.SessionRow, removed bool) {
+	if m.o.Computers == nil || (row.Kind != KindAgent && row.Kind != KindStep) || m.o.Config.Profiles[row.Profile].Computer == "" {
+		return
+	}
+	var err error
+	if removed {
+		err = m.o.Computers.SessionRemoved(ctx, row.ID)
+	} else {
+		err = m.o.Computers.SessionStopped(ctx, row.ID)
+	}
+	if err != nil {
+		m.o.Log.Warn("session computer", "session", row.ID, "removed", removed, "err", err)
+	}
+}
 
 // SetMemoryAttacher attaches the memory facet. Call before Run.
 func (m *Manager) SetMemoryAttacher(a MemoryAttacher) { m.o.Memory = a }
@@ -836,6 +860,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (*Session, error) {
 	if _, err := m.o.Store.UpdateSessionIf(ctx, row, StatusStopped); err != nil {
 		return nil, err
 	}
+	m.computerEnded(ctx, row, false)
 	m.nudge()
 	return toSession(row), nil
 }
@@ -918,6 +943,7 @@ func (m *Manager) Remove(ctx context.Context, id string, keepWorktree bool) erro
 		_ = os.RemoveAll(m.icaroDir(id))
 		return m.o.Store.DeleteSession(ctx, id)
 	}
+	m.computerEnded(ctx, row, true)
 	if m.o.Preview != nil && row.WorktreePath != "" {
 		if err := m.o.Preview.WorktreeRemoved(ctx, row.ID, row.WorktreePath); err != nil {
 			m.o.Log.Warn("preview cleanup", "session", id, "err", err)
@@ -1060,6 +1086,7 @@ func (m *Manager) orphan(ctx context.Context, row *store.SessionRow, reason stri
 			m.o.Log.Warn("stop orphaned container", "session", row.ID, "container", short(row.ContainerID), "err", err)
 		}
 	}
+	m.computerEnded(ctx, row, false)
 	return nil
 }
 

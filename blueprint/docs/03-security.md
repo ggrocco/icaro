@@ -75,12 +75,12 @@
 
 **Computers and vault sign-in** *(proposed: [ADR 0053](adr/0053-computers.md)–[ADR 0056](adr/0056-computer-takeover.md); these become mandatory when the ADRs are accepted)*
 
-- **A bot's browser is a computer, not part of its agent container.** A computer:
+- **A bot's browser is a computer, not part of its agent container,** and so is a coding session's when its profile names a computer profile. A computer:
   - runs under the full baseline, on Kata where its check passes, else runsc, and on runc only when set (doctor reports it);
-  - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry;
+  - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry. A coding session's computer also has one route, from its preview's address to that preview's service, and never reaches the preview proxy or another session's preview ([ADR 0053](adr/0053-computers.md), settled question 6);
   - exposes no CDP port;
   - holds no profile home, `inject` token, worktree or secret;
-  - keeps a browser profile that belongs to one bot.
+  - keeps a browser profile that belongs to one bot or one session.
 - **The agent never holds a browser connection to a computer.** The daemon drives the browser over a `docker exec` stdio bridge. Every tool result is untrusted data with secret-like URL parameters redacted. There is no page-script (`evaluate`) tool.
 - **Logins with `sign_in` delivery are never returned to an agent:**
   - `vault_get` refuses their password and TOTP seed;

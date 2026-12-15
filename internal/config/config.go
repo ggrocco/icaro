@@ -259,6 +259,11 @@ type ProfileConfig struct {
 	// Desktop gives the profile's sessions a virtual display, a window
 	// manager, a VNC server and Google Chrome (ADR 0050).
 	Desktop *DesktopConfig `yaml:"desktop,omitempty"`
+	// Computer names a computer profile (computers.profiles): each of the
+	// profile's coding sessions then gets its own computer, driven
+	// through the browser tools on the session's MCP socket (ADR 0053,
+	// settled question 2).
+	Computer string `yaml:"computer,omitempty"`
 }
 
 // DesktopConfig is a profile's desktop (ADR 0050).
@@ -710,6 +715,11 @@ func (c *Config) Validate() error {
 			}
 		}
 		errs = append(errs, validateDesktop(name, p.Desktop)...)
+		if p.Computer != "" {
+			if _, ok := c.Computers.Profiles[p.Computer]; !ok {
+				errs = append(errs, fmt.Errorf("profiles.%s.computer: %q is not in computers.profiles", name, p.Computer))
+			}
+		}
 		for prov, secret := range p.Inject {
 			if !slices.Contains(InjectProviders, prov) {
 				errs = append(errs, fmt.Errorf("profiles.%s.inject: unknown provider %q (known: %s)", name, prov, strings.Join(InjectProviders, ", ")))
