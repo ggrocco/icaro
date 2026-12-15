@@ -91,3 +91,27 @@ func TestRunChecks(t *testing.T) {
 		}
 	})
 }
+
+// A commit matches only the target's sha, whole: not a longer sha it
+// prefixes, and not the same hex in another field.
+func TestRunChecksForCommitMatchesTheWholeSha(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		w, _ := s.ApplyWorkflow(ctx, "checks", "x", "{}", "a")
+		for _, target := range []string{`{"repo":"a/b","sha":"abc12345"}`, `{"repo":"abc1234/x","sha":"0000000"}`} {
+			r := &Run{WorkflowID: w.ID, WorkflowName: w.Name, WorkflowVersion: 1, TriggerKind: "manual"}
+			if _, err := s.EnqueueRun(ctx, r, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.EnsureRunChecks(ctx, r.ID, []*RunCheck{{Integration: "github", Reporter: "check-runs", Name: "ci", TargetJSON: target, ExternalID: "icaro:" + r.ID}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.RunChecksForCommit(ctx, "github", "abc1234"); err != nil || len(got) != 0 {
+			t.Fatalf("a part of a sha or another field matched: %+v %v", got, err)
+		}
+		if got, err := s.RunChecksForCommit(ctx, "github", "abc12345"); err != nil || len(got) != 1 {
+			t.Fatalf("the whole sha: %+v %v", got, err)
+		}
+	})
+}

@@ -47,7 +47,7 @@ func (r *Installations) ObserveEvents(ctx context.Context, integ, _ string, even
 			Removed:             ev.Event == "installation.deleted",
 		}
 		if err := r.Store.PutGitHubInstallation(ctx, row); err != nil && r.Log != nil {
-			r.Log.Warn("record github installation", "installation", id, "err", err)
+			r.Log.Warn("record github installation", "err", err)
 		}
 	}
 	return nil

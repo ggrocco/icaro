@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -176,13 +177,24 @@ func (s *Store) FailingChecks(ctx context.Context, before time.Time) ([]*RunChec
 }
 
 // RunChecksForCommit returns the run-level checks of an integration whose
-// recorded target has the given sha. sha must be a hex
-// commit id: it is matched inside the stored JSON.
+// recorded target's sha is the given one. sha must be a hex commit id. The
+// query narrows by substring; the decoded target decides.
 func (s *Store) RunChecksForCommit(ctx context.Context, integration, sha string) ([]*RunCheck, error) {
 	if !hexID(sha) {
 		return nil, fmt.Errorf("commit %q is not a hex id", sha)
 	}
-	return s.listChecks(ctx, `integration = ? AND step_id = '' AND target_json LIKE ?`, integration, `%"sha":"`+sha+`"%`)
+	all, err := s.listChecks(ctx, `integration = ? AND step_id = '' AND target_json LIKE ?`, integration, "%"+sha+"%")
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, c := range all {
+		var t map[string]any
+		if json.Unmarshal([]byte(c.TargetJSON), &t) == nil && t["sha"] == sha {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func hexID(s string) bool {
