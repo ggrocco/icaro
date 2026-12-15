@@ -577,6 +577,7 @@ func RegisterBrowserTools(srv *mcp.Server, b *Browsers, callers Callers) {
 		})
 	answer := registerActingTools(add, b, acting, wrap, wrapJSON)
 	registerFileTools(add, b, readOnly, acting, wrapJSON, answer)
+	registerHandoffTool(add, b)
 }
 
 // registerActingTools adds the tools that act on a page (ADR 0054). Each

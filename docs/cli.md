@@ -175,7 +175,19 @@ container, network and egress proxy, which it drives only through the daemon's b
 starts on first use and stops after computers.idle_timeout; its browser profile, with the sites it
 is signed in to, is kept until a reset.
 
-Subcommands: `reset` `show` `stop`
+Subcommands: `cancel` `reset` `return` `show` `stop` `takeover`
+
+## `icaro bot computer cancel`
+
+End a bot computer's takeover and cancel the delivery that asked for a person
+
+```text
+icaro bot computer cancel NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
 
 ## `icaro bot computer reset`
 
@@ -188,6 +200,14 @@ icaro bot computer reset NAME [flags]
 
 ```text
       --yes   do not ask for confirmation
+```
+
+## `icaro bot computer return`
+
+Hand a bot's computer back: the delivery that asked for a person continues
+
+```text
+icaro bot computer return NAME
 ```
 
 ## `icaro bot computer show`
@@ -208,6 +228,20 @@ Stop a bot's computer; its browser profile stays, and the next browser call star
 
 ```text
 icaro bot computer stop NAME
+```
+
+## `icaro bot computer takeover`
+
+Show who has control of a bot's computer, or the request its browser_handoff left: the bot waits,
+like an approval, until a person takes control in the desktop viewer and returns it, or cancels it.
+Taking control needs the viewer; returning and cancelling work here too.
+
+```text
+icaro bot computer takeover NAME [flags]
+```
+
+```text
+      --json   print JSON
 ```
 
 ## `icaro bot create`
@@ -1492,7 +1526,7 @@ icaro vault audit [--entry NAME] [--session ID] [--action get|denied|...] [--sin
 ```
 
 ```text
-      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open, desktop_close)
+      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open, desktop_close, desktop_control, desktop_control_end)
       --entry string     only this entry
       --json             print JSON
       --limit int        at most this many rows (max 1000) (default 100)

@@ -50,12 +50,12 @@ func TestDesktop(t *testing.T) {
 	audit := &rows{}
 	s := New(fakeSessions{}, audit)
 
-	v, err := s.Open(ctx, "alice", "s1")
+	v, err := s.Open(ctx, "alice", "s1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if err := v.Stream(ctx, strings.NewReader("RFB"), &out); err != nil || out.String() != "s1:RFB" {
+	if err := v.Stream(ctx, strings.NewReader(hello), &out); err != nil || out.String() != "s1:RFB 003.008\n\x01\x01" {
 		t.Fatalf("%q %v", out.String(), err)
 	}
 	v.Close(ctx, nil)
@@ -66,18 +66,18 @@ func TestDesktop(t *testing.T) {
 		t.Fatalf("%q", audit.got)
 	}
 
-	if _, err := s.Open(ctx, "alice", "nope"); !errors.Is(err, service.ErrNotFound) {
+	if _, err := s.Open(ctx, "alice", "nope", ""); !errors.Is(err, service.ErrNotFound) {
 		t.Fatal(err)
 	}
 	var br *service.BadRequest
-	if _, err := s.Open(ctx, "alice", "plain"); !errors.As(err, &br) {
+	if _, err := s.Open(ctx, "alice", "plain", ""); !errors.As(err, &br) {
 		t.Fatal(err)
 	}
-	if _, err := s.Open(ctx, "alice", "boom"); err == nil || err.Error() != "db down" {
+	if _, err := s.Open(ctx, "alice", "boom", ""); err == nil || err.Error() != "db down" {
 		t.Fatal(err)
 	}
 	// No record, no view.
-	if _, err := New(fakeSessions{}, &rows{fail: true}).Open(ctx, "alice", "s1"); err == nil || !strings.Contains(err.Error(), "audit the desktop open") {
+	if _, err := New(fakeSessions{}, &rows{fail: true}).Open(ctx, "alice", "s1", ""); err == nil || !strings.Contains(err.Error(), "audit the desktop open") {
 		t.Fatal(err)
 	}
 }

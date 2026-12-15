@@ -365,24 +365,19 @@ func (t *Tools) Interrupt(ctx context.Context, id string) (*Delivery, error) {
 		return nil, fmt.Errorf("%w: delivery %q is not one you started in this request", ErrNotFound, id)
 	}
 	reason := "interrupted by bot " + bot.Name
-	if d.Status == DeliveryQueued {
-		err := t.in.o.Store.CancelQueuedBotDelivery(ctx, d.ID, reason)
-		if err == nil {
-			t.in.Poke(bot.ID) // it was answered
-			return t.in.Delivery(ctx, d.BotID, d.ID)
+	answered, err := t.in.cancel(ctx, d, reason, store.TakeoverCancelled)
+	if errors.Is(err, ErrConflict) {
+		if now, gerr := t.in.o.Store.GetBotDelivery(ctx, d.ID); gerr == nil {
+			d = now
 		}
-		if !errors.Is(err, store.ErrConflict) {
-			return nil, err
-		}
-		// Claimed meanwhile: cancel its turn.
-		if d, err = t.in.o.Store.GetBotDelivery(ctx, d.ID); err != nil {
-			return nil, err
-		}
-	}
-	if !store.DeliveryActive(d.Status) {
 		return nil, fmt.Errorf("%w: delivery %s is %s and cannot be interrupted", ErrConflict, d.ID, d.Status)
 	}
-	t.in.cancelTurn(d.BotID, d.TurnID, errors.New(reason))
+	if err != nil {
+		return nil, err
+	}
+	if answered {
+		t.in.Poke(bot.ID) // it was answered
+	}
 	return t.in.Delivery(ctx, d.BotID, d.ID)
 }
 

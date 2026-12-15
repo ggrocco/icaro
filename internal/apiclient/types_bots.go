@@ -57,6 +57,23 @@ type BotComputer struct {
 	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
+// Takeover is a computer's control lease, held by one person's viewer
+// connection, or a bot's browser_handoff request for one (ADR 0056).
+// It mirrors the JSON of computer.Takeover.
+type Takeover struct {
+	ID          string     `json:"id,omitempty"`
+	RequestedBy string     `json:"requested_by,omitempty"`
+	Delivery    string     `json:"delivery,omitempty"`
+	Tab         string     `json:"tab,omitempty"`
+	Message     string     `json:"message,omitempty"`
+	Actor       string     `json:"actor,omitempty"`
+	Status      string     `json:"status"`
+	Outcome     string     `json:"outcome,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+}
+
 // BotLoginReset is what a login reset changed in a bot's home layer.
 // It mirrors the JSON of bots.LoginReset.
 type BotLoginReset struct {

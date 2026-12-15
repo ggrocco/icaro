@@ -63,6 +63,7 @@ type Runtime interface {
 	Alive(ctx context.Context, container string) (bool, error)
 	Sweep(ctx context.Context, keep map[string]bool) error
 	Bridge(ctx context.Context, container, user string, in io.Reader, out io.Writer) error
+	Desktop(ctx context.Context, container, user string, in io.Reader, out io.Writer) error
 }
 
 // Store is what the manager needs of the store.
@@ -350,17 +351,37 @@ func (m *Manager) Touch(ctx context.Context, id string) error {
 // Bridge connects in and out to the supervisor of owner's running
 // computer (ADR 0053, invariant 5). It returns when the bridge ends.
 func (m *Manager) Bridge(ctx context.Context, owner Owner, in io.Reader, out io.Writer) error {
-	row, err := m.o.Store.GetComputerByOwner(ctx, owner.Kind, owner.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("%w: %s %s has no computer", ErrNotFound, owner.Kind, owner.ID)
-	}
+	row, err := m.running(ctx, owner)
 	if err != nil {
 		return err
 	}
-	if row.Status != store.ComputerRunning || row.ContainerID == "" {
-		return fmt.Errorf("%w: the computer is %s", ErrUnavailable, row.Status)
-	}
 	return m.o.Runtime.Bridge(ctx, row.ContainerID, m.User(), in, out)
+}
+
+// Desktop relays in and out to the screen of owner's running computer,
+// its x11vnc (ADR 0056). The caller filters what a viewer sends. It
+// returns when the relay ends.
+func (m *Manager) Desktop(ctx context.Context, owner Owner, in io.Reader, out io.Writer) error {
+	row, err := m.running(ctx, owner)
+	if err != nil {
+		return err
+	}
+	return m.o.Runtime.Desktop(ctx, row.ContainerID, m.User(), in, out)
+}
+
+// running returns owner's computer, which must be running.
+func (m *Manager) running(ctx context.Context, owner Owner) (*store.ComputerRow, error) {
+	row, err := m.o.Store.GetComputerByOwner(ctx, owner.Kind, owner.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s %s has no computer", ErrNotFound, owner.Kind, owner.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.Status != store.ComputerRunning || row.ContainerID == "" {
+		return nil, fmt.Errorf("%w: the computer is %s", ErrUnavailable, row.Status)
+	}
+	return row, nil
 }
 
 // ask hands req to the loop and waits for its answer. A start the loop

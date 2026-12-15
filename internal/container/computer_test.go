@@ -366,6 +366,24 @@ func TestDockerComputersPinAliveSweepBridge(t *testing.T) {
 	if err := d.Bridge(ctx, keep.Container, "u", strings.NewReader(""), io.Discard); err == nil || err.Error() != "exec failed" {
 		t.Fatalf("bridge error: %v", err)
 	}
+	// The screen is reached the same way, through tcp-relay to x11vnc on
+	// the computer's loopback.
+	f.exec = func(o docker.ExecOptions, stdout, _ io.Writer) (int, error) {
+		if strings.Join(o.Cmd, " ") != "icaro tcp-relay 127.0.0.1:5900" || o.User != "1000:1000" || o.StdinStream == nil {
+			t.Errorf("exec %+v", o)
+		}
+		b, _ := io.ReadAll(o.StdinStream)
+		_, _ = stdout.Write(b)
+		return 0, nil
+	}
+	out.Reset()
+	if err := d.Desktop(ctx, keep.Container, "1000:1000", strings.NewReader("RFB 003.008\n"), &out); err != nil || out.String() != "RFB 003.008\n" {
+		t.Fatalf("desktop %q %v", out.String(), err)
+	}
+	f.exec = func(docker.ExecOptions, io.Writer, io.Writer) (int, error) { return 2, nil }
+	if err := d.Desktop(ctx, keep.Container, "u", strings.NewReader(""), io.Discard); err == nil || !strings.HasPrefix(err.Error(), "the desktop relay exited 2") {
+		t.Fatalf("desktop exit: %v", err)
+	}
 }
 
 // TestComputerRuntime checks the runtime order of ADR 0053, invariant 3.

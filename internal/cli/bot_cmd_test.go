@@ -93,6 +93,16 @@ func TestBotComputerCommands(t *testing.T) {
 	wantCLI(t, []string{"bot", "computer", "reset", "scout", "--yes"}, "reset the computer of bot scout")
 	failCLI(t, "not found", "bot", "computer", "stop", "nope")
 
+	// A computer that never ran has no takeover to answer (ADR 0056).
+	wantCLI(t, []string{"bot", "computer", "takeover", "scout"}, "nobody has control of the computer of bot scout, and it asked for no one")
+	wantCLI(t, []string{"bot", "computer", "takeover", "scout", "--json"}, "null")
+	failCLI(t, "never run", "bot", "computer", "return", "scout")
+	if out, err := runCLI(t, "n\n", "bot", "computer", "cancel", "scout"); err != nil || !strings.Contains(out, "cancel the delivery that asked?") || strings.Contains(out, "cancelled the") {
+		t.Fatalf("cancel declined: %v\n%s", err, out)
+	}
+	failCLI(t, "never run", "bot", "computer", "cancel", "scout", "--yes")
+	failCLI(t, "not found", "bot", "computer", "takeover", "nope")
+
 	// Pausing stops the computer; a paused bot's computer still shows.
 	wantCLI(t, []string{"bot", "pause", "scout"}, "bot scout is paused")
 	wantCLI(t, []string{"bot", "computer", "show", "scout"}, "profile:   web")
@@ -104,6 +114,29 @@ func TestBotComputerCommands(t *testing.T) {
 	failCLI(t, "has no computer", "bot", "computer", "reset", "scout", "--yes")
 	wantCLI(t, []string{"bot", "edit", "scout", "--computer", "web"}, "updated bot scout")
 	wantCLI(t, []string{"bot", "rm", "scout", "--yes"}, "deleted bot scout")
+}
+
+// TestTakeoverFormatting prints a bot's request, a person's lease and an
+// ended takeover.
+func TestTakeoverFormatting(t *testing.T) {
+	at := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
+	for _, c := range []struct {
+		t    apiclient.Takeover
+		want []string
+	}{
+		{apiclient.Takeover{Status: apiclient.TakeoverRequested, Delivery: "d_1", Tab: "t_1", Message: "Solve the captcha", CreatedAt: at},
+			[]string{"waiting for a person (since " + at.Local().Format("2006-01-02 15:04") + ")", "delivery: d_1", "tab:      t_1", "message:  Solve the captcha"}},
+		{apiclient.Takeover{Status: apiclient.TakeoverActive, Actor: "token:ana"}, []string{"token:ana has control", "delivery: -", "message:  -"}},
+		{apiclient.Takeover{Status: apiclient.TakeoverEnded, Outcome: apiclient.TakeoverExpired}, []string{"ended (expired by -)"}},
+	} {
+		var out strings.Builder
+		printTakeover(&out, &c.t)
+		for _, want := range c.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q in\n%s", want, out.String())
+			}
+		}
+	}
 }
 
 // TestBotComputerShowFormatting prints a computer that ran and failed.

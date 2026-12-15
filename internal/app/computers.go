@@ -46,6 +46,25 @@ func init() {
 		if srv := a.SessionMCP[session.KindBot]; srv != nil && a.BotTools != nil {
 			computer.RegisterBrowserTools(srv, a.Browsers, a.BotTools)
 		}
+
+		// The viewers' hub (ADR 0056): who watches each desktop, and the
+		// one viewer connection that may drive it. Ending a lease makes
+		// the agent's element references stale, a hand-back wakes the
+		// bot, and both ends are audited with the desktop's opens.
+		vo := computer.ViewerOptions{Store: a.Store, Invalidate: a.Browsers.Invalidate, Timeout: a.Cfg.Computers.HandoffTimeout,
+			Log: a.Log.With("component", "viewers")}
+		if a.BotInbox != nil {
+			vo.Poke = a.BotInbox.Poke
+		}
+		if a.Desktops != nil {
+			vo.Audit = a.Desktops.AuditLease
+		}
+		viewers := computer.NewViewers(vo)
+		a.Add(viewers)
+		if a.Desktops != nil {
+			a.Desktops.SetLeases(viewers)
+			a.Desktops.SetComputers(a.Bots, a.Computers)
+		}
 		return nil
 	})
 }

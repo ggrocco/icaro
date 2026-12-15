@@ -363,6 +363,11 @@ func (f *fakeChrome) answer(m cdp.Message, url, target, frame string, backend in
 	case "Target.setDiscoverTargets", "Page.enable", "DOM.enable", "Accessibility.enable", "Browser.setDownloadBehavior",
 		"Page.setInterceptFileChooserDialog":
 		return nil, nil
+	case "Target.activateTarget":
+		if f.pages[target] == nil {
+			return nil, fakeErr("No target with given id found")
+		}
+		return nil, nil
 	case "Browser.cancelDownload":
 		var p struct{ GUID string }
 		_ = json.Unmarshal(m.Params, &p)

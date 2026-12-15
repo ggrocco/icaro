@@ -24,7 +24,7 @@ func TestSessionKindTools(t *testing.T) {
 	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), nil)
 	memoryTools := []string{"memory_provenance", "memory_query", "memory_write"}
 	botTools := []string{"interrupt", "list_bots", "send_message"}
-	browserTools := []string{"browser_check", "browser_click", "browser_close", "browser_dialog", "browser_downloads", "browser_hover", "browser_navigate", "browser_open",
+	browserTools := []string{"browser_check", "browser_click", "browser_close", "browser_dialog", "browser_downloads", "browser_handoff", "browser_hover", "browser_navigate", "browser_open",
 		"browser_press", "browser_screenshot", "browser_scroll", "browser_select", "browser_snapshot", "browser_steps", "browser_tabs", "browser_type",
 		"browser_upload", "browser_wait"}
 	readWorkflows := []string{"get_integration", "get_run", "get_workflow", "get_workflow_schema", "list_agent_profiles",

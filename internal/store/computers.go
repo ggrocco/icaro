@@ -237,8 +237,10 @@ func scanTakeover(sc scanner) (*TakeoverRow, error) {
 	return &t, nil
 }
 
+func newTakeoverID() string { return "tk_" + strings.ToLower(NewID()) }
+
 func (s *Store) insertTakeover(ctx context.Context, t *TakeoverRow) error {
-	t.ID = "tk_" + strings.ToLower(NewID())
+	t.ID = newTakeoverID()
 	_, err := s.exec(ctx, `INSERT INTO computer_takeovers (`+takeoverCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.ComputerID, t.RequestedBy, t.DeliveryID, t.Tab, t.Message, t.Actor, t.Status, t.Outcome,
 		ts(t.CreatedAt), tsPtr(t.StartedAt), tsPtr(t.EndedAt))

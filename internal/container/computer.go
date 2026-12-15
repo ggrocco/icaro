@@ -329,15 +329,27 @@ func (d *DockerComputers) Sweep(ctx context.Context, keep map[string]bool) error
 // computer (ADR 0053, invariant 5). It returns when the bridge ends or
 // ctx is done.
 func (d *DockerComputers) Bridge(ctx context.Context, container, user string, in io.Reader, out io.Writer) error {
+	return d.relay(ctx, container, user, []string{"icaro", "computer-bridge"}, "the computer bridge", in, out)
+}
+
+// Desktop connects in and out to a running computer's x11vnc, on its
+// loopback, through `icaro tcp-relay`, run as user (ADR 0056). It returns
+// when the relay ends or ctx is done.
+func (d *DockerComputers) Desktop(ctx context.Context, container, user string, in io.Reader, out io.Writer) error {
+	return d.relay(ctx, container, user, []string{"icaro", "tcp-relay", "127.0.0.1:5900"}, "the desktop relay", in, out)
+}
+
+// relay runs cmd in a computer with in and out as its stdio.
+func (d *DockerComputers) relay(ctx context.Context, container, user string, cmd []string, what string, in io.Reader, out io.Writer) error {
 	var stderr strings.Builder
 	code, err := d.Engine.Exec(ctx, container, docker.ExecOptions{
-		Cmd: []string{"icaro", "computer-bridge"}, User: user, Workdir: "/", StdinStream: in,
+		Cmd: cmd, User: user, Workdir: "/", StdinStream: in,
 	}, out, &limitWriter{w: &stderr, n: 4096})
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("the computer bridge exited %d: %s", code, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("%s exited %d: %s", what, code, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }

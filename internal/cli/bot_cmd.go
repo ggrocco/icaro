@@ -294,14 +294,109 @@ func botResetLoginCmd(opts *Options) *cobra.Command {
 func botComputerCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "computer",
-		Short: "Show, stop or reset a bot's computer: its own desktop and browser",
+		Short: "Show, stop or reset a bot's computer, and answer its requests for a person",
 		Long: "A bot with a computer profile (--computer) has its own computer: a desktop and browser in a separate\n" +
 			"container, network and egress proxy, which it drives only through the daemon's browser tools. It\n" +
 			"starts on first use and stops after computers.idle_timeout; its browser profile, with the sites it\n" +
 			"is signed in to, is kept until a reset.",
 	}
-	cmd.AddCommand(botComputerShowCmd(opts), botComputerStopCmd(opts), botComputerResetCmd(opts))
+	cmd.AddCommand(botComputerShowCmd(opts), botComputerStopCmd(opts), botComputerResetCmd(opts),
+		botTakeoverShowCmd(opts), botTakeoverReturnCmd(opts), botTakeoverCancelCmd(opts))
 	return cmd
+}
+
+// botTakeoverShowCmd shows a bot computer's takeover (ADR 0056).
+func botTakeoverShowCmd(opts *Options) *cobra.Command {
+	var asJSON bool
+	show := &cobra.Command{
+		Use:   "takeover NAME",
+		Short: "Show who has control of a bot's computer, or the bot's request for a person",
+		Long: "Show who has control of a bot's computer, or the request its browser_handoff left: the bot waits,\n" +
+			"like an approval, until a person takes control in the desktop viewer and returns it, or cancels it.\n" +
+			"Taking control needs the viewer; returning and cancelling work here too.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			t, err := c.GetBotTakeover(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return PrintJSON(cmd.OutOrStdout(), t)
+			}
+			if t == nil {
+				fmt.Fprintf(cmd.OutOrStdout(), "nobody has control of the computer of bot %s, and it asked for no one\n", args[0])
+				return nil
+			}
+			printTakeover(cmd.OutOrStdout(), t)
+			return nil
+		},
+	}
+	show.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return show
+}
+
+// printTakeover prints a takeover for people.
+func printTakeover(out io.Writer, t *apiclient.Takeover) {
+	switch t.Status {
+	case apiclient.TakeoverRequested:
+		fmt.Fprintf(out, "status:   waiting for a person (since %s)\n", t.CreatedAt.Local().Format("2006-01-02 15:04"))
+	case apiclient.TakeoverActive:
+		fmt.Fprintf(out, "status:   %s has control\n", t.Actor)
+	default:
+		fmt.Fprintf(out, "status:   %s (%s by %s)\n", t.Status, t.Outcome, orDash(t.Actor))
+	}
+	fmt.Fprintf(out, "delivery: %s\ntab:      %s\nmessage:  %s\n", orDash(t.Delivery), orDash(t.Tab), orDash(t.Message))
+}
+
+func botTakeoverReturnCmd(opts *Options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "return NAME",
+		Short: "Hand a bot's computer back: the delivery that asked for a person continues",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if _, err := c.ReturnBotTakeover(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "returned the computer of bot %s\n", args[0])
+			return nil
+		},
+	}
+}
+
+func botTakeoverCancelCmd(opts *Options) *cobra.Command {
+	var yes bool
+	cancel := &cobra.Command{
+		Use:   "cancel NAME",
+		Short: "End a bot computer's takeover and cancel the delivery that asked for a person",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yes {
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "End the takeover of bot "+args[0]+"'s computer and cancel the delivery that asked?")
+				if err != nil || !ok {
+					return err
+				}
+			}
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if _, err := c.CancelBotTakeover(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "cancelled the takeover of bot %s's computer\n", args[0])
+			return nil
+		},
+	}
+	cancel.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return cancel
 }
 
 func botComputerShowCmd(opts *Options) *cobra.Command {

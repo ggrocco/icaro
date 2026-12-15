@@ -136,18 +136,22 @@ const (
 	deleteReason  = "the bot was deleted"
 )
 
-// cancelBotQueue cancels a bot's queued deliveries with reason, in tx,
-// answering the callers of delegated ones.
+// cancelBotQueue cancels a bot's queued deliveries and those waiting for
+// a person with reason, in tx, answering the callers of delegated ones and
+// ending their handoffs.
 func (s *Store) cancelBotQueue(ctx context.Context, tx *sql.Tx, botID, reason string, now time.Time) error {
-	ended, err := s.ending(ctx, tx, `d.bot_id = ? AND d.status = ?`, botID, DeliveryQueued)
+	ended, err := s.ending(ctx, tx, `d.bot_id = ? AND d.status IN (?, ?)`, botID, DeliveryQueued, DeliveryWaiting)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE bot_id = ? AND status = ?`),
-		DeliveryCancelled, reason, ts(now), botID, DeliveryQueued); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE bot_id = ? AND status IN (?, ?)`),
+		DeliveryCancelled, reason, ts(now), botID, DeliveryQueued, DeliveryWaiting); err != nil {
 		return err
 	}
-	return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now)
+	if err := s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now); err != nil {
+		return err
+	}
+	return s.endHandoffs(ctx, tx, TakeoverCancelled, now)
 }
 
 // DeleteBot removes a bot with its inbox. The callers of its unfinished

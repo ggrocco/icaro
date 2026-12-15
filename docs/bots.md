@@ -216,6 +216,7 @@ A bot with a computer is served browser tools on its MCP server; a bot without o
 | `browser_steps {tab, steps}` | Runs up to 20 of the acting tools and `browser_wait` on one tab, in order, and returns each step's outcome and one snapshot. |
 | `browser_upload {tab, ref?, paths}` | Gives up to 10 files from `/workspace` to a file input, or, with no `ref`, to the file chooser a click opened. |
 | `browser_downloads` | Lists this conversation's downloads, newest first: name, state, size, and once saved, the path in `/workspace/downloads`. |
+| `browser_handoff {tab, message}` | Asks a person to take over: brings the tab to the front and leaves a request with `message` (at most 500 characters, redacted). The bot then ends its turn. |
 
 What they return:
 
@@ -233,6 +234,25 @@ What they return:
 - **Time.** A call ends after 60 seconds, a wait after its timeout plus 10.
 
 Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret; an upload logs the files it gave. Screenshots and snapshot images are not logged, only that one was taken.
+
+### Handing over to a person
+
+A CAPTCHA, a second factor or a choice only you can make stops a bot. It calls `browser_handoff`, says what it needs, and ends its turn. The delivery then **waits**, like an approval: nobody is answered and a workflow's `bot` step stays parked, with no time limit but the step's own.
+
+Open the bot's computer in the desktop viewer and take control. The viewer is view-only until you do; while you hold control your keyboard and mouse reach the computer, and the bot's tools are refused. Then:
+
+- **Return** it. The delivery is queued again, and the bot's next turn starts from a fixed message saying that you handed control back and that it should take a fresh snapshot. The references it held before are stale, since you may have changed the page.
+- **Cancel** it. The delivery is cancelled with the reason `a person cancelled the handoff`, and whoever asked the bot is answered with that.
+
+```sh
+icaro bot computer takeover billing        # the request, or who has control
+icaro bot computer return billing          # hand it back without driving
+icaro bot computer cancel billing --yes    # cancel the delivery that asked
+```
+
+Only one window holds control at a time, and only one person: another person who asks is refused. Closing or losing the window, or `computers.handoff_timeout` (30 minutes by default) without input, ends your control without deciding, and the bot's request waits again. A daemon restart does the same. Cancelling the delivery another way (`icaro bot cancel`, the asking bot's `interrupt`, closing the thread, archiving the bot) ends the request; a workflow step's deadline ends it as `expired`. Each start and end of control is in the vault's audit trail as `desktop_control` and `desktop_control_end`.
+
+The API is `GET /api/v1/bots/{name}/computer/takeover` (`read` scope) and, with `write` scope, `GET /api/v1/bots/{name}/computer/desktop?viewer=ID` (the viewer's WebSocket; opening it starts the computer), `POST /api/v1/bots/{name}/computer/takeover` with `{"viewer": ID}` to take control from that window, and `POST .../takeover/return` and `.../takeover/cancel`. `ID` is 16 to 64 letters, digits, `-` or `_`, drawn at random for each window.
 
 ## Logins
 

@@ -124,6 +124,7 @@ func TestComputerLifecycleDocker(t *testing.T) {
 		t.Fatalf("restarted the computer: %s, was %s", again.ContainerID, row.ContainerID)
 	}
 	browserVersion(t, ctx, m, owner)
+	desktopGreeting(t, ctx, m, owner)
 
 	if err := m.Stop(ctx, owner); err != nil {
 		t.Fatal(err)
@@ -161,6 +162,42 @@ func browserVersion(t *testing.T, ctx context.Context, m *Manager, owner Owner) 
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// desktopGreeting reads x11vnc's protocol version through the desktop
+// relay (ADR 0056), waiting for it to listen.
+func desktopGreeting(t *testing.T, ctx context.Context, m *Manager, owner Owner) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		got, err := tryGreeting(ctx, m, owner)
+		if err == nil && got == "RFB 003.008\n" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("desktop greeting %q: %v", got, err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func tryGreeting(ctx context.Context, m *Manager, owner Owner) (string, error) {
+	toRelay, viewerOut := io.Pipe()
+	viewerIn, fromRelay := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := m.Desktop(ctx, owner, toRelay, fromRelay)
+		_ = fromRelay.CloseWithError(io.EOF)
+		done <- err
+	}()
+	buf := make([]byte, 12)
+	_, err := io.ReadFull(viewerIn, buf)
+	_ = viewerOut.Close()
+	_ = viewerIn.Close()
+	if derr := <-done; err == nil && derr != nil {
+		err = derr
+	}
+	return string(buf), err
 }
 
 func tryVersion(ctx context.Context, m *Manager, owner Owner) error {

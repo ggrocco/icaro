@@ -62,7 +62,7 @@ func TestBrowserTools(t *testing.T) {
 	srv := mcp.NewServer("icaro", "test", "")
 	RegisterBrowserTools(srv, be.b, callers)
 	cl := mcp.InProcess(srv, mcp.Caller{})
-	all := []string{ToolBrowserCheck, ToolBrowserClick, ToolBrowserClose, ToolBrowserDialog, ToolBrowserDownloads, ToolBrowserHover, ToolBrowserNavigate, ToolBrowserOpen,
+	all := []string{ToolBrowserCheck, ToolBrowserClick, ToolBrowserClose, ToolBrowserDialog, ToolBrowserDownloads, ToolBrowserHandoff, ToolBrowserHover, ToolBrowserNavigate, ToolBrowserOpen,
 		ToolBrowserPress, ToolBrowserScreenshot, ToolBrowserScroll, ToolBrowserSelect, ToolBrowserSnapshot, ToolBrowserSteps, ToolBrowserTabs,
 		ToolBrowserType, ToolBrowserUpload, ToolBrowserWait}
 

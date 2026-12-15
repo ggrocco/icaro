@@ -33,6 +33,7 @@ type fakeRuntime struct {
 	gate     chan struct{} // when set, Start waits for a value
 	entered  chan string   // Start sends the computer id here when set
 	bridged  string
+	desktop  string
 }
 
 func newFakeRuntime() *fakeRuntime { return &fakeRuntime{alive: map[string]bool{}} }
@@ -96,6 +97,16 @@ func (f *fakeRuntime) Sweep(_ context.Context, keep map[string]bool) error {
 func (f *fakeRuntime) Bridge(_ context.Context, c, user string, in io.Reader, out io.Writer) error {
 	f.mu.Lock()
 	f.bridged = c + " as " + user
+	f.mu.Unlock()
+	_, err := io.Copy(out, in)
+	return err
+}
+
+// Desktop is a stand-in x11vnc: it records the relay and echoes what the
+// viewer sends.
+func (f *fakeRuntime) Desktop(_ context.Context, c, user string, in io.Reader, out io.Writer) error {
+	f.mu.Lock()
+	f.desktop = c + " as " + user
 	f.mu.Unlock()
 	_, err := io.Copy(out, in)
 	return err
@@ -336,10 +347,19 @@ func TestEnsureStartsAndPins(t *testing.T) {
 	if err := e.m.Bridge(ctx, never, strings.NewReader(""), io.Discard); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("no computer: %v", err)
 	}
+	// So does the screen's relay.
+	out.Reset()
+	if err := e.m.Desktop(ctx, owner, strings.NewReader("RFB"), &out); err != nil || out.String() != "RFB" ||
+		!strings.HasSuffix(e.rt.desktop, " as 1000:1000") {
+		t.Fatalf("desktop %q %q %v", out.String(), e.rt.desktop, err)
+	}
 	if err := e.m.Stop(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.m.Bridge(ctx, owner, strings.NewReader(""), io.Discard); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("stopped: %v", err)
+	}
+	if err := e.m.Desktop(ctx, owner, strings.NewReader(""), io.Discard); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("stopped: %v", err)
 	}
 }
@@ -772,6 +792,9 @@ func TestStoreFailures(t *testing.T) {
 	}
 	if err := e.m.Bridge(ctx, owner, strings.NewReader(""), io.Discard); !errors.Is(err, boom) {
 		t.Fatalf("bridge: %v", err)
+	}
+	if err := e.m.Desktop(ctx, owner, strings.NewReader(""), io.Discard); !errors.Is(err, boom) {
+		t.Fatalf("desktop: %v", err)
 	}
 	e.fs.set("GetComputerByOwner", nil)
 

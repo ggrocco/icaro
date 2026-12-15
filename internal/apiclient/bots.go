@@ -80,6 +80,33 @@ func (c *Client) ResetBotComputer(ctx context.Context, name string) error {
 	return c.doJSON(ctx, http.MethodPost, botPath(name, "computer", "reset"), nil, nil)
 }
 
+// GetBotTakeover returns a bot computer's open takeover: a person's
+// control lease or the bot's request for one; nil when there is none
+// (ADR 0056).
+func (c *Client) GetBotTakeover(ctx context.Context, name string) (*Takeover, error) {
+	var out struct {
+		Takeover *Takeover `json:"takeover"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, botPath(name, "computer", "takeover"), nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Takeover, nil
+}
+
+// ReturnBotTakeover hands a bot's computer back: the delivery that asked
+// for a person continues.
+func (c *Client) ReturnBotTakeover(ctx context.Context, name string) (*Takeover, error) {
+	var out Takeover
+	return &out, c.doJSON(ctx, http.MethodPost, botPath(name, "computer", "takeover", "return"), nil, &out)
+}
+
+// CancelBotTakeover ends a bot computer's takeover and cancels the
+// delivery that asked for it.
+func (c *Client) CancelBotTakeover(ctx context.Context, name string) (*Takeover, error) {
+	var out Takeover
+	return &out, c.doJSON(ctx, http.MethodPost, botPath(name, "computer", "takeover", "cancel"), nil, &out)
+}
+
 // botPath is a bot's API path, with more segments appended escaped.
 func botPath(name string, more ...string) string {
 	p := "/api/v1/bots/" + url.PathEscape(name)

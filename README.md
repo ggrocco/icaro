@@ -23,7 +23,7 @@ When several agents work on the same project, they need room to work independent
 | Write workflows faster | Describe what you want to the workflow assistant. It drafts and validates the YAML with your own Claude Code or Codex login, and you review each change as a diff before saving. |
 | Keep agents on call | Create bots: persistent agents with their own login, memory, workspace, and conversations. Message them from the web UI, the CLI, or a workflow step, and let them ask each other for help. |
 | Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs or messages to bots fail. |
-| Let agents use a browser | Give a profile a desktop with Google Chrome that the agent drives over MCP. Watch it or take over from the web UI, and run it in a Kata microVM. |
+| Let agents use a browser | Give a profile a desktop with Google Chrome that the agent drives over MCP. Watch it or take over from the web UI, and run it in a Kata microVM. A bot with its own computer can hand you a page it cannot finish, such as a sign-in, and wait for you to return control. |
 | Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
 Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. [Integration packs](docs/integrations.md) let you add more using YAML manifests.

@@ -183,6 +183,7 @@ type InboxStore interface {
 	FinishBotTurn(ctx context.Context, e store.BotTurnEnd) error
 	LastBotTurnEnding(ctx context.Context, threadID string) (*store.BotDelivery, error)
 	CancelQueuedBotDelivery(ctx context.Context, id, reason string) error
+	CancelWaitingBotDelivery(ctx context.Context, id, reason, outcome string) error
 	InterruptBotDeliveries(ctx context.Context, reason string) (int, error)
 	CloseBotThread(ctx context.Context, id, reason string) error
 	CloseIdleBotThreads(ctx context.Context, before time.Time) (int, error)
@@ -498,7 +499,7 @@ func (in *Inbox) retire(l *loop) bool {
 // turn runs one claimed turn and records how it ended.
 func (in *Inbox) turn(ctx context.Context, l *loop, c *store.BotTurnClaim) {
 	defer func() { l.ended <- c.TurnID }()
-	t := Turn{ID: c.TurnID, BotID: l.botID, ConversationID: c.Thread.ConversationID, Text: turnText(c.Messages),
+	t := Turn{ID: c.TurnID, BotID: l.botID, ConversationID: c.Thread.ConversationID, Text: turnText(c),
 		OnStart: func() {
 			if err := in.o.Store.StartBotTurn(ctx, c.TurnID); err != nil {
 				in.o.Log.Warn("bot inbox: mark turn running", "turn", c.TurnID, "err", err)
@@ -540,17 +541,31 @@ func (in *Inbox) turn(ctx context.Context, l *loop, c *store.BotTurnClaim) {
 	}
 }
 
-// turnText is the prompt of a turn's messages: one message as it is, or
-// several, oldest first, each marked. A message that did not come from a
-// person is wrapped as untrusted data, labeled with its origin.
-func turnText(msgs []*store.BotMessage) string {
+// turnText is the prompt of a claimed turn's messages: one message as it
+// is, or several, oldest first, each marked. A message that did not come
+// from a person is wrapped as untrusted data, labeled with its origin,
+// except a resume message, whose text the daemon wrote (ADR 0056).
+func turnText(c *store.BotTurnClaim) string {
+	resume := map[string]bool{}
+	for _, d := range c.Deliveries {
+		if d.ResumeMessageID != "" {
+			resume[d.ResumeMessageID] = true
+		}
+	}
+	text := func(m *store.BotMessage) string {
+		if resume[m.ID] {
+			return m.Body
+		}
+		return messageText(m)
+	}
+	msgs := c.Messages
 	if len(msgs) == 1 {
-		return messageText(msgs[0])
+		return text(msgs[0])
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d messages are waiting in this conversation, oldest first. Answer them together, in one reply.\n", len(msgs))
 	for i, m := range msgs {
-		fmt.Fprintf(&b, "\n--- Message %d of %d, sent %s ---\n%s\n", i+1, len(msgs), m.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), messageText(m))
+		fmt.Fprintf(&b, "\n--- Message %d of %d, sent %s ---\n%s\n", i+1, len(msgs), m.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), text(m))
 	}
 	return b.String()
 }
@@ -874,7 +889,7 @@ func (in *Inbox) Cancel(ctx context.Context, ref, id, actor string) (*Delivery, 
 	if err != nil {
 		return nil, err
 	}
-	queued, err := in.cancel(ctx, d, "cancelled by "+actorName(actor))
+	queued, err := in.cancel(ctx, d, "cancelled by "+actorName(actor), store.TakeoverCancelled)
 	if err != nil {
 		return nil, err
 	}
@@ -887,9 +902,20 @@ func (in *Inbox) Cancel(ctx context.Context, ref, id, actor string) (*Delivery, 
 	return out, err
 }
 
-// cancel cancels d with reason: a queued one at once, reporting so, and
-// a running one by stopping its turn. One that ended is ErrConflict.
-func (in *Inbox) cancel(ctx context.Context, d *store.BotDelivery, reason string) (queued bool, err error) {
+// cancel cancels d with reason: a queued one, or one waiting for a person
+// (whose handoff ends as outcome), at once, reporting so, and a running
+// one by stopping its turn. One that ended is ErrConflict.
+func (in *Inbox) cancel(ctx context.Context, d *store.BotDelivery, reason, outcome string) (queued bool, err error) {
+	if d.Status == DeliveryWaiting {
+		err := in.o.Store.CancelWaitingBotDelivery(ctx, d.ID, reason, outcome)
+		if !errors.Is(err, store.ErrConflict) {
+			return err == nil, err
+		}
+		// Handed back meanwhile: cancel it where it is now.
+		if d, err = in.o.Store.GetBotDelivery(ctx, d.ID); err != nil {
+			return false, err
+		}
+	}
 	if d.Status == DeliveryQueued {
 		err := in.o.Store.CancelQueuedBotDelivery(ctx, d.ID, reason)
 		if !errors.Is(err, store.ErrConflict) {

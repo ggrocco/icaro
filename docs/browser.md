@@ -57,7 +57,9 @@ icaro session desktop SESSION_ID --print  # prints the link instead
 
 The desktop page in the [web UI](ui.md) shows the session's screen with noVNC. It opens **view-only**. **Take control** lets you type and click, for example to solve a CAPTCHA or approve a sign-in prompt, and **Release control** hands it back. Desktop rows on the **Vault** page's audit table link back to it.
 
-The screen is streamed through the daemon (`docker exec … icaro tcp-relay 127.0.0.1:5900`), never through a `*.localhost` route. Opening it needs `write` scope and the same origin as the UI. Every open and close is recorded in the vault's audit trail as `desktop_open` and `desktop_close`, and if that record cannot be written, the view is refused.
+Control is a lease that one viewer window holds at a time. **Take control** asks the daemon for it, and the daemon passes that window's keyboard and mouse on only while it holds the lease; every other window, and this one before or after, stays view-only whatever the page sends. A second person who asks while you hold it is refused. The lease ends when you release it, when you close or lose the window, or after `computers.handoff_timeout` (30 minutes by default) without input from you.
+
+The screen is streamed through the daemon (`docker exec … icaro tcp-relay 127.0.0.1:5900`), never through a `*.localhost` route. Opening it needs `write` scope and the same origin as the UI. The daemon reads what the viewer sends before it reaches the desktop: it passes the screen's own messages, keys and the pointer only under the lease, and refuses the rest, including clipboard text, which ends the view. Every open and close is recorded in the vault's audit trail as `desktop_open` and `desktop_close`, and every lease as `desktop_control` and `desktop_control_end`; if the open's record cannot be written, the view is refused.
 
 ## Run it in a microVM
 

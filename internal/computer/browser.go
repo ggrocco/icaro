@@ -54,6 +54,8 @@ type BrowserStore interface {
 	UpdateComputerTab(ctx context.Context, t *store.ComputerTabRow) error
 	DeleteComputerTab(ctx context.Context, id string) error
 	OpenTakeover(ctx context.Context, computerID string) (*store.TakeoverRow, error)
+	GetComputerByOwner(ctx context.Context, ownerKind, ownerID string) (*store.ComputerRow, error)
+	RequestTakeover(ctx context.Context, t *store.TakeoverRow) error
 }
 
 // BrowserOptions configures Browsers.
@@ -82,6 +84,7 @@ type BrowserOptions struct {
 type Browsers struct {
 	o       BrowserOptions
 	get     chan driverReq
+	peek    chan driverReq
 	gone    chan *driver
 	started chan struct{}
 	done    chan struct{}
@@ -108,7 +111,7 @@ func NewBrowsers(o BrowserOptions) *Browsers {
 	if o.Dial == nil {
 		o.Dial = o.Computers.dialBridge
 	}
-	return &Browsers{o: o, get: make(chan driverReq), gone: make(chan *driver), started: make(chan struct{}), done: make(chan struct{})}
+	return &Browsers{o: o, get: make(chan driverReq), peek: make(chan driverReq), gone: make(chan *driver), started: make(chan struct{}), done: make(chan struct{})}
 }
 
 // Name names the component.
@@ -132,6 +135,12 @@ func (b *Browsers) Run(ctx context.Context) error {
 				go d.run(ctx)
 			}
 			r.reply <- d
+		case r := <-b.peek:
+			d := drivers[r.id]
+			if d != nil && d.ended() {
+				d = nil
+			}
+			r.reply <- d
 		case d := <-b.gone:
 			if drivers[d.id] == d {
 				delete(drivers, d.id)
@@ -146,6 +155,44 @@ func (b *Browsers) Run(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// Invalidate makes every element reference on computer id stale, as a new
+// document would: a person drove it (ADR 0056), so the agent must look
+// again. A computer without a driver has no references to invalidate.
+func (b *Browsers) Invalidate(ctx context.Context, id string) error {
+	select {
+	case <-b.started:
+	default:
+		return errNotStarted
+	}
+	r := driverReq{id: id, reply: make(chan *driver, 1)}
+	select {
+	case b.peek <- r:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-b.done:
+		return nil
+	}
+	d := <-r.reply
+	if d == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	select {
+	case d.stale <- done:
+	case <-d.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-done:
+	case <-d.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
 }
 
 // driverFor returns the driver of owner's computer, which must run.
@@ -290,6 +337,7 @@ type driver struct {
 	waits     chan *eventWait
 	views     chan viewReq
 	savedc    chan savedDownload
+	stale     chan chan struct{}
 	quit      chan struct{}
 	done      chan struct{}
 }
@@ -317,7 +365,8 @@ type eventWait struct {
 
 func newDriver(b *Browsers, owner Owner, id, container string) *driver {
 	return &driver{b: b, owner: owner, id: id, container: container, ops: make(chan *browserOp), results: make(chan opDone),
-		waits: make(chan *eventWait), views: make(chan viewReq), savedc: make(chan savedDownload), quit: make(chan struct{}), done: make(chan struct{})}
+		waits: make(chan *eventWait), views: make(chan viewReq), savedc: make(chan savedDownload), stale: make(chan chan struct{}),
+		quit: make(chan struct{}), done: make(chan struct{})}
 }
 
 // ended reports whether the driver's loop is over.
@@ -414,6 +463,11 @@ func (d *driver) run(parent context.Context) {
 			r.reply <- v
 		case sd := <-d.savedc:
 			d.saved(st, sd)
+		case done := <-d.stale:
+			for _, t := range st.tabs {
+				t.rev++
+			}
+			close(done)
 		case ev, ok := <-c.Events():
 			if !ok {
 				d.fail(ctx, st, c.Err())

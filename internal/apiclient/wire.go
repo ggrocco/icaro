@@ -126,6 +126,17 @@ const (
 	ComputerRunning  = "running"
 )
 
+// Takeover statuses and outcomes (Takeover.Status, Takeover.Outcome,
+// ADR 0056).
+const (
+	TakeoverRequested = "requested"
+	TakeoverActive    = "active"
+	TakeoverEnded     = "ended"
+	TakeoverReturned  = "returned"
+	TakeoverCancelled = "cancelled"
+	TakeoverExpired   = "expired"
+)
+
 // Bot delivery statuses (BotDelivery.Status), thread values and message
 // roles (ADR 0052).
 const (
