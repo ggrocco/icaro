@@ -543,7 +543,7 @@ Aliases: integrations
       --json   print JSON
 ```
 
-Subcommands: `add` `edit` `list` `push` `remove` `schema` `show` `status` `update` `validate` `webhook-tokens`
+Subcommands: `add` `edit` `github-app` `list` `push` `remove` `schema` `show` `status` `update` `validate` `webhook-tokens`
 
 ## `icaro integration add`
 
@@ -568,6 +568,46 @@ icaro integration edit NAME -f FILE [flags]
 
 ```text
   -f, --file string   manifest file
+```
+
+## `icaro integration github-app`
+
+Set up the GitHub App the github integration authenticates as (ADR 0041)
+
+Subcommands: `create` `use`
+
+## `icaro integration github-app create`
+
+Builds a GitHub App manifest from the integration's actions and events, and opens
+GitHub's "new App" page in the browser. When you create the App there, GitHub
+redirects to the daemon, which stores github.app_id, github.app_private_key and
+github.webhook_secret, bound to the GitHub host, and prints the install link.
+The App's OAuth client secret is discarded. Without daemon.public_url the App's
+webhook is inactive: actions work, triggers do not. The link is valid for ten minutes.
+
+```text
+icaro integration github-app create [flags]
+```
+
+```text
+      --integration string   the integration the App is for (default "github")
+      --name string          the App's name (default: icaro-<random>)
+      --no-browser           print the link without opening a browser
+      --org string           create the App in this GitHub organisation (default: your account)
+```
+
+## `icaro integration github-app use`
+
+Use an existing GitHub App: check its id and private key with GitHub, then store them
+
+```text
+icaro integration github-app use --app-id ID --key-file FILE [flags]
+```
+
+```text
+      --app-id string        the App's id (its settings page shows it)
+      --integration string   the integration the App is for (default "github")
+      --key-file string      the App's private key (.pem), as GitHub downloads it
 ```
 
 ## `icaro integration list`
@@ -620,10 +660,10 @@ icaro integration show NAME [flags]
 
 ## `icaro integration status`
 
-Show packs, load errors and missing webhook secrets
+Show packs, load errors and missing webhook secrets; with NAME, a GitHub App integration's mode, App and installations
 
 ```text
-icaro integration status
+icaro integration status [NAME]
 ```
 
 ## `icaro integration update`

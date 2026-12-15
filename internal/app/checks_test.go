@@ -119,3 +119,17 @@ func TestGitHubAppID(t *testing.T) {
 		t.Fatal("a store error is an error")
 	}
 }
+
+// The GitHub App setup reaches the UI listener through openUI, which says
+// so when the App has none.
+func TestOpenUIWithoutListener(t *testing.T) {
+	a := &App{}
+	if _, err := openUI(a); err == nil || !strings.Contains(err.Error(), "not wired") {
+		t.Fatal(err)
+	}
+	uiOpeners.Store(a, func() (string, error) { return "http://127.0.0.1:8787", nil })
+	t.Cleanup(func() { uiOpeners.Delete(a) })
+	if u, err := openUI(a); err != nil || u != "http://127.0.0.1:8787" {
+		t.Fatal(u, err)
+	}
+}

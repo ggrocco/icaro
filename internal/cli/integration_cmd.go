@@ -162,12 +162,23 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 	show.Flags().BoolVar(&showManifest, "manifest", false, "print the manifest YAML")
 
 	status := &cobra.Command{
-		Use:   "status",
-		Short: "Show packs, load errors and missing webhook secrets",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use:   "status [NAME]",
+		Short: "Show packs, load errors and missing webhook secrets; with NAME, a GitHub App integration's mode, App and installations",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if len(args) == 1 {
+				st, err := c.GitHubAppStatus(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return intgJSON(cmd.OutOrStdout(), st)
+				}
+				return printAppStatus(cmd.OutOrStdout(), st)
 			}
 			st, err := c.IntegrationStatus(cmd.Context())
 			if err != nil {
@@ -256,7 +267,7 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 	}
 	tokens.Flags().StringVar(&rotate, "rotate", "", "issue a new token for this workflow")
 
-	cmd.AddCommand(list, show, status, edit, tokens)
+	cmd.AddCommand(list, show, status, edit, tokens, newGitHubAppCmd(opts, &asJSON))
 	return cmd
 }
 

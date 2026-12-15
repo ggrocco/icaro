@@ -43,10 +43,11 @@ func init() {
 		if a.Secrets != nil {
 			rerun.AppID = githubAppID(a.Secrets, settings)
 		}
+		var apps *githubapp.Provider
 		if a.Secrets != nil {
 			// The GitHub App provider (ADR 0041) mints installation tokens
 			// for actions whose auth is github-app.
-			apps := githubapp.New(githubapp.Options{Secrets: a.Secrets, Log: a.Log.With("component", "github-app")})
+			apps = githubapp.New(githubapp.Options{Secrets: a.Secrets, Log: a.Log.With("component", "github-app")})
 			a.Add(apps)
 			o.Apps = apps
 		}
@@ -57,7 +58,30 @@ func init() {
 		integrationAreas.Store(a, &integrationsArea{hub: hub, sched: sched, rerun: rerun})
 		a.Add(hub)
 		a.Add(sched)
-		a.API.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: a.Secrets, Schedules: sched, PublicURL: a.Cfg.Daemon.PublicURL}))
+		svc := integrationsvc.Options{Hub: hub, Credentials: a.Secrets, Schedules: sched, PublicURL: a.Cfg.Daemon.PublicURL}
+		if apps != nil {
+			// GitHub App setup and status (ADR 0041, Phase 18 Part B).
+			so := githubapp.SetupOptions{
+				Target: hub.AppTarget,
+				SaveCredential: func(ctx context.Context, integ, name, value string) error {
+					_, err := hub.AddCredential(ctx, a.Secrets, integ, name, value, nil)
+					return err
+				},
+				Secrets: a.Secrets, Tokens: apps, PublicURL: a.Cfg.Daemon.PublicURL,
+				UIBase: func() (string, error) { return openUI(a) },
+				Log:    a.Log.With("component", "github-app"),
+			}
+			if a.Store != nil {
+				so.Store = a.Store
+			}
+			setup := githubapp.NewSetup(so)
+			a.Add(setup)
+			svc.GitHubApps = setup
+			for _, c := range setup.DoctorChecks("github") {
+				a.AddCheck(c)
+			}
+		}
+		a.API.IntegrationRoutes(integrationsvc.New(svc))
 		for _, c := range integration.DoctorChecks(a.Layout.Integrations(), a.Store, a.Cfg.Daemon.PublicURL) {
 			a.AddCheck(c)
 		}

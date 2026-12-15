@@ -26,7 +26,7 @@ When several agents work on the same project, they need room to work independent
 | Let agents use a browser | Give a profile a desktop with Google Chrome that the agent drives over MCP. Watch it or take over from the web UI, and run it in a Kata microVM. |
 | Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
-Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. [Integration packs](docs/integrations.md) let you add more using YAML manifests.
+Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. GitHub actions can act as a [GitHub App](docs/integrations.md#github-app) that `icaro integration github-app create` sets up for you, with per-repository tokens instead of your personal one. [Integration packs](docs/integrations.md) let you add more using YAML manifests.
 
 ## See Ícaro in action
 

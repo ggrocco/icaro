@@ -42,6 +42,9 @@ type Options struct {
 	Schedules Schedules
 	// PublicURL, when set, makes webhook token views carry a full URL.
 	PublicURL string
+	// GitHubApps runs GitHub App setup and status (ADR 0041); nil when
+	// the daemon has no secret store.
+	GitHubApps GitHubApps
 }
 
 // Service serves the integrations.

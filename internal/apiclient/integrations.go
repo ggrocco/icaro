@@ -146,3 +146,30 @@ func (c *Client) Schedules(ctx context.Context) ([]Schedule, error) {
 	}
 	return out.Schedules, c.Do(ctx, http.MethodGet, "/api/v1/schedules", nil, &out)
 }
+
+// GitHubAppStatus returns an integration's GitHub App status.
+func (c *Client) GitHubAppStatus(ctx context.Context, integ string) (*GitHubAppStatus, error) {
+	var out GitHubAppStatus
+	return &out, c.Do(ctx, http.MethodGet, "/api/v1/integrations/"+url.PathEscape(integ)+"/github-app", nil, &out)
+}
+
+// BeginGitHubApp starts the GitHub App Manifest flow; the user opens the
+// flow's StartURL.
+func (c *Client) BeginGitHubApp(ctx context.Context, integ, org, name string) (*GitHubAppFlow, error) {
+	var out GitHubAppFlow
+	in := GitHubAppBegin{Integration: integ, Org: org, Name: name}
+	return &out, c.Do(ctx, http.MethodPost, "/api/v1/integrations/"+url.PathEscape(integ)+"/github-app", in, &out)
+}
+
+// GitHubAppFlow returns a setup flow by id.
+func (c *Client) GitHubAppFlow(ctx context.Context, id string) (*GitHubAppFlow, error) {
+	var out GitHubAppFlow
+	return &out, c.Do(ctx, http.MethodGet, "/api/v1/github-app/flows/"+url.PathEscape(id), nil, &out)
+}
+
+// UseGitHubApp stores an App made by hand, after GitHub accepts its key.
+func (c *Client) UseGitHubApp(ctx context.Context, integ, appID, privateKey string) (*GitHubAppInfo, error) {
+	var out GitHubAppInfo
+	in := map[string]string{"app_id": appID, "private_key": privateKey}
+	return &out, c.Do(ctx, http.MethodPut, "/api/v1/integrations/"+url.PathEscape(integ)+"/github-app", in, &out)
+}

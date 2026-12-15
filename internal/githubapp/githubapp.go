@@ -73,6 +73,15 @@ type Provider struct {
 type state struct {
 	tokens   map[string]cachedToken
 	installs map[string]cachedInstall
+	// lastErr is the last failed Token per API host, cleared by the next
+	// success, for `icaro integration status` (redacted).
+	lastErr map[string]TokenError
+}
+
+// TokenError is the last token failure on a host.
+type TokenError struct {
+	Error string    `json:"error"`
+	At    time.Time `json:"at"`
 }
 
 type cachedToken struct {
@@ -109,7 +118,7 @@ func (p *Provider) Name() string { return "github-app" }
 
 // Run owns the cache until ctx ends.
 func (p *Provider) Run(ctx context.Context) error {
-	st := &state{tokens: map[string]cachedToken{}, installs: map[string]cachedInstall{}}
+	st := &state{tokens: map[string]cachedToken{}, installs: map[string]cachedInstall{}, lastErr: map[string]TokenError{}}
 	t := time.NewTicker(p.o.Prune)
 	defer t.Stop()
 	for {
@@ -155,6 +164,28 @@ func (p *Provider) do(ctx context.Context, f func(*state)) error {
 // minted. A trigger's installation id is tried first; if GitHub does not
 // know it for this repository, the installation is looked up instead.
 func (p *Provider) Token(ctx context.Context, r integration.AppTokenRequest) (string, error) {
+	tok, err := p.token(ctx, r)
+	host, at := strings.ToLower(r.Host), p.o.Now()
+	_ = p.do(ctx, func(s *state) {
+		if err != nil {
+			s.lastErr[host] = TokenError{Error: logs.RedactString(err.Error(), nil), At: at}
+		} else {
+			delete(s.lastErr, host)
+		}
+	})
+	return tok, err
+}
+
+// LastError returns the last token failure on host, if the last attempt
+// failed.
+func (p *Provider) LastError(ctx context.Context, host string) (TokenError, bool) {
+	var e TokenError
+	var ok bool
+	_ = p.do(ctx, func(s *state) { e, ok = s.lastErr[strings.ToLower(host)] })
+	return e, ok
+}
+
+func (p *Provider) token(ctx context.Context, r integration.AppTokenRequest) (string, error) {
 	if err := checkRequest(r); err != nil {
 		return "", err
 	}
@@ -353,7 +384,9 @@ func (p *Provider) call(ctx context.Context, r integration.AppTokenRequest, meth
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "icaro")
-	req.Header.Set("Authorization", "Bearer "+bearer)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

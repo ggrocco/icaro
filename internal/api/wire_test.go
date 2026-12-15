@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"icaro/internal/githubapp"
 	"reflect"
 	"slices"
 	"sort"
@@ -43,6 +44,12 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.AssistantStatsGroup{}, assist.StatsGroup{}},
 		{apiclient.Attachment{}, container.Attachment{}},
 		{apiclient.Bot{}, bots.Bot{}},
+		{apiclient.GitHubAppFlow{}, githubapp.Flow{}},
+		{apiclient.GitHubAppInfo{}, githubapp.AppInfo{}},
+		{apiclient.GitHubAppBegin{}, githubapp.BeginRequest{}},
+		{apiclient.GitHubAppStatus{}, githubapp.Status{}},
+		{apiclient.GitHubInstallation{}, githubapp.Installation{}},
+		{apiclient.GitHubTokenError{}, githubapp.TokenError{}},
 		{apiclient.CallStep{}, service.CallStepInfo{}},
 		{apiclient.ChatApproval{}, assist.ApprovalInfo{}},
 		{apiclient.ChatDetail{}, assist.ChatDetail{}},
