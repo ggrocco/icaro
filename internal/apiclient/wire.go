@@ -163,3 +163,10 @@ const (
 
 // VaultKinds are the vault entry kinds, in the order the daemon lists them.
 var VaultKinds = []string{VaultLogin, VaultToken, VaultNote}
+
+// Update install modes (UpdateInstall.Mode).
+const (
+	UpdateModeSelf           = "self"
+	UpdateModePackageManager = "package_manager"
+	UpdateModeUnsupported    = "unsupported"
+)

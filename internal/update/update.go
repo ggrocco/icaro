@@ -46,13 +46,17 @@ const (
 
 // Release locates one version's artifacts: each lives at BaseURL/<name>.
 type Release struct {
-	Version string
-	BaseURL string
+	Version  string
+	BaseURL  string
+	NotesURL string // the release's page, when the source has one
 }
 
 // Source finds releases.
 type Source interface {
 	Latest(ctx context.Context) (Release, error)
+	// LatestPrerelease returns the newest release, prereleases included
+	// (update.channel: prerelease, ADR 0060).
+	LatestPrerelease(ctx context.Context) (Release, error)
 	At(version string) Release
 }
 
@@ -91,10 +95,43 @@ func (g *GitHub) Latest(ctx context.Context) (Release, error) {
 	return g.At(body.TagName), nil
 }
 
+// LatestPrerelease returns the newest of the recent published releases,
+// prereleases included; drafts are skipped.
+func (g *GitHub) LatestPrerelease(ctx context.Context) (Release, error) {
+	var body []struct {
+		TagName string `json:"tag_name"`
+		Draft   bool   `json:"draft"`
+	}
+	data, err := get(ctx, g.HTTP, g.api()+"/repos/"+g.Repo+"/releases?per_page=30", 4<<20)
+	if err != nil {
+		return Release{}, err
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return Release{}, fmt.Errorf("unexpected GitHub releases response")
+	}
+	best := ""
+	for _, r := range body {
+		if r.Draft {
+			continue
+		}
+		if _, ok := parseVersion(r.TagName); ok && (best == "" || Newer(r.TagName, best)) {
+			best = r.TagName
+		}
+	}
+	if best == "" {
+		return Release{}, fmt.Errorf("no published release found for %s", g.Repo)
+	}
+	return g.At(best), nil
+}
+
 // At returns the release for a tag such as v1.2.3.
 func (g *GitHub) At(version string) Release {
 	tag := "v" + strings.TrimPrefix(version, "v")
-	return Release{Version: tag, BaseURL: g.dl() + "/" + g.Repo + "/releases/download/" + tag}
+	return Release{
+		Version:  tag,
+		BaseURL:  g.dl() + "/" + g.Repo + "/releases/download/" + tag,
+		NotesURL: g.dl() + "/" + g.Repo + "/releases/tag/" + tag,
+	}
 }
 
 // Mirror serves releases from a static base URL laid out as
@@ -106,7 +143,22 @@ type Mirror struct {
 
 // Latest reads <base>/latest.
 func (m *Mirror) Latest(ctx context.Context) (Release, error) {
-	data, err := get(ctx, m.HTTP, strings.TrimRight(m.BaseURL, "/")+"/latest", 256)
+	return m.read(ctx, "latest")
+}
+
+// LatestPrerelease reads <base>/latest-prerelease, else <base>/latest
+// when the mirror publishes no prereleases.
+func (m *Mirror) LatestPrerelease(ctx context.Context) (Release, error) {
+	rel, err := m.read(ctx, "latest-prerelease")
+	var se *statusError
+	if errors.As(err, &se) && se.code == http.StatusNotFound {
+		return m.Latest(ctx)
+	}
+	return rel, err
+}
+
+func (m *Mirror) read(ctx context.Context, name string) (Release, error) {
+	data, err := get(ctx, m.HTTP, strings.TrimRight(m.BaseURL, "/")+"/"+name, 256)
 	if err != nil {
 		return Release{}, err
 	}
