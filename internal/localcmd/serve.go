@@ -50,6 +50,7 @@ func newServeCmd(opts *cli.Options) *cobra.Command {
 				return fmt.Errorf("invalid --log-level %q", logLevel)
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+			app.Version = currentVersion()
 			return app.Serve(cmd.Context(), cfg, log)
 		},
 	}

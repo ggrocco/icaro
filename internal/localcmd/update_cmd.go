@@ -1,14 +1,18 @@
 package localcmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"net/http"
+	"io"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"icaro/internal/apiclient"
 	"icaro/internal/cli"
+	"icaro/internal/daemon"
+	"icaro/internal/paths"
 	"icaro/internal/update"
 )
 
@@ -19,7 +23,7 @@ var currentVersion = cli.Version
 
 func newUpdateCmd(opts *cli.Options) *cobra.Command {
 	var check, rollback, yes, noRestart bool
-	var target string
+	var target, skip string
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update icaro to the latest signed release (or --rollback)",
@@ -66,7 +70,27 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 				return restart()
 			}
 
-			hc := &http.Client{Timeout: 5 * time.Minute}
+			if skip != "" {
+				c, err := opts.Client(cmd.Context())
+				if err != nil {
+					return err
+				}
+				st, err := c.SkipUpdate(cmd.Context(), skip)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(out, "the daemon will not offer %s again; a later release will be offered\n", st.Skipped)
+				return nil
+			}
+			// With a daemon running, --check asks it: the answer is the one
+			// every client shows, and the check is recorded there.
+			if check && target == "" {
+				if st, ok := daemonUpdateCheck(cmd.Context(), cfg.Layout()); ok {
+					printDaemonUpdate(out, st)
+					return nil
+				}
+			}
+			hc := update.Client(currentVersion(), 5*time.Minute)
 			u := &update.Updater{Exe: exe, Current: currentVersion(), Source: update.NewSource(cfg.Update.BaseURL, hc), HTTP: hc}
 			plan, err := u.Check(cmd.Context())
 			if target != "" {
@@ -108,5 +132,45 @@ never touched; a running daemon is restarted and re-attaches its sessions.`,
 	cmd.Flags().BoolVar(&yes, "yes", false, "confirm replacing the installed binary")
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false, "do not restart a running daemon")
 	cmd.Flags().StringVar(&target, "version", "", "install this version instead of the latest (e.g. v0.3.0)")
+	cmd.Flags().StringVar(&skip, "skip", "", "tell the daemon not to offer this version again (e.g. v0.3.0)")
+	for _, f := range []string{"check", "rollback", "version", "yes"} {
+		cmd.MarkFlagsMutuallyExclusive("skip", f)
+	}
 	return cmd
+}
+
+// daemonUpdateCheck asks a running daemon to check for a release. It
+// reports false when no daemon answers, and the caller checks directly.
+func daemonUpdateCheck(ctx context.Context, l paths.Layout) (*apiclient.UpdateStatus, bool) {
+	st, err := daemon.Probe(ctx, l)
+	if err != nil || !st.Running || !st.SocketOK {
+		return nil, false
+	}
+	c := apiclient.NewWithHTTP(daemon.SocketBaseURL, "", daemon.HTTPClient(l, time.Minute))
+	us, err := c.CheckUpdate(ctx)
+	if err != nil {
+		// Checks may be off, or the source down: the last answer still
+		// says what the daemon knows.
+		if us, err = c.UpdateStatus(ctx); err != nil || us.LastSuccess.IsZero() {
+			return nil, false
+		}
+	}
+	return us, true
+}
+
+func printDaemonUpdate(w io.Writer, st *apiclient.UpdateStatus) {
+	switch {
+	case st.Available:
+		fmt.Fprintf(w, "update available: %s -> %s\n", st.Current, st.Latest)
+		if st.Install.Mode == apiclient.UpdateModePackageManager {
+			fmt.Fprintf(w, "installed by a package manager: run %s\n", st.Install.Command)
+		}
+	case st.Latest != "" && (st.Latest == st.Skipped || st.Latest == st.Failed):
+		fmt.Fprintf(w, "icaro %s: %s is not offered (skipped or rolled back); icaro update --version %s --yes installs it\n", st.Current, st.Latest, st.Latest)
+	default:
+		fmt.Fprintf(w, "icaro %s is up to date (latest %s)\n", st.Current, st.Latest)
+	}
+	if st.LastError != "" {
+		fmt.Fprintf(w, "the last check failed: %s\n", st.LastError)
+	}
 }

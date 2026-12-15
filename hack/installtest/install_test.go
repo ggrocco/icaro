@@ -114,6 +114,13 @@ func TestInstallVerifiesAndInstalls(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(got)) != "v0.4.0" {
 		t.Fatalf("installed binary: %q %v", got, err)
 	}
+	// The marker tells the daemon the binary is its own to update.
+	if d := update.DetectInstall(filepath.Join(bin, "icaro"), runtime.GOOS, update.OSProbe); d.Mode != update.ModeSelf {
+		t.Fatalf("install mode: %+v", d)
+	}
+	if _, err := os.Stat(filepath.Join(bin, update.MarkerFile)); err != nil {
+		t.Fatalf("no install marker: %v", err)
+	}
 }
 
 func TestInstallBlocksTamperedArchive(t *testing.T) {

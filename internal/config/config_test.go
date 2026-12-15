@@ -454,3 +454,50 @@ func TestCallBrakesConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUpdateConfig(t *testing.T) {
+	t.Setenv("ICARO_HOME", t.TempDir())
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := cfg.Update
+	if !u.Check || u.Auto != UpdateNotify || u.Channel != "stable" || u.CheckInterval != 24*time.Hour || u.MaxDefer != 72*time.Hour || u.Window != "" {
+		t.Fatalf("defaults: %+v", u)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !u.Checks() {
+		t.Fatal("checks are on by default")
+	}
+	u.Auto = UpdateOff
+	if u.Checks() {
+		t.Fatal("auto: off makes no check")
+	}
+
+	cfg.Update = UpdateConfig{Auto: "always", Channel: "beta", CheckInterval: time.Minute, Window: "late"}
+	err = cfg.Validate()
+	for _, want := range []string{
+		`update.auto must be off, notify or install, got "always"`, `update.channel must be stable or prerelease, got "beta"`,
+		"update.check_interval must be at least 1h0m0s", "update.max_defer must be > 0", `update.window: "late" is not HH:MM-HH:MM`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in %v", want, err)
+		}
+	}
+}
+
+func TestParseWindow(t *testing.T) {
+	for w, want := range map[string][2]int{"02:00-05:30": {120, 330}, "22:00-04:00": {1320, 240}, " 9:05 - 10:00 ": {545, 600}} {
+		s, e, err := ParseWindow(w)
+		if err != nil || s != want[0] || e != want[1] {
+			t.Fatalf("%q: %d %d %v", w, s, e, err)
+		}
+	}
+	for _, w := range []string{"02:00", "25:00-03:00", "02:00-xx", "03:00-03:00"} {
+		if _, _, err := ParseWindow(w); err == nil {
+			t.Fatalf("%q must be refused", w)
+		}
+	}
+}
