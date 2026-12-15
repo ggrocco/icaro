@@ -1,6 +1,6 @@
 # ADR 0021 — Signed releases, staged updates, rollback
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [ADR 0060](0060-automatic-updates.md): before an automatic install, the daemon writes a database snapshot under `~/.icaro/backups/`, the only thing an update writes under the state root. Each release also publishes a `release.json`, listed in the signed `checksums.txt`.
 
 ## Context
 

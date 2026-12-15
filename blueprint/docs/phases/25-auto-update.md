@@ -1,15 +1,16 @@
 # Phase 25 — Automatic updates
 
-**Objective:** every client tells the user when a newer signed release exists, and a daemon set to `update.auto: install` installs it by itself at a quiet moment, rolling back on its own if the new binary does not come up. Proposed in [ADR 0060](../adr/0060-automatic-updates.md), building on the update path of [Phase 8](08-distribution.md) and [ADR 0021](../adr/0021-release-signing-and-updates.md).
+**Objective:** every client tells the user when a newer signed release exists, and a daemon set to `update.auto: install` installs it by itself at a quiet moment, rolling back on its own if the new binary does not come up. As decided in [ADR 0060](../adr/0060-automatic-updates.md), building on the update path of [Phase 8](08-distribution.md) and [ADR 0021](../adr/0021-release-signing-and-updates.md).
 
 **Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs:
 
 - [Phase 8](08-distribution.md) done;
-- ADR 0060 **accepted**, with its open questions settled. A change to any of them is made in the ADR first, then here.
+- ADR 0060 accepted. A change to its settled questions is made in the ADR first, then here.
 
 ## Deliverables
 
-- [ ] **Config.** New fields under `update`:
+- [ ] **Release pipeline.** GoReleaser publishes `release.json` (`version`, `requires_manual`), listed in `checksums.txt`. `hack/sign` and `install.sh` are unchanged.
+- [x] **Config.** New fields under `update`:
   - `check` (default `true`);
   - `auto` (`off`, `notify` (default), `install`);
   - `channel` (`stable` (default), `prerelease`);
@@ -18,20 +19,20 @@
   - `max_defer` (default `72h`).
 
   Each field is validated with a structured error, and the client settings are unchanged.
-- [ ] **Store** (both dialects): an `update_state` table with one row. It holds:
+- [x] **Store** (both dialects): an `update_state` table with one row. It holds:
   - the current, latest and skipped versions, and the failed version;
   - `checked_at` and the last error;
   - the pending install: version, staged path, snapshot path, and handoff state.
 
   Writes use compare-and-set on the handoff state.
-- [ ] **Checker** in `internal/update`, run by an `updater` component wired in `internal/app`:
+- [x] **Checker** in `internal/update`, run by an `updater` component wired in `internal/app`:
   - first check 2 minutes after start, then on the interval with jitter;
   - `User-Agent: icaro/<version> (<os>/<arch>)` and no other identifying data;
   - channel filtering, plus the skipped and failed versions;
   - failures retried silently at the next interval.
 
   The clock and HTTP are faked in its unit tests.
-- [ ] **Install mode detection.** Each install is one of `self`, `package_manager` (Homebrew, deb, rpm, each with the command to run) or `unsupported` (binary not writable, Windows). `install.sh` writes the `.icaro-install` marker.
+- [x] **Install mode detection.** Each install is one of `self`, `package_manager` (Homebrew, deb, rpm, each with the command to run) or `unsupported` (binary not writable, Windows). `install.sh` writes the `.icaro-install` marker.
 - [ ] **Quiet moments.** One predicate over the session, assist, bot, terminal, takeover and run managers, asked over their channels with no new locks. It answers whether work is in flight and names what blocks. It covers:
   - in-flight assistant, agent-step and bot turns;
   - attached terminals;
@@ -44,13 +45,15 @@
   - the swap;
   - handoff.
 
-  A release with `requires_manual` is only notified.
+  A release whose signed `release.json` has `requires_manual: true` is only notified; a release without `release.json` counts as `false`.
 - [ ] **Handoff watcher.** A hidden `icaro update --watch-handoff` runs from `icaro.prev`. It starts the new daemon, through the service manager when one supervises it, and waits up to 60 seconds for the lock and a health response with the new version. Otherwise it rolls back: the binary, the snapshot when migrations ran, a restart on the old binary, and the version recorded as failed. `icaro update --yes` uses the same watcher.
 - [ ] **API** in a new `updatesvc` area package, with types mirrored in `internal/apiclient` (`TestWireMatchesDomain`):
   - `GET /api/v1/update` (`read`);
   - `POST /api/v1/update/check`, `/install`, `/skip` (`admin`);
   - an `update` SSE event.
-- [ ] **CLI.**
+
+  *Built except `POST /api/v1/update/install`, which comes with the background install. The event is served at `GET /api/v1/update/events`.*
+- [x] **CLI.**
   - `icaro update --check` reads the daemon's state when a daemon runs.
   - `icaro update --skip <version>`.
   - A once-a-day stderr hint on a TTY, never with `--json` or `--quiet`.
@@ -68,6 +71,8 @@
   | Last successful check older than 7 days while checks are on | warning |
   | Staged install waiting longer than `max_defer` | warning |
   | Last automatic install rolled back | warning |
+
+  *The first two are built; the other two come with the background install.*
 
 - [ ] **Docs.** `docs/upgrading.md` covers the policy, quiet moments, snapshots and rollback; also update `docs/desktop.md`, `docs/ui.md` and `README.md`. Refresh the screenshots that show the banner.
 
