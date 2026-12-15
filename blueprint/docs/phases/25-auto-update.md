@@ -1,14 +1,15 @@
 # Phase 25 — Automatic updates
 
-**Objective:** every client tells the user when a newer signed release exists, and a daemon set to `update.auto: install` installs it by itself at a quiet moment, rolling back on its own if the new binary does not come up. Proposed in [ADR 0060](../adr/0060-automatic-updates.md), building on the update path of [Phase 8](08-distribution.md) and [ADR 0021](../adr/0021-release-signing-and-updates.md).
+**Objective:** every client tells the user when a newer signed release exists, and a daemon set to `update.auto: install` installs it by itself at a quiet moment, rolling back on its own if the new binary does not come up. As decided in [ADR 0060](../adr/0060-automatic-updates.md), building on the update path of [Phase 8](08-distribution.md) and [ADR 0021](../adr/0021-release-signing-and-updates.md).
 
 **Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs:
 
 - [Phase 8](08-distribution.md) done;
-- ADR 0060 **accepted**, with its open questions settled. A change to any of them is made in the ADR first, then here.
+- ADR 0060 accepted. A change to its settled questions is made in the ADR first, then here.
 
 ## Deliverables
 
+- [ ] **Release pipeline.** GoReleaser publishes `release.json` (`version`, `requires_manual`), listed in `checksums.txt`. `hack/sign` and `install.sh` are unchanged.
 - [ ] **Config.** New fields under `update`:
   - `check` (default `true`);
   - `auto` (`off`, `notify` (default), `install`);
@@ -44,7 +45,7 @@
   - the swap;
   - handoff.
 
-  A release with `requires_manual` is only notified.
+  A release whose signed `release.json` has `requires_manual: true` is only notified; a release without `release.json` counts as `false`.
 - [ ] **Handoff watcher.** A hidden `icaro update --watch-handoff` runs from `icaro.prev`. It starts the new daemon, through the service manager when one supervises it, and waits up to 60 seconds for the lock and a health response with the new version. Otherwise it rolls back: the binary, the snapshot when migrations ran, a restart on the old binary, and the version recorded as failed. `icaro update --yes` uses the same watcher.
 - [ ] **API** in a new `updatesvc` area package, with types mirrored in `internal/apiclient` (`TestWireMatchesDomain`):
   - `GET /api/v1/update` (`read`);

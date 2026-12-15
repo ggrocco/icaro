@@ -1,6 +1,6 @@
 # ADR 0060 — Automatic updates
 
-**Status:** Proposed. Builds on [ADR 0021](0021-release-signing-and-updates.md) (signed releases, staged swap, rollback) and [ADR 0006](0006-session-persistence-recovery.md) (re-attach after a restart). Would amend ADR 0021 in one place: before an automatic install, the daemon writes a database snapshot under `~/.icaro/backups/`, so an update is no longer guaranteed to write nothing under the state root. Built in [Phase 25](../phases/25-auto-update.md).
+**Status:** Accepted. The open questions are settled below. Builds on [ADR 0021](0021-release-signing-and-updates.md) (signed releases, staged swap, rollback) and [ADR 0006](0006-session-persistence-recovery.md) (re-attach after a restart). Amends ADR 0021 in one place: before an automatic install, the daemon writes a database snapshot under `~/.icaro/backups/`, so an update is no longer guaranteed to write nothing under the state root. Built in [Phase 25](../phases/25-auto-update.md).
 
 ## Context
 
@@ -115,11 +115,11 @@ A person's `icaro update --yes` goes through the same watcher, so a failed manua
 - The signing key stays the only trust root. A compromised download host or mirror can withhold an update but cannot ship one. A compromised GitHub API can make the daemon *believe* a version exists. It then fails signature verification and is never staged.
 - One request a day to GitHub reveals that an Ícaro install exists at the requesting IP, with its version and platform. `update.check: false` removes it.
 - An automatic install restarts the daemon. It waits for a quiet moment, so no interactive turn is cut, but SSE streams and UI sessions reconnect.
-- Rolling back across a schema migration is automatic on SQLite. On Postgres it needs the operator's own backup, as today. An install whose migration is not backward compatible is flagged in its release notes, and `install` mode treats such a release as `notify`. Release metadata carries `requires_manual: true`, signed inside `checksums.txt`.
+- Rolling back across a schema migration is automatic on SQLite. On Postgres it needs the operator's own backup, as today. An install whose migration is not backward compatible is flagged in its release notes, and `install` mode treats such a release as `notify`. Its `release.json` carries `requires_manual: true`, signed through `checksums.txt`.
 - ADR 0021's guarantee that updates never write under the state root narrows: an update writes only the snapshot under `~/.icaro/backups/`. It still never changes the config, the live database, homes or worktrees.
 
-## Open questions
+## Settled questions
 
-- Should the default be `install` rather than `notify` once the handoff watcher has shipped one release without a failed rollback?
-- Should `requires_manual` be a field in `checksums.txt`, or a separate signed `release.json` listed in it?
-- Where should the desktop app get its own updates: a Wails updater, or the same signed manifest?
+- **Default policy.** `notify` stays the default, also after the handoff watcher has proven itself. A daemon installs by itself only when the user sets `update.auto: install`.
+- **Where `requires_manual` lives.** In a `release.json` published with each release and listed in `checksums.txt`, so the ed25519 signature covers it. `checksums.txt` keeps the plain `sha256sum` format that `install.sh` and other tools read. `release.json` holds `version` and `requires_manual`. It may hold more fields later, and readers ignore fields they do not know. A release without it is treated as `requires_manual: false`.
+- **Desktop app updates.** Out of scope. The app shows the daemon's notice and can ask the daemon to install, but the app itself is still updated by hand ([ADR 0027](0027-desktop-app.md)). An updater for the app is listed under [deferred designs](../02-decisions-risks.md#deferred-designs).
