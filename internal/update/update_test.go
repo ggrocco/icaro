@@ -279,3 +279,49 @@ func TestKeysAndChecksums(t *testing.T) {
 		t.Fatal("archive without binary")
 	}
 }
+
+func TestPrereleaseSources(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			_, _ = w.Write([]byte(`[{"tag_name":"v1.3.0-rc.1","draft":true},{"tag_name":"v1.2.0-rc.2"},{"tag_name":"nightly"},{"tag_name":"v1.1.0"}]`))
+		case "/repos/e/r/releases":
+			_, _ = w.Write([]byte(`[{"tag_name":"v1.3.0-rc.1","draft":true}]`))
+		case "/repos/b/r/releases":
+			_, _ = w.Write([]byte(`{`))
+		case "/m1/latest-prerelease":
+			_, _ = w.Write([]byte("v2.0.0-beta.1\n"))
+		case "/m1/latest", "/m2/latest":
+			_, _ = w.Write([]byte("v1.9.0\n"))
+		case "/m3/latest-prerelease":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	g := &GitHub{Repo: "o/r", APIURL: srv.URL, DownloadURL: "https://dl"}
+	rel, err := g.LatestPrerelease(ctx)
+	if err != nil || rel.Version != "v1.2.0-rc.2" || rel.NotesURL != "https://dl/o/r/releases/tag/v1.2.0-rc.2" {
+		t.Fatalf("github prerelease: %+v %v", rel, err)
+	}
+	if _, err := (&GitHub{Repo: "e/r", APIURL: srv.URL}).LatestPrerelease(ctx); err == nil {
+		t.Fatal("only drafts: no release")
+	}
+	if _, err := (&GitHub{Repo: "b/r", APIURL: srv.URL}).LatestPrerelease(ctx); err == nil {
+		t.Fatal("bad json")
+	}
+	if _, err := (&GitHub{Repo: "x/r", APIURL: srv.URL}).LatestPrerelease(ctx); err == nil {
+		t.Fatal("404")
+	}
+	if rel, err := (&Mirror{BaseURL: srv.URL + "/m1"}).LatestPrerelease(ctx); err != nil || rel.Version != "v2.0.0-beta.1" {
+		t.Fatalf("mirror prerelease: %+v %v", rel, err)
+	}
+	if rel, err := (&Mirror{BaseURL: srv.URL + "/m2"}).LatestPrerelease(ctx); err != nil || rel.Version != "v1.9.0" {
+		t.Fatalf("mirror without prereleases falls back to latest: %+v %v", rel, err)
+	}
+	if _, err := (&Mirror{BaseURL: srv.URL + "/m3"}).LatestPrerelease(ctx); err == nil {
+		t.Fatal("a server error is not a missing file")
+	}
+}

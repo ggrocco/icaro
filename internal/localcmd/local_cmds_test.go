@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"icaro/internal/apiclient"
 	"icaro/internal/app"
 	"icaro/internal/cli"
 	"icaro/internal/daemon"
@@ -438,5 +439,63 @@ func TestTurnHeader(t *testing.T) {
 	turnHeader(h)
 	if _, ok := h[mcp.HeaderTurn]; ok {
 		t.Fatalf("a malformed turn was sent: %v", h)
+	}
+}
+
+func TestUpdateCommandThroughDaemon(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			_, _ = w.Write([]byte("v9.9.9\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	t.Setenv("ICARO_UPDATE__BASE_URL", srv.URL)
+	oldApp, oldCLI := app.Version, currentVersion
+	app.Version, currentVersion = "v1.0.0", func() string { return "v1.0.0" }
+	t.Cleanup(func() { app.Version, currentVersion = oldApp, oldCLI })
+	startDaemon(t)
+
+	wantCLI(t, []string{"update", "--check"}, "update available: v1.0.0 -> v9.9.9")
+	wantCLI(t, []string{"update", "--skip", "v9.9.9"}, "will not offer v9.9.9 again")
+	wantCLI(t, []string{"update", "--check"}, "v9.9.9 is not offered (skipped or rolled back)")
+	failCLI(t, "not a release version", "update", "--skip", "soon")
+	failCLI(t, "none of the others can be", "update", "--skip", "v1", "--check")
+}
+
+func TestUpdateCheckFallsBackWithChecksOff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("v9.9.9\n"))
+	}))
+	defer srv.Close()
+	t.Setenv("ICARO_UPDATE__BASE_URL", srv.URL)
+	t.Setenv("ICARO_UPDATE__CHECK", "false")
+	old := currentVersion
+	currentVersion = func() string { return "v1.0.0" }
+	t.Cleanup(func() { currentVersion = old })
+	startDaemon(t)
+	// The daemon has no answer to give, so the command asks the source.
+	wantCLI(t, []string{"update", "--check"}, "update available: v1.0.0 -> v9.9.9")
+}
+
+func TestPrintDaemonUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		st   apiclient.UpdateStatus
+		want []string
+	}{
+		{apiclient.UpdateStatus{Current: "v1", Latest: "v2", Available: true,
+			Install: apiclient.UpdateInstall{Mode: apiclient.UpdateModePackageManager, Command: "brew upgrade --cask icaro"}},
+			[]string{"v1 -> v2", "run brew upgrade --cask icaro"}},
+		{apiclient.UpdateStatus{Current: "v2", Latest: "v2", LastError: "offline"}, []string{"v2 is up to date", "the last check failed: offline"}},
+		{apiclient.UpdateStatus{Current: "v1", Latest: "v2", Failed: "v2"}, []string{"v2 is not offered"}},
+	} {
+		var b strings.Builder
+		printDaemonUpdate(&b, &tc.st)
+		for _, w := range tc.want {
+			if !strings.Contains(b.String(), w) {
+				t.Errorf("%+v: %q lacks %q", tc.st, b.String(), w)
+			}
+		}
 	}
 }

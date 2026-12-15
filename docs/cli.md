@@ -1446,6 +1446,7 @@ icaro update [flags]
       --check            only report whether an update is available
       --no-restart       do not restart a running daemon
       --rollback         restore the binary kept by the last update
+      --skip string      tell the daemon not to offer this version again (e.g. v0.3.0)
       --version string   install this version instead of the latest (e.g. v0.3.0)
       --yes              confirm replacing the installed binary
 ```

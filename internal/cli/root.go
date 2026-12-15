@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -32,6 +33,8 @@ func Version() string { return version }
 type Options struct {
 	configPath string
 	home       string
+	// used is the client a command reached the daemon with, if any.
+	used *apiclient.Client
 }
 
 // Command adds a command defined outside this package to the tree: under
@@ -127,6 +130,7 @@ func newRootCmd(extra ...Command) *cobra.Command {
 		parentCmd(root, c.Parent).AddCommand(cmd)
 	}
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error { return requireHost(cmd) }
+	root.PersistentPostRun = func(cmd *cobra.Command, _ []string) { updateHint(cmd, opts, time.Now()) }
 	return root
 }
 
@@ -196,7 +200,8 @@ func (o *Options) Client(ctx context.Context) (*apiclient.Client, error) {
 		return nil, err
 	}
 	if cfg.Remote() {
-		return apiclient.New(cfg.Daemon.URL, cfg.Daemon.Token), nil
+		o.used = apiclient.New(cfg.Daemon.URL, cfg.Daemon.Token)
+		return o.used, nil
 	}
 	if !daemonSupported() {
 		return nil, errors.New(errClientOnly + "set daemon.url and daemon.token (ICARO_DAEMON__URL, ICARO_DAEMON__TOKEN)")
@@ -205,7 +210,8 @@ func (o *Options) Client(ctx context.Context) (*apiclient.Client, error) {
 	if err := daemon.EnsureRunning(ctx, l, o.DaemonArgs()); err != nil {
 		return nil, fmt.Errorf("reach daemon: %w", err)
 	}
-	return apiclient.NewWithHTTP(daemon.SocketBaseURL, "", daemon.HTTPClient(l, 0)), nil
+	o.used = apiclient.NewWithHTTP(daemon.SocketBaseURL, "", daemon.HTTPClient(l, 0))
+	return o.used, nil
 }
 
 func newVersionCmd() *cobra.Command {
