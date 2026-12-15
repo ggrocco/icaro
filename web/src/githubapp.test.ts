@@ -58,7 +58,14 @@ describe("waitFlow", () => {
   });
   it("stops when asked", async () => {
     expect(await waitFlow("f1", () => Promise.resolve(flow("pending")), now, () => true)).toBeUndefined();
+    // Stopped while it slept: it does not fetch again.
     let n = 0;
-    expect(await waitFlow("f1", () => Promise.resolve(flow("pending")), now, () => n++ > 0)).toBeUndefined();
+    let fetched = 0;
+    const get = () => {
+      fetched++;
+      return Promise.resolve(flow("pending"));
+    };
+    expect(await waitFlow("f1", get, now, () => n++ > 0)).toBeUndefined();
+    expect(fetched).toBe(0);
   });
 });
