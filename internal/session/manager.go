@@ -149,7 +149,7 @@ func (m *Manager) SetComputerHook(h ComputerHook) { m.o.Computers = h }
 // computer stopped, or with removed that it is gone. A failure is logged:
 // the computer stops when idle, and Reconcile settles it at the next start.
 func (m *Manager) computerEnded(ctx context.Context, row *store.SessionRow, removed bool) {
-	if m.o.Computers == nil || (row.Kind != KindAgent && row.Kind != KindStep) || m.o.Config.Profiles[row.Profile].Computer == "" {
+	if m.o.Computers == nil || (row.Kind != KindAgent && row.Kind != KindStep) || m.o.Config.SessionComputer(row.Profile) == "" {
 		return
 	}
 	var err error
@@ -544,13 +544,18 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		if err != nil {
 			return "", err
 		}
-		if prof.HasDesktop() && row.Kind != KindAssist && row.Kind != KindBot {
-			if preamble != "" {
-				preamble += "\n\n"
-			}
-			preamble += creds.BrowserPreamble
-			if err := agent.ConfigureBrowser(files); err != nil {
+		if row.Kind == KindAgent || row.Kind == KindStep {
+			// A desktop is a computer, driven with the browser tools on
+			// the session's MCP server (ADR 0053, settled question 3); a
+			// layer from before keeps no browser server of its own.
+			if err := agent.DropLegacyBrowser(files); err != nil {
 				return "", fmt.Errorf("configure %s: %w", agent.Name, err)
+			}
+			if (relay || withMCP) && cfg.SessionComputer(row.Profile) != "" {
+				if preamble != "" {
+					preamble += "\n\n"
+				}
+				preamble += creds.ComputerPreamble
 			}
 		}
 		var mcpCommand []string
@@ -581,7 +586,7 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 			Workspace: workspace, GitDir: gitDir, Home: home, IcaroDir: icaroDir,
 			Extra:   extra,
 			Limits:  sandbox.Limits{MemoryBytes: cfg.Limits.MemoryMB << 20, NanoCPUs: int64(cfg.Limits.CPUs * 1e9), Pids: cfg.Limits.Pids, NoFile: cfg.Limits.NoFile},
-			Runtime: prof.Runtime, Egress: att, Desktop: desktopOf(prof),
+			Runtime: prof.Runtime, Egress: att,
 		}.Build()
 		id, err := m.o.Engine.CreateContainerOn(ctx, spec, ns)
 		if err != nil {
@@ -1273,12 +1278,4 @@ func (r *registry) takeIf(id string, s *memServer) bool {
 		}
 	})
 	return ok
-}
-
-// desktopOf is the container desktop of a profile, nil without one.
-func desktopOf(p config.ProfileConfig) *container.Desktop {
-	if !p.HasDesktop() {
-		return nil
-	}
-	return &container.Desktop{Resolution: p.DesktopResolution(), ShmBytes: p.DesktopShmBytes()}
 }

@@ -411,55 +411,6 @@ func TestViewersHandoff(t *testing.T) {
 	}
 }
 
-func TestViewersSessionDesktop(t *testing.T) {
-	ve := newViewersEnv(t, time.Minute)
-	ctx := context.Background()
-	s := SessionScreen("s_1")
-	if s.Key != "session:s_1" || s.Computer != "" || s.Session != "s_1" {
-		t.Fatalf("screen %+v", s)
-	}
-	w1 := ve.attach(s, anaView, "ana")
-	w2 := ve.attach(s, beaView, "bea")
-	if _, err := ve.v.Current(ctx, s); !errors.Is(err, ErrNoLease) {
-		t.Fatalf("current: %v", err)
-	}
-	if _, err := ve.v.Return(ctx, s, "ana"); !errors.Is(err, ErrNoLease) {
-		t.Fatalf("return: %v", err)
-	}
-	got, err := ve.v.Take(ctx, s, anaView, "ana")
-	if err != nil || got.Status != TakeoverActive || got.Actor != "ana" || got.ID != "" || !w1.Controls() {
-		t.Fatalf("take %+v %v", got, err)
-	}
-	if cur, err := ve.v.Current(ctx, s); err != nil || cur.Actor != "ana" || cur.Status != TakeoverActive {
-		t.Fatalf("current %+v %v", cur, err)
-	}
-	if _, err := ve.v.Take(ctx, s, beaView, "bea"); !errors.Is(err, ErrLeaseHeld) {
-		t.Fatalf("a second person: %v", err)
-	}
-	// No bot waits on a session desktop: cancelling hands it back.
-	if got, err := ve.v.Cancel(ctx, s, "ana"); err != nil || got.Status != TakeoverEnded || got.Outcome != TakeoverReturned || got.EndedAt == nil || w1.Controls() {
-		t.Fatalf("cancel %+v %v", got, err)
-	}
-	if _, err := ve.v.Take(ctx, s, beaView, "bea"); err != nil {
-		t.Fatal(err)
-	}
-	ve.clk.advance(2 * time.Minute)
-	eventually(t, "the lease to expire", func() bool { return !w2.Controls() })
-	if _, err := ve.v.Take(ctx, s, beaView, "bea"); err != nil {
-		t.Fatal(err)
-	}
-	w2.Close(ctx)
-	events, _, inv := ve.log.take()
-	if !slices.Equal(ends(events), []string{"ana returned: returned by ana", "bea expired: no input for 1m0s", "bea cancelled: the viewer disconnected"}) ||
-		events[0].Screen != s || len(inv) != 0 {
-		t.Fatalf("audit %+v invalidated %v", events, inv)
-	}
-	w1.Close(ctx)
-	if id := ve.holder(s); id != "" {
-		t.Fatalf("holder %q", id)
-	}
-}
-
 func TestViewersRestartAndShutdown(t *testing.T) {
 	e := newEnv(t, 4)
 	e.run()

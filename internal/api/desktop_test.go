@@ -26,15 +26,10 @@ import (
 	"icaro/internal/vault"
 )
 
+// fakeDesktops knows session s1, a desktop profile's, and streams its
+// computer's screen.
 type fakeDesktops struct {
 	stream func(ctx context.Context, in io.Reader, out io.Writer) error
-}
-
-func (f *fakeDesktops) Desktop(_ context.Context, id string) (*session.DesktopTarget, error) {
-	if id != "s1" {
-		return nil, session.ErrNotFound
-	}
-	return &session.DesktopTarget{SessionID: "s1", Profile: "browser"}, nil
 }
 
 func (f *fakeDesktops) Get(_ context.Context, id string) (*session.Session, error) {
@@ -42,10 +37,6 @@ func (f *fakeDesktops) Get(_ context.Context, id string) (*session.Session, erro
 		return nil, session.ErrNotFound
 	}
 	return &session.Session{ID: "s1", Profile: "browser"}, nil
-}
-
-func (f *fakeDesktops) DesktopStream(ctx context.Context, _ string, in io.Reader, out io.Writer) error {
-	return f.stream(ctx, in, out)
 }
 
 // deskBots finds the fixture's one bot.
@@ -58,15 +49,18 @@ func (b deskBots) Get(_ context.Context, ref string) (*bots.Bot, error) {
 	return nil, bots.ErrNotFound
 }
 
-// deskComputers keeps computer rows in the store and streams like the
-// session desktops.
+// deskComputers keeps computer rows in the store and streams through the
+// fixture's desktop.
 type deskComputers struct {
 	st   *store.Store
 	desk *fakeDesktops
 }
 
-// HasComputer: the sessions here keep their own desktops.
-func (c *deskComputers) HasComputer(context.Context, computer.Owner) bool { return false }
+// HasComputer: session s1's desktop is its computer (ADR 0053, settled
+// question 3).
+func (c *deskComputers) HasComputer(_ context.Context, o computer.Owner) bool {
+	return o.Kind == store.ComputerOwnerSession && o.ID == "s1"
+}
 
 func (c *deskComputers) Get(ctx context.Context, o computer.Owner) (*computer.Computer, error) {
 	row, err := c.st.GetComputerByOwner(ctx, o.Kind, o.ID)
@@ -130,7 +124,7 @@ func newDesktopFixture(t *testing.T, audit desktopsvc.Audit) *desktopFixture {
 	go func() { _ = hub.Run(runCtx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	for {
-		if _, err := hub.Holder(ctx, computer.SessionScreen("x")); err == nil {
+		if _, err := hub.Holder(ctx, computer.ComputerScreen(&computer.Computer{ID: "x"})); err == nil {
 			break
 		}
 		time.Sleep(time.Millisecond)

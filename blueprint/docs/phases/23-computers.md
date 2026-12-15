@@ -98,16 +98,18 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
   - One automatic private entry in the computer's proxy, for the session's own preview.
 
   *(`profiles.<name>.computer` gives agent sessions and agent steps a computer under `~/.icaro/computers/<session id>`, stopped with the session and removed with it. The preview entry is a route in the proxy to the preview's service, kept on the computer's record (ADR 0053, settled question 6). The session's desktop page shows the computer, and its Take control is the computer's lease.)*
-- [ ] **Session desktops on computers** (ADR 0053, settled question 3).
+- [x] **Session desktops on computers** (ADR 0053, settled question 3).
   - A profile's `desktop` facet gives the session a computer; the agent container runs the profile's ordinary image, with no Chrome, CDP endpoint or Playwright MCP.
   - The session desktop page and its viewer show the computer.
   - A profile that still names `images/agent-browser` works for one release, with a doctor warning.
+
+  *(A desktop profile that names no computer profile implies `desktop:<profile>`, with the profile's egress list and runtime at the desktop's screen (ADR 0053, settled question 7). The agent's container is ordinary, the `browser` MCP server ADR 0050 wrote is removed from old layers, the preamble names the browser tools and `browser_tabs` gives the preview's address. The daemon's only desktop path is a computer, so the in-memory session lease goes. `icaro doctor`'s "desktop images" check warns about profiles that name the agent-browser image.)*
 - [ ] **UI.** The computer panel on the Bots page (tabs, viewer, Take control, the browser log), takeover cards in the conversation, and desktop-app notifications for handoffs.
 - [ ] **Doctor checks:**
   - a computer profile on runc where Kata or runsc would work;
   - a computer image digest that is not verifiable;
   - a computer profile with `*` egress, reported as information;
-  - a profile that still names the agent-browser image for its desktop.
+  - a profile that still names the agent-browser image for its desktop. *(Done with session desktops on computers: "desktop images".)*
 - [ ] **Docs.**
   - `docs/computers.md`, with links from `docs/browser.md`.
   - [Architecture §11](../01-architecture.md#11-bots-and-computers).
@@ -126,7 +128,7 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
 - [ ] Killing the computer mid-click marks the tab `fenced` and the action `uncertain`. After a restart, the tab is not reopened automatically.
 - [x] A bot's `browser_handoff` ends its delivery as `waiting`. While a person holds the lease, every agent tool on the computer is refused. Returning queues the resume delivery, and the bot continues from a fresh snapshot. *(`TestBrowserHandoff`, `TestInboxHandoff` and `TestViewersHandoff`: the resumed turn reads the fixed text, and the references from before fail as stale.)*
 - [x] A viewer without the lease sends key and pointer events that never reach x11vnc. This is checked against a recording x11vnc stand-in, for computers and for session desktops. A second person cannot take an active lease. *(`TestDesktopStandIn` in `internal/api`; the real x11vnc answers through the relay in `TestComputerLifecycleDocker`.)*
-- [ ] A coding session's computer reaches its own preview and no other session's. A desktop profile's session has no browser, CDP endpoint or Playwright MCP in its agent container, and its agent completes a check of its preview with the browser tools. *(The first sentence: `TestSessionComputerPreviewDocker` opens the session's preview by its address and is refused another preview's address, its service's name and the session's own service name. The rest comes with session desktops on computers.)*
+- [x] A coding session's computer reaches its own preview and no other session's. A desktop profile's session has no browser, CDP endpoint or Playwright MCP in its agent container, and its agent completes a check of its preview with the browser tools. *(`TestSessionComputerPreviewDocker` gives a desktop profile's session its computer: through the session's MCP server, `browser_tabs` gives the preview's address and `browser_open` and `browser_snapshot` read it, and another preview's address, its service's name and the session's own service name are refused. `TestDesktopSessionDocker` finds the agent container ordinary: the keep-alive command, no display or large `/dev/shm`, nothing listening on 9222 or 5900, and no Playwright MCP server.)*
 - [ ] `browser_steps` stops at its first failed step and reports each step's outcome; a step after a navigation fails as stale. `browser_snapshot {image: true}` is refused while a document is protected.
 - [ ] On Linux, the computer integration suite runs on Kata in the `kata` CI job and on runsc in the `gvisor` job. The default-runtime suite runs in the `integration` job.
 - [ ] Every new decision has unit tests. Store changes pass on SQLite and Postgres, and coverage stays at the [ADR 0025](../adr/0025-coverage-target-and-exceptions.md) targets. Exceptions for the Docker-backed computer adapter follow the container adapter's precedent.

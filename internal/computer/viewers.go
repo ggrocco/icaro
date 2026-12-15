@@ -77,10 +77,9 @@ type LeaseEvent struct {
 
 // Screen names a desktop people watch.
 type Screen struct {
-	// Key identifies the screen: its computer's id, or "session:<id>" for
-	// a session desktop that is not a computer.
+	// Key identifies the screen: its computer's id.
 	Key string
-	// Computer is the computer's id; empty when the lease lives in memory.
+	// Computer is the computer's id, whose takeover rows hold the lease.
 	Computer string
 	// Bot is the bot that owns the computer, whose inbox a hand-back wakes.
 	Bot string
@@ -98,12 +97,6 @@ func ComputerScreen(c *Computer) Screen {
 		s.Session = c.OwnerID
 	}
 	return s
-}
-
-// SessionScreen is the screen of a session's own desktop, whose lease
-// lives in memory.
-func SessionScreen(sessionID string) Screen {
-	return Screen{Key: "session:" + sessionID, Session: sessionID}
 }
 
 // Takeover is a computer's control lease or a bot's request for one, as
@@ -225,8 +218,6 @@ type screenState struct {
 	holder  *Viewer
 	// lease is the computer's active takeover the holder took.
 	lease *store.TakeoverRow
-	// since is when an in-memory lease started.
-	since time.Time
 }
 
 // hub is the loop's state.
@@ -334,18 +325,14 @@ func (v *Viewers) Take(ctx context.Context, s Screen, id, actor string) (*Takeov
 			out = h.view(st)
 			return nil
 		}
-		now := h.v.o.Now()
-		if s.Computer != "" {
-			t, err := h.v.o.Store.TakeControl(h.ctx, s.Computer, actor, now)
-			if errors.Is(err, store.ErrConflict) {
-				return fmt.Errorf("%w: someone holds this computer", ErrLeaseHeld)
-			}
-			if err != nil {
-				return err
-			}
-			st.lease = t
+		t, err := h.v.o.Store.TakeControl(h.ctx, s.Computer, actor, h.v.o.Now())
+		if errors.Is(err, store.ErrConflict) {
+			return fmt.Errorf("%w: someone holds this computer", ErrLeaseHeld)
 		}
-		st.since = now
+		if err != nil {
+			return err
+		}
+		st.lease = t
 		h.hold(st, w)
 		h.v.o.Audit(h.ctx, LeaseEvent{Screen: s, Started: true, Actor: actor})
 		out = h.view(st)
@@ -361,14 +348,6 @@ func (v *Viewers) Return(ctx context.Context, s Screen, actor string) (*Takeover
 	var out *Takeover
 	err := v.ask(ctx, func(h *hub) error {
 		st := h.screens[s.Key]
-		if s.Computer == "" {
-			if st == nil || st.holder == nil {
-				return fmt.Errorf("%w: nobody has control of this desktop", ErrNoLease)
-			}
-			out = h.memoryEnd(st, TakeoverReturned)
-			h.end(st, actor, TakeoverReturned, "returned by "+actor)
-			return nil
-		}
 		t, resumed, err := h.v.o.Store.ReturnTakeover(h.ctx, s.Computer, actor, h.v.o.Now())
 		if errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("%w: nobody has control of this computer, and no bot asked for it", ErrNoLease)
@@ -390,9 +369,6 @@ func (v *Viewers) Return(ctx context.Context, s Screen, actor string) (*Takeover
 // cancelled by actor; the bot's delivery that asked is cancelled with
 // it.
 func (v *Viewers) Cancel(ctx context.Context, s Screen, actor string) (*Takeover, error) {
-	if s.Computer == "" {
-		return v.Return(ctx, s, actor) // no bot waits on a session desktop
-	}
 	var out *Takeover
 	err := v.ask(ctx, func(h *hub) error {
 		t, err := h.v.o.Store.CancelTakeover(h.ctx, s.Computer, actor, TakeoverCancelled, "cancelled by "+actor, h.v.o.Now())
@@ -413,22 +389,14 @@ func (v *Viewers) Cancel(ctx context.Context, s Screen, actor string) (*Takeover
 func (v *Viewers) Current(ctx context.Context, s Screen) (*Takeover, error) {
 	var out *Takeover
 	err := v.ask(ctx, func(h *hub) error {
-		if s.Computer != "" {
-			t, err := h.v.o.Store.OpenTakeover(h.ctx, s.Computer)
-			if errors.Is(err, store.ErrNotFound) {
-				return ErrNoLease
-			}
-			if err != nil {
-				return err
-			}
-			out = toTakeover(t)
-			return nil
-		}
-		st := h.screens[s.Key]
-		if st == nil || st.holder == nil {
+		t, err := h.v.o.Store.OpenTakeover(h.ctx, s.Computer)
+		if errors.Is(err, store.ErrNotFound) {
 			return ErrNoLease
 		}
-		out = h.view(st)
+		if err != nil {
+			return err
+		}
+		out = toTakeover(t)
 		return nil
 	})
 	return out, err
@@ -454,21 +422,7 @@ func (h *hub) hold(st *screenState, w *Viewer) {
 }
 
 // view is the screen's lease as people see it.
-func (h *hub) view(st *screenState) *Takeover {
-	if st.lease != nil {
-		return toTakeover(st.lease)
-	}
-	since := st.since
-	return &Takeover{Actor: st.holder.Actor, Status: TakeoverActive, CreatedAt: since, StartedAt: &since}
-}
-
-// memoryEnd is an in-memory lease as it ends.
-func (h *hub) memoryEnd(st *screenState, outcome string) *Takeover {
-	t := h.view(st)
-	now := h.v.o.Now()
-	t.Status, t.Outcome, t.EndedAt = TakeoverEnded, outcome, &now
-	return t
-}
+func (h *hub) view(st *screenState) *Takeover { return toTakeover(st.lease) }
 
 // ended takes the lease from its holder after the store ended takeover t,
 // auditing the end when someone held it.
@@ -492,9 +446,7 @@ func (h *hub) end(st *screenState, actor, outcome, reason string) {
 	st.holder.control.Store(false)
 	st.holder, st.lease = nil, nil
 	h.v.o.Audit(h.ctx, LeaseEvent{Screen: st.screen, Actor: actor, Outcome: outcome, Reason: reason})
-	if st.screen.Computer != "" {
-		h.invalidate(st.screen.Computer)
-	}
+	h.invalidate(st.screen.Computer)
 	h.drop(st)
 }
 
@@ -513,10 +465,8 @@ func (h *hub) invalidate(computerID string) {
 // bot's request is filed again.
 func (h *hub) release(st *screenState, outcome, reason string) {
 	actor := st.holder.Actor
-	if st.lease != nil {
-		if _, _, err := h.v.o.Store.ReleaseTakeover(h.ctx, st.lease.ID, outcome, h.v.o.Now()); err != nil && !errors.Is(err, store.ErrConflict) {
-			h.v.o.Log.Error("viewers: release a lease", "takeover", st.lease.ID, "err", err)
-		}
+	if _, _, err := h.v.o.Store.ReleaseTakeover(h.ctx, st.lease.ID, outcome, h.v.o.Now()); err != nil && !errors.Is(err, store.ErrConflict) {
+		h.v.o.Log.Error("viewers: release a lease", "takeover", st.lease.ID, "err", err)
 	}
 	h.end(st, actor, outcome, reason)
 }
@@ -556,9 +506,6 @@ func (h *hub) check() {
 		}
 		if last := time.Unix(0, st.holder.input.Load()); now.Sub(last) >= h.v.o.Timeout {
 			h.release(st, TakeoverExpired, fmt.Sprintf("no input for %s", h.v.o.Timeout))
-			continue
-		}
-		if st.lease == nil {
 			continue
 		}
 		open, err := h.v.o.Store.OpenTakeover(h.ctx, st.screen.Computer)

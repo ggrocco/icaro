@@ -68,11 +68,11 @@ sessions:
 
 The `claude` allowlist leaves out `sentry.io`, Claude Code's error reporting: Sentry is a shared ingest service anyone can send data to, so allowing it gives a prompt-injected agent a way out. Claude Code works without it. To send its crash reports anyway, add `sentry.io` to the profile's `egress` list. Configs written by an older `icaro setup` may still list it; remove it there to close that path.
 
-`--profile NAME` on `session create`, `sh`, `claude`, `codex` and `gemini` picks another profile. Gemini CLI runs in interactive sessions only; the workflow assistant and `agent` steps support `claude` and `codex`. A profile can also have a desktop with Chrome: see [Browser sessions](browser.md), or a [computer](#a-sessions-computer). `icaro setup` pulls each image and pins it by digest; `icaro doctor` reports a pinned image that is missing or changed, and `--fix` pulls it again by its digest. The agent base image is built from [`images/agent-base/Dockerfile`](../images/agent-base/Dockerfile) (`make image-agent`).
+`--profile NAME` on `session create`, `sh`, `claude`, `codex` and `gemini` picks another profile. Gemini CLI runs in interactive sessions only; the workflow assistant and `agent` steps support `claude` and `codex`. A profile can also give its sessions a browser: a desktop (see [Browser sessions](browser.md)) or a [computer](#a-sessions-computer), which are both a computer. `icaro setup` pulls each image and pins it by digest; `icaro doctor` reports a pinned image that is missing or changed, and `--fix` pulls it again by its digest. The agent base image is built from [`images/agent-base/Dockerfile`](../images/agent-base/Dockerfile) (`make image-agent`).
 
 ## A session's computer
 
-A coding session can have its own **computer**: a desktop and browser in a container of its own, apart from the agent's container, built like a [bot's computer](bots.md#a-bots-computer) ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). Name a computer profile in the agent profile:
+A coding session can have its own **computer**: a desktop and browser in a container of its own, apart from the agent's container, built like a [bot's computer](bots.md#a-bots-computer) ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). A profile with a [desktop](browser.md) gets one with the profile's own `egress` list and `runtime`. Or name a computer profile in the agent profile:
 
 ```yaml
 computers:
@@ -189,7 +189,7 @@ Every session runs on the [container baseline](security.md#what-you-can-rely-on)
 | gVisor | `runsc` | A user-space kernel between the container and yours | Linux, gVisor registered with Docker |
 | MicroVM | `io.containerd.kata.v2` | A guest kernel in a hardware-virtualized VM | Linux with KVM, Kata Containers 3.x |
 
-Docker Desktop on macOS and Windows offers only the first level. A [browser profile](browser.md) is the one that most needs a stronger level, because Chrome runs without its own sandbox there.
+Docker Desktop on macOS and Windows offers only the first level. A [browser profile](browser.md)'s computer, where Chrome runs without its own sandbox, takes the strongest level the host has unless its profile names a runtime.
 
 ## Stronger isolation (gVisor)
 

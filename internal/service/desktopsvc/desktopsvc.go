@@ -1,5 +1,5 @@
 // Package desktopsvc is the service layer of the desktop viewer (ADR 0050,
-// ADR 0056, ADR 0045): it finds a session's desktop or a bot's computer,
+// ADR 0056, ADR 0045): it finds a session's or a bot's computer,
 // audits every open and close in the vault's trail, relays the screen
 // through the RFB filter, and serves the control lease.
 //
@@ -26,8 +26,6 @@ import (
 // Sessions is what the viewer needs of session.Manager.
 type Sessions interface {
 	Get(ctx context.Context, id string) (*session.Session, error)
-	Desktop(ctx context.Context, id string) (*session.DesktopTarget, error)
-	DesktopStream(ctx context.Context, id string, in io.Reader, out io.Writer) error
 }
 
 // Audit records desktop opens and closes (vault.Service).
@@ -96,37 +94,18 @@ type View struct {
 	viewer *computer.Viewer
 }
 
-// Open finds session id's desktop and records principal opening it, as
-// viewer connection viewer ("" for view-only). With no record there is
-// no view: an audit failure is returned. A session whose profile names a
-// computer profile shows its computer, started if it is not running
-// (ADR 0053, settled question 2).
+// Open starts session id's computer, its desktop (ADR 0053, settled
+// questions 2 and 3), and records principal opening it, as viewer
+// connection viewer ("" for view-only). With no record there is no view:
+// an audit failure is returned.
 func (s *Service) Open(ctx context.Context, principal, id, viewer string) (*View, error) {
 	if err := checkViewer(viewer); err != nil {
 		return nil, err
 	}
-	if s.sessionComputer(ctx, id) {
-		return s.openSessionComputer(ctx, principal, id, viewer)
-	}
-	tgt, err := s.sessions.Desktop(ctx, id)
+	ses, owner, err := s.sessionComputer(ctx, id)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, err
 	}
-	v := &View{s: s, who: vault.Actor{Principal: principal, SessionID: tgt.SessionID, Profile: tgt.Profile},
-		stream: func(ctx context.Context, in io.Reader, out io.Writer) error {
-			return s.sessions.DesktopStream(ctx, tgt.SessionID, in, out)
-		}}
-	return v, s.open(ctx, v, computer.SessionScreen(tgt.SessionID), viewer)
-}
-
-// openSessionComputer starts session id's computer and records principal
-// opening its desktop.
-func (s *Service) openSessionComputer(ctx context.Context, principal, id, viewer string) (*View, error) {
-	ses, err := s.sessions.Get(ctx, id)
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	owner := computer.Session(ses.ID)
 	c, err := s.computers.Ensure(ctx, owner)
 	if err != nil {
 		return nil, mapErr(err)
@@ -138,10 +117,22 @@ func (s *Service) openSessionComputer(ctx context.Context, principal, id, viewer
 	return v, s.open(ctx, v, computer.ComputerScreen(c), viewer)
 }
 
-// sessionComputer reports whether session id's desktop is its computer:
-// its profile names a computer profile.
-func (s *Service) sessionComputer(ctx context.Context, id string) bool {
-	return s.computers != nil && s.computers.HasComputer(ctx, computer.Session(id))
+// sessionComputer returns session id, which must have a computer: its
+// profile has a desktop or names a computer profile.
+func (s *Service) sessionComputer(ctx context.Context, id string) (*session.Session, computer.Owner, error) {
+	if s.computers == nil {
+		return nil, computer.Owner{}, errNoComputers
+	}
+	ses, err := s.sessions.Get(ctx, id)
+	if err != nil {
+		return nil, computer.Owner{}, mapErr(err)
+	}
+	owner := computer.Session(ses.ID)
+	if !s.computers.HasComputer(ctx, owner) {
+		return nil, computer.Owner{}, &service.BadRequest{Msg: fmt.Sprintf(
+			"session %s has no desktop: its profile %s has none and names no computer profile", ses.ID, ses.Profile)}
+	}
+	return ses, owner, nil
 }
 
 // OpenBot starts bot ref's computer and records principal opening its
@@ -340,34 +331,30 @@ func (s *Service) AuditLease(ctx context.Context, e LeaseEvent) {
 // errNoLeases answers a lease request of a daemon without the hub.
 var errNoLeases = &service.Unavailable{Msg: "taking control is not available on this daemon"}
 
-// errNoComputers answers a bot's desktop on a daemon without computers.
+// errNoComputers answers a desktop on a daemon without computers.
 var errNoComputers = &service.Unavailable{Msg: "computers cannot run on this daemon: it has no container runtime"}
 
 // errSessionNeverStarted answers a lease request on a session's computer
 // that never ran.
 var errSessionNeverStarted = &service.Conflict{Msg: "the session's computer has never run; open its desktop first"}
 
-// sessionScreen is session id's desktop as the lease names it: its
-// computer, when it has one.
+// sessionScreen is session id's computer as the lease names it.
 func (s *Service) sessionScreen(ctx context.Context, id string) (computer.Screen, error) {
 	if s.leases == nil {
 		return computer.Screen{}, errNoLeases
 	}
-	if s.sessionComputer(ctx, id) {
-		c, err := s.computers.Get(ctx, computer.Session(id))
-		if err != nil {
-			return computer.Screen{}, mapErr(err)
-		}
-		if c.ID == "" {
-			return computer.Screen{}, errSessionNeverStarted
-		}
-		return computer.ComputerScreen(c), nil
+	_, owner, err := s.sessionComputer(ctx, id)
+	if err != nil {
+		return computer.Screen{}, err
 	}
-	tgt, err := s.sessions.Desktop(ctx, id)
+	c, err := s.computers.Get(ctx, owner)
 	if err != nil {
 		return computer.Screen{}, mapErr(err)
 	}
-	return computer.SessionScreen(tgt.SessionID), nil
+	if c.ID == "" {
+		return computer.Screen{}, errSessionNeverStarted
+	}
+	return computer.ComputerScreen(c), nil
 }
 
 // botComputer returns bot ref, which must have a computer, and its owner.

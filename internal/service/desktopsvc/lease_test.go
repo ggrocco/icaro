@@ -104,24 +104,12 @@ func relayed(t *testing.T, got chan string, want string) {
 	}
 }
 
-// relaySessions relays a session's screen to a channel.
-type relaySessions struct {
-	fakeSessions
-	got chan string
-}
-
-func (r relaySessions) DesktopStream(_ context.Context, _ string, in io.Reader, _ io.Writer) error {
-	relay(in, r.got)
-	return nil
-}
-
 type leaseFixture struct {
 	s     *Service
 	st    *store.Store
 	v     *computer.Viewers
 	audit *rows
 	comp  *fakeComputers
-	ses   relaySessions
 	scout *bots.Bot
 }
 
@@ -140,10 +128,9 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 	if err := st.CreateBot(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	f := &leaseFixture{st: st, audit: &rows{}, comp: &fakeComputers{st: st, got: make(chan string, 64), sessions: map[string]bool{"c1": true, "cboom": true}},
-		ses: relaySessions{got: make(chan string, 64)}}
+	f := &leaseFixture{st: st, audit: &rows{}, comp: &fakeComputers{st: st, got: make(chan string, 64), sessions: map[string]bool{"s1": true, "c1": true, "cboom": true}}}
 	f.scout = &bots.Bot{ID: row.ID, Name: "scout", Profile: "claude", Computer: "web", Status: bots.StatusActive}
-	f.s = New(f.ses, f.audit)
+	f.s = New(fakeSessions{}, f.audit)
 	f.v = computer.NewViewers(computer.ViewerOptions{Store: st, Audit: f.s.AuditLease, Tick: time.Hour})
 	f.s.SetLeases(f.v)
 	f.s.SetComputers(fakeBots{
@@ -156,7 +143,7 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 	go func() { _ = f.v.Run(runCtx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	for {
-		if _, err := f.v.Holder(ctx, computer.SessionScreen("x")); err == nil {
+		if _, err := f.v.Holder(ctx, computer.ComputerScreen(&computer.Computer{ID: "x"})); err == nil {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -198,7 +185,8 @@ func TestSessionLease(t *testing.T) {
 	if _, err := io.WriteString(in, hello+key+refresh); err != nil {
 		t.Fatal(err)
 	}
-	relayed(t, f.ses.got, "RFB 003.008\n\x01\x01"+refresh)
+	relayed(t, f.comp.got, "RFB 003.008\n\x01\x01"+refresh)
+	c, _ := f.comp.Get(ctx, computer.Session("s1"))
 	// Only the viewer connection that took the lease types.
 	if _, err := f.s.TakeSession(ctx, "alice", "s1", ""); !isBadRequest(err) {
 		t.Fatalf("no viewer: %v", err)
@@ -213,7 +201,7 @@ func TestSessionLease(t *testing.T) {
 	if _, err := io.WriteString(in, key); err != nil {
 		t.Fatal(err)
 	}
-	relayed(t, f.ses.got, key)
+	relayed(t, f.comp.got, key)
 	ret, err := f.s.ReleaseSession(ctx, "alice", "s1")
 	if err != nil || ret.Outcome != computer.TakeoverReturned {
 		t.Fatalf("release %+v %v", ret, err)
@@ -221,7 +209,7 @@ func TestSessionLease(t *testing.T) {
 	if _, err := io.WriteString(in, key+refresh); err != nil {
 		t.Fatal(err)
 	}
-	relayed(t, f.ses.got, refresh)
+	relayed(t, f.comp.got, refresh)
 	_ = in.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -234,10 +222,10 @@ func TestSessionLease(t *testing.T) {
 		t.Fatalf("a closed viewer: %v", err)
 	}
 	want := []string{
-		"alice s1 browser desktop_open ok ",
-		"alice s1  desktop_control ok ",
-		"alice s1  desktop_control_end ok returned: returned by alice",
-		"alice s1 browser desktop_close ok open 0s",
+		"alice s1 browser desktop_open ok computer " + c.ID,
+		"alice s1  desktop_control ok computer " + c.ID,
+		"alice s1  desktop_control_end ok computer " + c.ID + ", returned: returned by alice",
+		"alice s1 browser desktop_close ok computer " + c.ID + ", open 0s",
 	}
 	if len(f.audit.got) != len(want) {
 		t.Fatalf("%q", f.audit.got)
@@ -258,7 +246,7 @@ func TestSessionLease(t *testing.T) {
 	if err := <-done; !errors.Is(err, ErrRefused) {
 		t.Fatalf("refused input: %v", err)
 	}
-	relayed(t, f.ses.got, "RFB 003.008\n\x01\x01")
+	relayed(t, f.comp.got, "RFB 003.008\n\x01\x01")
 
 	// Refusals.
 	if _, err := f.s.Open(ctx, "alice", "s1", "short"); !isBadRequest(err) {
@@ -270,14 +258,15 @@ func TestSessionLease(t *testing.T) {
 	if _, err := f.s.Open(ctx, "alice", "s1", viewerB); !isBadRequest(err) {
 		t.Fatalf("a viewer id twice: %v", err)
 	}
-	if !strings.HasSuffix(f.audit.got[len(f.audit.got)-1], "desktop_close error open 0s: invalid viewer: viewer "+viewerB+" is already open") {
+	if !strings.HasSuffix(f.audit.got[len(f.audit.got)-1], "desktop_close error computer "+c.ID+", open 0s: invalid viewer: viewer "+viewerB+" is already open") {
 		t.Fatalf("the refused open is closed: %q", f.audit.got[len(f.audit.got)-1])
 	}
 	if _, err := f.s.TakeSession(ctx, "alice", "nope", viewerA); !errors.Is(err, service.ErrNotFound) {
 		t.Fatalf("no session: %v", err)
 	}
 	// Without the hub, a desktop is view-only and cannot be taken.
-	bare := New(f.ses, f.audit)
+	bare := New(fakeSessions{}, f.audit)
+	bare.SetComputers(fakeBots{}, f.comp)
 	if v, err := bare.Open(ctx, "alice", "s1", viewerA); err != nil || v.viewer != nil {
 		t.Fatalf("no hub: %+v %v", v, err)
 	}
@@ -389,10 +378,10 @@ func TestBotLease(t *testing.T) {
 	if _, err := f.s.OpenBot(ctx, "alice", "scout", ""); !errors.As(err, &un) {
 		t.Fatalf("no slot: %v", err)
 	}
-	if _, err := New(f.ses, f.audit).OpenBot(ctx, "alice", "scout", ""); !errors.As(err, &un) {
+	if _, err := New(fakeSessions{}, f.audit).OpenBot(ctx, "alice", "scout", ""); !errors.As(err, &un) {
 		t.Fatalf("no computers: %v", err)
 	}
-	noHub := New(f.ses, f.audit)
+	noHub := New(fakeSessions{}, f.audit)
 	noHub.SetComputers(fakeBots{"scout": f.scout}, f.comp)
 	if _, err := noHub.BotTakeover(ctx, "scout"); !errors.As(err, &un) {
 		t.Fatalf("no hub: %v", err)
@@ -501,9 +490,12 @@ func TestSessionComputerLease(t *testing.T) {
 		}
 	}
 
-	// A session without a computer keeps its own desktop.
-	if v, err := f.s.Open(ctx, "alice", "s1", ""); err != nil || v.what != "" {
-		t.Fatalf("own desktop %+v %v", v, err)
+	// A session with neither a desktop nor a computer has no desktop.
+	if _, err := f.s.Open(ctx, "alice", "plain", ""); !isBadRequest(err) {
+		t.Fatalf("no desktop: %v", err)
+	}
+	if _, err := f.s.TakeSession(ctx, "alice", "plain", viewerA); !isBadRequest(err) {
+		t.Fatalf("no desktop: %v", err)
 	}
 	// What cannot be read or started is said.
 	if _, err := f.s.Open(ctx, "alice", "cboom", ""); err == nil || errors.Is(err, service.ErrNotFound) {

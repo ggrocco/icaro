@@ -21,7 +21,7 @@ func init() {
 	// mode. The bots wirer (42) has built the bot manager and its
 	// service; this one hands both the computer manager, so editing,
 	// pausing, archiving or removing a bot stops its computer.
-	RegisterWirer(43, "computers", func(_ context.Context, a *App) error {
+	RegisterWirer(43, "computers", func(ctx context.Context, a *App) error {
 		uid, gid := a.Sessions.ContainerIDs()
 		co := computer.Options{
 			Store: a.Store, Config: a.Cfg, Layout: a.Layout,
@@ -45,6 +45,9 @@ func init() {
 		a.Bots.SetComputers(a.Computers, slices.Sorted(maps.Keys(a.Cfg.Computers.Profiles)))
 		a.BotService.SetComputers(a.Computers)
 		a.Add(&dockerGated{name: "computers", docker: a.Docker, log: a.Log, run: a.Computers.Run})
+		for _, c := range ComputerChecks(ctx, a.Cfg, a.Store, a.Docker) {
+			a.AddCheck(c)
+		}
 
 		// The browser tools (ADR 0054) join each bot's MCP server; a bot
 		// is served them only when it has a computer.

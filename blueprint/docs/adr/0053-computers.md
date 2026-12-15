@@ -135,6 +135,8 @@ Passkey and WebAuthn requests are made to fail, so a site falls back to a passwo
 
 ### Session desktops stay as they are
 
+*(Superseded by settled question 3: a session desktop is now a computer.)*
+
 ADR 0050's desktop facet stays for interactive coding sessions: the agent and the browser together, driven by Playwright MCP. Two things change:
 - A vault login whose delivery is `sign_in` ([ADR 0055](0055-vault-sign-in.md)) cannot be read there. Its password can be entered only by a computer.
 - A coding session can have a computer too, and a session desktop is now one (settled questions 2 and 3).
@@ -198,3 +200,9 @@ ADR 0050's desktop facet stays for interactive coding sessions: the agent and th
    - **The route is part of the computer.** It is kept on the computer's record. A new or gone preview port restarts the computer with the new route, and after a daemon restart a running computer is kept only while its route is still current.
    - **Tools and files.** The browser tools are served on the coding sessions' MCP server, all but `browser_handoff`, and only to a session whose profile names a computer profile. A session has one thread, its own id, and no delivery. Downloads go to the session's `/workspace/downloads` and uploads come from its `/workspace`, through the session manager's `SaveSessionFile` and `CopySessionFile`, which work as the bot ones do on the session's worktree or run workspace.
    - **The desktop shows the computer.** A session whose profile names a computer profile shows the computer on its desktop page, starting it if needed, and its Take control is the computer's lease ([ADR 0056](0056-computer-takeover.md)), which the agent's browser tools respect.
+7. **Session desktops, as built.** Settled while moving session desktops to computers (point 3).
+   - **Which computer.** A profile that names a computer profile gives its sessions that computer, desktop or not, and its `desktop` may not set `resolution` or `shm_mb`: the computer profile does. A desktop profile that names none implies one, `desktop:<profile>`, which has what its browser had in the agent's container: the profile's own egress list and runtime, at the desktop's screen size and `/dev/shm`. With no runtime set, it takes the strongest the host has, as any computer does; on a host with neither Kata nor gVisor, the profile sets `runtime: runc` to accept a plain container. A computer profile's name has no colon, so the two never meet, and bots cannot name an implied one.
+   - **The agent's container is ordinary.** It runs the profile's image with the keep-alive command and the default `/dev/shm`, with no display, Chrome or DevTools endpoint, and the agent configuration has no `browser` MCP server. The one that ADR 0050 wrote into a session's layer is removed at the session's next start, unless the user changed it. A desktop profile's default image is the agent base image.
+   - **The agent learns the computer from its preamble,** which names the browser tools and the vault tools, and its preview from `browser_tabs`, which gives the address of the session's running preview.
+   - **One desktop path.** The daemon no longer relays a session container's own VNC server, and a session's lease is always its computer's, kept in the store, so the in-memory session lease of [ADR 0056](0056-computer-takeover.md) (its settled question 7) goes. A session with neither a desktop nor a computer profile has no desktop page.
+   - **The retired image.** A profile that names `icaro-agent-browser`, under any registry, tag or digest, runs it as an ordinary agent image, and `icaro doctor` warns, naming the profiles. The image is still built and released for that one release.

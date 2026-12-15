@@ -42,33 +42,82 @@ func TestGeminiConfiguration(t *testing.T) {
 	}
 }
 
-// TestConfigureBrowser: every agent with MCP gets the browser server
-// pointed at the session's Chrome; a plain shell gets nothing.
-func TestConfigureBrowser(t *testing.T) {
+// TestDropLegacyBrowser: the browser MCP server a desktop session's layer
+// got while its browser ran in the agent's container (ADR 0050) goes, for
+// every agent with MCP, and the session's other servers stay. A server
+// the user changed stays too, and a layer without one is not written.
+func TestDropLegacyBrowser(t *testing.T) {
 	for name, file := range map[string]string{"claude": ".claude.json", "gemini": ".gemini/settings.json", "codex": ".codex/config.toml"} {
+		a := Agents[name]
 		f := &fakeFiles{}
-		for i := 0; i < 2; i++ {
-			if err := Agents[name].ConfigureBrowser(f); err != nil {
+		for _, srv := range []struct {
+			name string
+			cmd  []string
+		}{{"mine", []string{"mine-mcp"}}, {"browser", legacyBrowserMCPCommand}, {"icaro", MCPCommand}} {
+			if err := a.addMCP(f, srv.name, srv.cmd); err != nil {
 				t.Fatal(name, err)
 			}
 		}
+		if !strings.Contains(f.files[file], "playwright-mcp") {
+			t.Fatalf("%s: %s", name, f.files[file])
+		}
+		if err := a.DropLegacyBrowser(f); err != nil {
+			t.Fatal(name, err)
+		}
 		got := f.files[file]
-		if !strings.Contains(got, "playwright-mcp") || !strings.Contains(got, BrowserCDP) {
+		if strings.Contains(got, "playwright-mcp") || strings.Contains(got, "browser") || !strings.Contains(got, "mine-mcp") || !strings.Contains(got, `"icaro"`) && !strings.Contains(got, "[mcp_servers.icaro]") {
 			t.Fatalf("%s: %s", name, got)
 		}
-		if name == "codex" && strings.Count(got, "[mcp_servers.browser]") != 1 {
-			t.Fatalf("codex: %s", got)
+		// Nothing to drop: nothing is written.
+		ro := &fakeFiles{files: map[string]string{file: got}, writeErr: map[string]error{file: errIO}}
+		if err := a.DropLegacyBrowser(ro); err != nil {
+			t.Fatal(name, err)
+		}
+		if err := a.DropLegacyBrowser(&fakeFiles{writeErr: map[string]error{file: errIO}}); err != nil {
+			t.Fatal(name, "a missing file:", err)
+		}
+		if err := a.DropLegacyBrowser(&fakeFiles{readErr: map[string]error{file: errIO}}); !errors.Is(err, errIO) {
+			t.Fatal(name, err)
 		}
 	}
-	sh := &fakeFiles{}
-	if err := Agents[""].ConfigureBrowser(sh); err != nil || len(sh.files) != 0 {
-		t.Fatal(err, sh.files)
-	}
-	if err := Agents["claude"].ConfigureBrowser(&fakeFiles{readErr: map[string]error{".claude.json": errIO}}); !errors.Is(err, errIO) {
+	// A browser server the user pointed elsewhere is theirs.
+	edited := &fakeFiles{}
+	if err := addMCPClaude(edited, "browser", []string{"my-browser"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(BrowserPreamble, "vault_get") {
-		t.Fatal("the preamble names the vault tools")
+	if err := addMCPCodex(edited, "browser", []string{"playwright-mcp", "--headless"}); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{".claude.json": edited.files[".claude.json"], ".codex/config.toml": edited.files[".codex/config.toml"]}
+	for _, name := range []string{"claude", "codex"} {
+		if err := Agents[name].DropLegacyBrowser(edited); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	for file, want := range before {
+		if edited.files[file] != want {
+			t.Fatalf("%s changed: %s", file, edited.files[file])
+		}
+	}
+	// A corrupt settings file is reported, not overwritten; a failing
+	// write is returned.
+	bad := &fakeFiles{files: map[string]string{".gemini/settings.json": "{"}}
+	if err := Agents["gemini"].DropLegacyBrowser(bad); err == nil || !strings.Contains(err.Error(), "settings.json") || bad.files[".gemini/settings.json"] != "{" {
+		t.Fatal(err)
+	}
+	stale := &fakeFiles{}
+	if err := addMCPClaude(stale, "browser", legacyBrowserMCPCommand); err != nil {
+		t.Fatal(err)
+	}
+	stale.writeErr = map[string]error{".claude.json": errIO}
+	if err := Agents["claude"].DropLegacyBrowser(stale); !errors.Is(err, errIO) {
+		t.Fatal(err)
+	}
+	if err := Agents[""].DropLegacyBrowser(&fakeFiles{readErr: map[string]error{".claude.json": errIO}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ComputerPreamble, "vault_get") || !strings.Contains(ComputerPreamble, "browser_tabs") {
+		t.Fatal("the preamble names the browser and vault tools")
 	}
 }
 

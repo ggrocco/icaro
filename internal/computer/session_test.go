@@ -16,13 +16,16 @@ import (
 )
 
 // sessions gives e's config agent profiles: coder names the web computer,
-// plain none and ghost one that is not configured. Routes are the preview
-// routes PreviewRoute answers, by session id.
+// plain none and ghost one that is not configured; desk has a desktop,
+// which is a computer of its own. Routes are the preview routes
+// PreviewRoute answers, by session id.
 func (e *env) sessions(routes map[string]string, routeErr *error) {
 	e.cfg.Profiles = map[string]config.ProfileConfig{
 		"coder": {Agent: "claude", Computer: "web"},
 		"plain": {Agent: "claude"},
 		"ghost": {Agent: "claude", Computer: "gone"},
+		"desk": {Agent: "claude", Egress: []string{"example.com", "private:db.internal:5432"},
+			Desktop: &config.DesktopConfig{Enabled: true, Resolution: "1280x800", ShmMB: 512}},
 	}
 	e.m.o.PreviewRoute = func(_ context.Context, id string) (string, error) {
 		if routeErr != nil && *routeErr != nil {
@@ -63,6 +66,9 @@ func TestSessionProfileRules(t *testing.T) {
 	}{
 		{"agent", Session(running.ID), "web", nil, true},
 		{"step", Session(step.ID), "web", nil, true},
+		{"desktop", Session(e.session(session.KindAgent, "desk", session.StatusRunning).ID), "desktop:desk", nil, true},
+		{"desktop step", Session(e.session(session.KindStep, "desk", session.StatusRunning).ID), "desktop:desk", nil, true},
+		{"desktop assist", Session(e.session(session.KindAssist, "desk", session.StatusRunning).ID), "", ErrNoComputer, false},
 		{"stopped", Session(stopped.ID), "", ErrUnavailable, true},
 		{"missing", Session("nope"), "", ErrNotFound, false},
 		{"assist", Session(e.session(session.KindAssist, "coder", session.StatusRunning).ID), "", ErrNoComputer, false},
@@ -227,6 +233,39 @@ func TestSessionComputerPreviewRoute(t *testing.T) {
 	}
 }
 
+// TestDesktopSessionComputer: a desktop profile's session gets the
+// computer its desktop implies (ADR 0053, settled question 3): the
+// profile's own allowlist and the desktop's screen, with its preview
+// route like any session's.
+func TestDesktopSessionComputer(t *testing.T) {
+	e := newEnv(t, 2)
+	routes := map[string]string{}
+	e.sessions(routes, nil)
+	e.run()
+	ctx := context.Background()
+	s := e.session(session.KindAgent, "desk", session.StatusRunning)
+	routes[s.ID] = "desk.localhost:8780=icaro-desk-1-web:3000"
+	c, err := e.m.Ensure(ctx, Session(s.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Profile != "desktop:desk" || c.Preview != "desk.localhost:8780" || c.Status != store.ComputerRunning {
+		t.Fatalf("computer %+v", c)
+	}
+	spec := e.rt.started[0]
+	if !slices.Equal(spec.Egress, []string{"example.com", "private:db.internal:5432"}) || spec.Resolution != "1280x800" || spec.ShmBytes != 512<<20 ||
+		spec.Route != routes[s.ID] || spec.Limits.MemoryBytes != e.cfg.Limits.MemoryMB<<20 {
+		t.Fatalf("spec %+v", spec)
+	}
+	// The desktop turned off: the session has no computer any more.
+	p := e.cfg.Profiles["desk"]
+	p.Desktop = &config.DesktopConfig{}
+	e.cfg.Profiles["desk"] = p
+	if e.m.HasComputer(ctx, Session(s.ID)) {
+		t.Fatal("a profile without a desktop gives a computer")
+	}
+}
+
 func TestSessionComputerFailures(t *testing.T) {
 	e := newEnv(t, 2)
 	e.sessions(nil, nil)
@@ -320,9 +359,11 @@ func TestReconcileSessionComputers(t *testing.T) {
 
 func TestSessionBrowserTools(t *testing.T) {
 	be := newBrowserEnv(t)
-	be.sessions(map[string]string{}, nil)
+	routes := map[string]string{}
+	be.sessions(routes, nil)
 	ctx := context.Background()
 	s := be.session(session.KindAgent, "coder", session.StatusRunning)
+	routes[s.ID] = "app.localhost:8780=icaro-app-1-web:3000"
 	plain := be.session(session.KindAgent, "plain", session.StatusRunning)
 	owner := Session(s.ID)
 	srv := mcp.NewServer("icaro", "test", "")
@@ -350,6 +391,20 @@ func TestSessionBrowserTools(t *testing.T) {
 	}
 	if len(names) != 18 || slices.Contains(names, ToolBrowserHandoff) || !slices.Contains(names, ToolBrowserUpload) {
 		t.Fatalf("tools %v", names)
+	}
+	// A desktop profile's session has them too.
+	if tools, err := mcp.InProcess(srv, mcp.Caller{SessionID: be.session(session.KindAgent, "desk", session.StatusRunning).ID}).ListTools(ctx); err != nil || len(tools) != 18 {
+		t.Fatalf("desktop session: %d %v", len(tools), err)
+	}
+	// browser_tabs gives the session its preview's address.
+	if res, text := call(t, cl, ToolBrowserTabs, nil); res.IsError || !strings.Contains(text, `"preview": "http://app.localhost:8780/"`) {
+		t.Fatalf("tabs %s", text)
+	}
+	if p := be.b.Preview(ctx, be.c); p != "" {
+		t.Fatalf("a bot's preview %q", p)
+	}
+	if p := be.b.Preview(ctx, SessionCaller("nope")); p != "" {
+		t.Fatalf("a missing session's preview %q", p)
 	}
 	// A stopped session keeps its tools; they answer that its computer
 	// does not run.

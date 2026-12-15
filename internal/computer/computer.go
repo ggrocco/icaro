@@ -260,18 +260,19 @@ func (m *Manager) Profile(ctx context.Context, owner Owner) (string, error) {
 	return "", fmt.Errorf("%w: computers for %q owners are not supported", ErrNoComputer, owner.Kind)
 }
 
-// sessionProfile is the computer profile a session's agent profile names
-// (ADR 0053, settled question 2). Only coding sessions, an agent's or an
-// agent step's, have one.
+// sessionProfile is the computer profile of a session: the one its agent
+// profile names, or the one its desktop implies (ADR 0053, settled
+// questions 2 and 3). Only coding sessions, an agent's or an agent
+// step's, have one.
 func (m *Manager) sessionProfile(row *store.SessionRow) (string, error) {
 	if row.Kind != session.KindAgent && row.Kind != session.KindStep {
 		return "", fmt.Errorf("%w: session %s is a %s session; only coding sessions have a computer", ErrNoComputer, row.ID, row.Kind)
 	}
-	name := m.o.Config.Profiles[row.Profile].Computer
+	name := m.o.Config.SessionComputer(row.Profile)
 	if name == "" {
-		return "", fmt.Errorf("%w: session %s's profile %s names no computer; set profiles.%s.computer to a computer profile", ErrNoComputer, row.ID, row.Profile, row.Profile)
+		return "", fmt.Errorf("%w: session %s's profile %s has no desktop and names no computer; set profiles.%s.computer to a computer profile", ErrNoComputer, row.ID, row.Profile, row.Profile)
 	}
-	if _, ok := m.o.Config.Computers.Profiles[name]; !ok {
+	if _, ok := m.o.Config.ComputerProfile(name); !ok {
 		return "", fmt.Errorf("%w: session %s's computer profile %q is not in computers.profiles", ErrNoComputer, row.ID, name)
 	}
 	return name, nil
@@ -761,7 +762,7 @@ func (m *Manager) start(ctx context.Context, row *store.ComputerRow) error {
 // bringUp pins the image, picks the runtime, prepares the directories
 // and starts the containers.
 func (m *Manager) bringUp(ctx context.Context, row *store.ComputerRow) (container.ComputerAttachment, error) {
-	prof, ok := m.o.Config.Computers.Profiles[row.Profile]
+	prof, ok := m.o.Config.ComputerProfile(row.Profile)
 	if !ok {
 		return container.ComputerAttachment{}, fmt.Errorf("computer profile %q is not in computers.profiles", row.Profile)
 	}

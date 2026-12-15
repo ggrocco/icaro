@@ -3,43 +3,31 @@ package desktopsvc
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"testing"
 
+	"icaro/internal/computer"
 	"icaro/internal/service"
 	"icaro/internal/session"
 	"icaro/internal/vault"
 )
 
+// fakeSessions knows s1 (a desktop profile's session), c1 and c2 (a
+// profile that names a computer) and plain (neither).
 type fakeSessions struct{}
-
-func (fakeSessions) Desktop(_ context.Context, id string) (*session.DesktopTarget, error) {
-	switch id {
-	case "s1":
-		return &session.DesktopTarget{SessionID: "s1", Profile: "browser"}, nil
-	case "plain":
-		return nil, &session.ErrInvalid{Msg: "session plain has no desktop"}
-	case "boom":
-		return nil, errors.New("db down")
-	}
-	return nil, session.ErrNotFound
-}
 
 func (fakeSessions) Get(_ context.Context, id string) (*session.Session, error) {
 	switch id {
+	case "s1":
+		return &session.Session{ID: id, Profile: "browser"}, nil
 	case "c1", "c2":
 		return &session.Session{ID: id, Profile: "coder"}, nil
-	case "cboom":
+	case "plain":
+		return &session.Session{ID: id, Profile: "claude"}, nil
+	case "boom", "cboom":
 		return nil, errors.New("db down")
 	}
 	return nil, session.ErrNotFound
-}
-
-func (fakeSessions) DesktopStream(_ context.Context, id string, in io.Reader, out io.Writer) error {
-	b, _ := io.ReadAll(in)
-	_, err := out.Write(append([]byte(id+":"), b...))
-	return err
 }
 
 type rows struct {
@@ -55,39 +43,53 @@ func (r *rows) Record(_ context.Context, a vault.Actor, action, outcome, reason 
 	return nil
 }
 
+// TestDesktop: a session's desktop is its computer (ADR 0053, settled
+// question 3), started when it is opened; every open and close is
+// audited, and no record means no view.
 func TestDesktop(t *testing.T) {
 	ctx := context.Background()
-	audit := &rows{}
-	s := New(fakeSessions{}, audit)
+	f := newLeaseFixture(t)
 
-	v, err := s.Open(ctx, "alice", "s1", "")
+	v, err := f.s.Open(ctx, "alice", "s1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	c, _ := f.comp.Get(ctx, computer.Session("s1"))
+	if c.ID == "" || v.what != "computer "+c.ID {
+		t.Fatalf("the desktop did not start the computer: %+v %q", c, v.what)
+	}
 	var out strings.Builder
-	if err := v.Stream(ctx, strings.NewReader(hello), &out); err != nil || out.String() != "s1:RFB 003.008\n\x01\x01" {
+	if err := v.Stream(ctx, strings.NewReader(hello), &out); err != nil || out.String() != "RFB 003.008\n" {
 		t.Fatalf("%q %v", out.String(), err)
 	}
+	relayed(t, f.comp.got, "RFB 003.008\n\x01\x01")
 	v.Close(ctx, nil)
 	v.Close(ctx, errors.New("cut"))
-	if len(audit.got) != 3 || audit.got[0] != "alice s1 browser desktop_open ok " ||
-		!strings.HasPrefix(audit.got[1], "alice s1 browser desktop_close ok open 0s") ||
-		!strings.HasSuffix(audit.got[2], "error open 0s: cut") {
-		t.Fatalf("%q", audit.got)
+	if len(f.audit.got) != 3 || f.audit.got[0] != "alice s1 browser desktop_open ok computer "+c.ID ||
+		!strings.HasPrefix(f.audit.got[1], "alice s1 browser desktop_close ok computer "+c.ID+", open 0s") ||
+		!strings.HasSuffix(f.audit.got[2], "error computer "+c.ID+", open 0s: cut") {
+		t.Fatalf("%q", f.audit.got)
 	}
 
-	if _, err := s.Open(ctx, "alice", "nope", ""); !errors.Is(err, service.ErrNotFound) {
+	if _, err := f.s.Open(ctx, "alice", "nope", ""); !errors.Is(err, service.ErrNotFound) {
 		t.Fatal(err)
 	}
 	var br *service.BadRequest
-	if _, err := s.Open(ctx, "alice", "plain", ""); !errors.As(err, &br) {
+	if _, err := f.s.Open(ctx, "alice", "plain", ""); !errors.As(err, &br) ||
+		br.Msg != "session plain has no desktop: its profile claude has none and names no computer profile" {
 		t.Fatal(err)
 	}
-	if _, err := s.Open(ctx, "alice", "boom", ""); err == nil || err.Error() != "db down" {
+	if _, err := f.s.Open(ctx, "alice", "boom", ""); err == nil || err.Error() != "db down" {
+		t.Fatal(err)
+	}
+	// Without computers there is no desktop.
+	var un *service.Unavailable
+	if _, err := New(fakeSessions{}, f.audit).Open(ctx, "alice", "s1", ""); !errors.As(err, &un) {
 		t.Fatal(err)
 	}
 	// No record, no view.
-	if _, err := New(fakeSessions{}, &rows{fail: true}).Open(ctx, "alice", "s1", ""); err == nil || !strings.Contains(err.Error(), "audit the desktop open") {
+	f.audit.fail = true
+	if _, err := f.s.Open(ctx, "alice", "s1", ""); err == nil || !strings.Contains(err.Error(), "audit the desktop open") {
 		t.Fatal(err)
 	}
 }

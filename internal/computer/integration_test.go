@@ -24,6 +24,7 @@ import (
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
+	"icaro/internal/mcp"
 	"icaro/internal/paths"
 	"icaro/internal/store"
 )
@@ -475,8 +476,11 @@ func fileTools(t *testing.T, ctx context.Context, b *Browsers, ws *fakeWorkspace
 }
 
 // TestSessionComputerPreviewDocker starts a coding session's computer for
-// real, with the route to its own preview (ADR 0053, settled question 2):
-// the browser opens the preview by the URL people use, and the proxy
+// real, with the route to its own preview (ADR 0053, settled question 2).
+// The session's profile has a desktop, which is its computer (settled
+// question 3), and its agent checks the preview as an agent does, through
+// the browser tools on its MCP server: browser_tabs gives the preview's
+// address, which it opens by the URL people use and reads. The proxy
 // refuses another preview, by its URL or its service's name, and the
 // session's own service by its name. Removing the session removes the
 // computer and its directory. It needs ICARO_TEST_COMPUTER_IMAGE.
@@ -532,10 +536,10 @@ func TestSessionComputerPreviewDocker(t *testing.T) {
 	dc := &container.DockerComputers{Engine: eng, HelperBinary: staticIcaro(t), Namespace: ns, PreviewNetwork: previews, Log: slog.Default()}
 	t.Cleanup(func() { _ = dc.Sweep(context.Background(), nil) })
 	cfg := &config.Config{
-		Limits:   config.Limits{MemoryMB: 2048, CPUs: 1, Pids: 1024},
-		Profiles: map[string]config.ProfileConfig{"coder": {Agent: "claude", Computer: "web"}},
-		Computers: config.ComputersConfig{MaxActive: 1, IdleTimeout: time.Hour, Image: image,
-			Profiles: map[string]config.ComputerProfile{"web": {Runtime: rt, Resolution: "1280x800", ShmMB: 1024}}},
+		Limits: config.Limits{MemoryMB: 2048, CPUs: 1, Pids: 1024},
+		Profiles: map[string]config.ProfileConfig{"coder": {Agent: "claude", Egress: []string{}, Runtime: rt,
+			Desktop: &config.DesktopConfig{Enabled: true, Resolution: "1280x800", ShmMB: 1024}}},
+		Computers: config.ComputersConfig{MaxActive: 1, IdleTimeout: time.Hour, Image: image},
 	}
 	m := New(Options{Store: st, Config: cfg, Layout: paths.Layout{Root: t.TempDir()}, Runtime: dc, Log: slog.Default(),
 		PickRuntime: func(ctx context.Context, configured string) (string, error) {
@@ -552,7 +556,7 @@ func TestSessionComputerPreviewDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Status != store.ComputerRunning || c.Preview != "app.localhost:8780" {
+	if c.Status != store.ComputerRunning || c.Preview != "app.localhost:8780" || c.Profile != "desktop:coder" {
 		t.Fatalf("computer %+v", c)
 	}
 	browserVersion(t, ctx, m, owner)
@@ -563,19 +567,29 @@ func TestSessionComputerPreviewDocker(t *testing.T) {
 	<-b.started
 	defer func() { bcancel(); <-bDone }()
 
+	// The agent's check of its preview, through its MCP server.
+	srv := mcp.NewServer("icaro", "test", "")
+	RegisterSessionBrowserTools(srv, b)
+	cl := mcp.InProcess(srv, mcp.Caller{SessionID: ses.ID})
+	r, text := call(t, cl, ToolBrowserTabs, nil)
+	m1 := regexp.MustCompile(`"preview": "([^"]+)"`).FindStringSubmatch(text)
+	if r.IsError || m1 == nil || m1[1] != "http://app.localhost:8780/" {
+		t.Fatalf("browser_tabs: %s", text)
+	}
+	r, text = call(t, cl, ToolBrowserOpen, map[string]any{"url": m1[1]})
+	tab := regexp.MustCompile(`"tab": "([^"]+)"`).FindStringSubmatch(text)
+	if r.IsError || tab == nil {
+		t.Fatalf("browser_open: %s", text)
+	}
+	if r, text = call(t, cl, ToolBrowserSnapshot, map[string]any{"tab": tab[1]}); r.IsError || !strings.Contains(text, "own-preview") {
+		t.Fatalf("the session's preview: %s", text)
+	}
 	caller := SessionCaller(ses.ID)
-	res, err := b.Open(ctx, caller, "http://app.localhost:8780/")
-	if err != nil {
-		t.Fatalf("open the preview: %v", err)
-	}
-	if text, _, err := b.Snapshot(ctx, caller, res.Tab); err != nil || !strings.Contains(text, "own-preview") {
-		t.Fatalf("the session's preview: %v\n%s", err, text)
-	}
 	for _, u := range []string{"http://other.localhost:8780/", "http://other-web:8000/", "http://app-web:8000/", "http://app.localhost:8000/"} {
-		if _, err := b.Navigate(ctx, caller, res.Tab, Navigation{URL: u}); err != nil {
+		if _, err := b.Navigate(ctx, caller, tab[1], Navigation{URL: u}); err != nil {
 			t.Fatalf("navigate %s: %v", u, err)
 		}
-		text, _, err := b.Snapshot(ctx, caller, res.Tab)
+		text, _, err := b.Snapshot(ctx, caller, tab[1])
 		if err != nil || strings.Contains(text, "-preview") || !strings.Contains(text, "is not in this profile's egress allowlist") {
 			t.Fatalf("%s was not refused: %v\n%s", u, err, text)
 		}
