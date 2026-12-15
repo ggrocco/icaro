@@ -163,7 +163,7 @@ ADR 0050's desktop facet stays for interactive coding sessions: the agent and th
   - `computers.*` configuration;
   - per-bot networks and proxies;
   - the `icaro computer-host` and `icaro computer-bridge` subcommands;
-  - `~/.icaro/bots/<id>/{browser,downloads}`.
+  - `~/.icaro/bots/<id>/{browser,downloads,uploads}` (settled question 5).
 - **Weaker on macOS.** Computers on macOS (Docker Desktop) have neither Kata nor gVisor. Doctor and the docs say so.
 - **The shared address guard is a prerequisite.** It closes the same gap for agent profiles.
 - **Coding sessions lose Playwright MCP.** With session desktops on computers (settled question 3), an agent checking a preview uses the browser tools, with no page scripts.
@@ -186,3 +186,8 @@ ADR 0050's desktop facet stays for interactive coding sessions: the agent and th
 
    `images/agent-browser` stops being the desktop image. A profile that still names it keeps working for one release, with a doctor warning, before the image is retired. This amends ADR 0050 again: its viewer, relay and noVNC page stay, its in-container browser goes.
 4. **Tab state is the daemon's, not the supervisor's.** Settled while building the browser tools. Only the daemon knows which thread opened a tab and which action was in flight when contact was lost, so its store keeps the tabs (`computer_tabs`), and the supervisor keeps no state. A reset forgets them with the browser profile.
+5. **How files cross.** Settled while building downloads and uploads. The agent container and the computer still share no directory; every file crosses through the daemon.
+   - **Downloads are named by id.** The daemon has the browser save each download under its download id (`Browser.setDownloadBehavior` with `allowAndName`) and report its progress, so no name a page chooses is ever a path on the host. A download over the cap (`computers.max_file_mb`, default 512) is cancelled as soon as its size shows.
+   - **The copy never replaces a file.** A finished download is opened through an `os.Root` of the downloads directory with `safefile.Open`, then written through the workspace's own `os.Root` (the session manager's `SaveBotFile`) to a hidden temporary file that is hard-linked into place, as `name (2).ext` and so on when the name is taken. The page's name is cut to its last path element, cleared of control characters and leading dots, capped at 120 bytes, and redacted ([ADR 0055](0055-vault-sign-in.md)). The browser's copy is then removed.
+   - **Downloads belong to a thread.** A download is the thread's whose tab's frame began it; one with no such tab is shown to every thread of the bot.
+   - **Uploads are staged read-only.** The daemon copies the named workspace files into a new directory under `~/.icaro/bots/<id>/uploads`, which the computer mounts read-only at `/computer/uploads`, so it cannot change what it is given. A page reads a file when its form is sent, so the last 8 uploads stay staged, and a computer's start clears them.

@@ -75,6 +75,18 @@ func (be *benv) formDoc() {
 		86: {role: "checkbox", name: "Once", facts: shown("tag", "input", "type", "checkbox", "checked", false), click: "vanish"},
 		87: el("textbox", "Nowhere", field("text")),
 		88: el("button", "Odd", shown("garbage", true)),
+		89: {role: "link", name: "Report", facts: shown("tag", "a"), click: "download", file: "report.pdf", data: "%PDF report"},
+		90: {role: "link", name: "Sneaky", facts: shown("tag", "a"), click: "download", file: "../../etc/" + testSecret + ".txt", data: "s"},
+		91: {role: "link", name: "Huge", facts: shown("tag", "a"), click: "download", file: "huge.iso", size: 3 << 20},
+		92: {role: "link", name: "Changed mind", facts: shown("tag", "a"), click: "download", file: "x.zip", data: "x", cancel: true},
+		// File inputs, hidden as pages hide them, and the buttons that
+		// open their choosers.
+		93: el("button", "Photo", shown("tag", "input", "type", "file", "visible", false)),
+		94: el("button", "Attachments", shown("tag", "input", "type", "file", "multiple", true, "visible", false)),
+		95: el("button", "Locked", shown("tag", "input", "type", "file", "disabled", true)),
+		96: {role: "button", name: "Attach", facts: shown(), click: "chooser:94:selectMultiple"},
+		97: {role: "button", name: "Change photo", facts: shown(), click: "chooser:93:selectSingle"},
+		98: {role: "button", name: "Pick a folder", facts: shown(), click: "chooser:0:selectSingle"},
 	}
 	els[87].steal = -1
 	boxes := map[int64][]float64{}
@@ -89,6 +101,9 @@ func (be *benv) formDoc() {
 	boxes[60], boxes[65] = quad(0, 25, 200, 55), quad(0, 265, 200, 295) // over Covered (51) and Framed (64)
 	boxes[76], boxes[82] = quad(0, 535, 200, 565), quad(0, 625, 200, 655)
 	boxes[69], boxes[80] = quad(0, 900, 100, 920), quad(400, 0, 700, 300)
+	for i, b := range []int64{89, 90, 91, 92, 96, 97, 98} {
+		boxes[b] = quad(800, float64(30*i), 900, float64(30*i+20))
+	}
 	be.fc.doc(formURL, &fakeDoc{title: "Form", els: els, boxes: boxes, onTop: []int64{60, 61, 65, 76, 82}})
 }
 
@@ -409,6 +424,9 @@ func TestBrowserDialog(t *testing.T) {
 	wantErr(t, "while open", err, ErrBrowserInput, "answer it with browser_dialog")
 	if s := be.snapshot(tab); !strings.Contains(s, `dialog: alert "Sure?"`) || !strings.Contains(s, "waits for the dialog") {
 		t.Fatalf("snapshot %s", s)
+	}
+	if v, err := be.b.SnapshotImage(ctx, be.c, tab, true); err != nil || v.Image != nil || v.NoImage != "the page waits for a dialog" {
+		t.Fatalf("an image while a dialog is open %+v %v", v, err)
 	}
 	if _, err := be.b.Dialog(ctx, be.c, tab, DialogAnswer{Accept: true, Text: "yes"}); err != nil {
 		t.Fatal(err)

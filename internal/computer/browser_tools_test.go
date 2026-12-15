@@ -3,6 +3,7 @@ package computer
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -61,9 +62,9 @@ func TestBrowserTools(t *testing.T) {
 	srv := mcp.NewServer("icaro", "test", "")
 	RegisterBrowserTools(srv, be.b, callers)
 	cl := mcp.InProcess(srv, mcp.Caller{})
-	all := []string{ToolBrowserCheck, ToolBrowserClick, ToolBrowserClose, ToolBrowserDialog, ToolBrowserHover, ToolBrowserNavigate, ToolBrowserOpen,
+	all := []string{ToolBrowserCheck, ToolBrowserClick, ToolBrowserClose, ToolBrowserDialog, ToolBrowserDownloads, ToolBrowserHover, ToolBrowserNavigate, ToolBrowserOpen,
 		ToolBrowserPress, ToolBrowserScreenshot, ToolBrowserScroll, ToolBrowserSelect, ToolBrowserSnapshot, ToolBrowserSteps, ToolBrowserTabs,
-		ToolBrowserType, ToolBrowserWait}
+		ToolBrowserType, ToolBrowserUpload, ToolBrowserWait}
 
 	// Only a bot with a computer is served the tools.
 	if tools, err := cl.ListTools(ctx); err != nil || len(tools) != 0 {
@@ -101,9 +102,19 @@ func TestBrowserTools(t *testing.T) {
 	if source, body := unwrap(t, text); source != "browser" || !strings.Contains(body, `"tab": "`+tab+`"`) || strings.Contains(body, testSecret) {
 		t.Fatalf("tabs %s", text)
 	}
+	_, text = call(t, cl, ToolBrowserDownloads, nil)
+	if source, body := unwrap(t, text); source != "browser" || !strings.Contains(body, `"downloads": []`) {
+		t.Fatalf("downloads %s", text)
+	}
 	_, text = call(t, cl, ToolBrowserSnapshot, map[string]any{"tab": tab})
 	if source, body := unwrap(t, text); source != "browser:https://shop.test" || !strings.HasPrefix(body, "page https://shop.test/?token=[redacted]") {
 		t.Fatalf("snapshot %s", text)
+	}
+	// An image of the viewport joins the snapshot's text when asked for.
+	res, text = call(t, cl, ToolBrowserSnapshot, map[string]any{"tab": tab, "image": true})
+	if len(res.Content) != 2 || res.Content[1].Type != "image" || res.Content[1].MimeType != "image/png" || res.Content[1].Data == "" ||
+		!strings.Contains(text, "(page unchanged)") || strings.Contains(text, "no image") {
+		t.Fatalf("snapshot image %+v", res)
 	}
 	res, text = call(t, cl, ToolBrowserScreenshot, map[string]any{"tab": tab, "ref": "@1:0:12"})
 	if len(res.Content) != 2 || res.Content[1].Type != "image" || res.Content[1].MimeType != "image/png" || res.Content[1].Data == "" ||
@@ -182,8 +193,12 @@ func TestBrowserTools(t *testing.T) {
 		}
 		lines = append(lines, l)
 	}
-	if len(lines) != 15 {
+	if len(lines) != 17 {
 		t.Fatalf("%d log lines:\n%s", len(lines), raw)
+	}
+	// Images are not logged.
+	if strings.Contains(string(raw), base64.StdEncoding.EncodeToString([]byte("png:null"))) {
+		t.Fatalf("an image in the log:\n%s", raw)
 	}
 	first := lines[0]
 	if first.Tool != ToolBrowserOpen || first.Tab != tab || first.Origin != "https://shop.test" || first.Outcome != "ok" ||

@@ -67,6 +67,9 @@ type BrowserOptions struct {
 	Secrets interface {
 		Values(ctx context.Context) ([]string, error)
 	}
+	// Workspaces takes finished downloads and gives uploads; without it
+	// downloads stay in the computer's downloads directory.
+	Workspaces Workspaces
 	// CallTimeout bounds a tool call (DefaultCallTimeout).
 	CallTimeout time.Duration
 	Now         func() time.Time
@@ -205,8 +208,10 @@ type browserOp struct {
 	// browser_close).
 	navigates bool
 	run       func(ctx context.Context, x *opEnv) (any, error)
-	ctx       context.Context
-	reply     chan opResult
+	// local answers an op with no tab from the loop's state.
+	local func(d *driver, st *driverState, thread string) any
+	ctx   context.Context
+	reply chan opResult
 	// Owned by the loop.
 	cancel context.CancelFunc
 	lost   bool
@@ -224,6 +229,13 @@ type tabView struct {
 	Dialog                          string
 	Frames                          []string // frame ids by snapshot index
 	Last                            string   // the last snapshot's text
+	// Began counts the downloads the tab began; Recent names the latest.
+	Began  int
+	Recent []string
+	// Chooser is the file chooser open on the tab; Choosers counts those
+	// it opened.
+	Chooser  fileChooser
+	Choosers int
 }
 
 // tabUpdate is what an op changes in its tab's state.
@@ -233,6 +245,8 @@ type tabUpdate struct {
 	frames          []string
 	last            *string
 	closed          bool
+	// chose is set once the op answered the tab's file chooser.
+	chose bool
 }
 
 // opEnv is an op's access to the browser and the loop.
@@ -253,11 +267,16 @@ type tab struct {
 	last     string
 	inflight *browserOp
 	queue    []*browserOp
+	began    int
+	recent   []string
+	chooser  fileChooser
+	choosers int
 }
 
 func (t *tab) view() tabView {
 	return tabView{ID: t.row.ID, Target: t.row.TargetID, Session: t.session, URL: t.row.URL, Title: t.row.Title, Rev: t.rev,
-		Dialog: t.dialog, Frames: append([]string(nil), t.frames...), Last: t.last}
+		Dialog: t.dialog, Frames: append([]string(nil), t.frames...), Last: t.last, Began: t.began, Recent: slices.Clone(t.recent),
+		Chooser: t.chooser, Choosers: t.choosers}
 }
 
 // driver owns one computer's bridge connection, tabs and queues.
@@ -270,6 +289,7 @@ type driver struct {
 	results   chan opDone
 	waits     chan *eventWait
 	views     chan viewReq
+	savedc    chan savedDownload
 	quit      chan struct{}
 	done      chan struct{}
 }
@@ -297,7 +317,7 @@ type eventWait struct {
 
 func newDriver(b *Browsers, owner Owner, id, container string) *driver {
 	return &driver{b: b, owner: owner, id: id, container: container, ops: make(chan *browserOp), results: make(chan opDone),
-		waits: make(chan *eventWait), views: make(chan viewReq), quit: make(chan struct{}), done: make(chan struct{})}
+		waits: make(chan *eventWait), views: make(chan viewReq), savedc: make(chan savedDownload), quit: make(chan struct{}), done: make(chan struct{})}
 }
 
 // ended reports whether the driver's loop is over.
@@ -340,9 +360,10 @@ func (d *driver) do(o *browserOp) (any, error) {
 
 // loop is the driver's state.
 type driverState struct {
-	c     *cdp.Client
-	tabs  map[string]*tab // by tab id
-	waits []*eventWait
+	c         *cdp.Client
+	tabs      map[string]*tab // by tab id
+	waits     []*eventWait
+	downloads []*download
 }
 
 func (d *driver) run(parent context.Context) {
@@ -391,6 +412,8 @@ func (d *driver) run(parent context.Context) {
 				v = t.view()
 			}
 			r.reply <- v
+		case sd := <-d.savedc:
+			d.saved(st, sd)
 		case ev, ok := <-c.Events():
 			if !ok {
 				d.fail(ctx, st, c.Err())
@@ -411,6 +434,7 @@ func (d *driver) attach(ctx context.Context, st *driverState) error {
 	if err := d.discover(ctx, st); err != nil {
 		return err
 	}
+	d.downloadsTo(ctx, st)
 	var targets struct {
 		TargetInfos []targetInfo `json:"targetInfos"`
 	}
@@ -493,7 +517,7 @@ func (d *driver) reopen(ctx context.Context, st *driverState) {
 func (d *driver) accept(ctx context.Context, st *driverState, o *browserOp) {
 	if o.tab == "" && !o.open {
 		// Browser-level: answered from the loop's state.
-		o.reply <- opResult{val: d.list(st, o.thread)}
+		o.reply <- opResult{val: o.local(d, st, o.thread)}
 		return
 	}
 	var t *tab
@@ -577,6 +601,9 @@ func (d *driver) finish(ctx context.Context, st *driverState, r opDone) {
 	}
 	if u.last != nil {
 		t.last = *u.last
+	}
+	if u.chose {
+		t.chooser = fileChooser{}
 	}
 	if r.op.navigates && r.res.err == nil && t.row.Fenced {
 		t.row.Fenced, changed = false, true
@@ -682,7 +709,10 @@ func (d *driver) event(ctx context.Context, st *driverState, ev cdp.Event) {
 		if err := st.c.Call(ctx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil); err != nil {
 			d.b.o.Log.Error("browser: watch targets", "computer", d.id, "err", err)
 		}
+		d.downloadsTo(ctx, st)
 		d.reopen(ctx, st)
+	case "Browser.downloadWillBegin", "Browser.downloadProgress":
+		d.downloadEvent(ctx, st, ev)
 	case "Target.targetCreated":
 		var p struct {
 			TargetInfo targetInfo `json:"targetInfo"`
@@ -753,9 +783,10 @@ func (d *driver) event(ctx context.Context, st *driverState, ev cdp.Event) {
 		}
 		if json.Unmarshal(ev.Params, &p) == nil && p.Frame.ParentID == "" {
 			if t := d.bySession(st, ev.SessionID); t != nil {
-				// A new document: older references are stale.
+				// A new document: older references are stale, and its
+				// file chooser went with the old one.
 				t.rev++
-				t.last, t.frames, t.dialog = "", nil, ""
+				t.last, t.frames, t.dialog, t.chooser = "", nil, "", fileChooser{}
 			}
 		}
 	case "Page.javascriptDialogOpening":
@@ -768,6 +799,8 @@ func (d *driver) event(ctx context.Context, st *driverState, ev cdp.Event) {
 		if t := d.bySession(st, ev.SessionID); t != nil {
 			t.dialog = ""
 		}
+	case "Page.fileChooserOpened":
+		d.chooserOpened(st, ev)
 	}
 }
 
@@ -863,7 +896,8 @@ func (x *opEnv) refresh(ctx context.Context) {
 		return
 	}
 	if v := <-r.reply; v.ID != "" {
-		x.tab.Rev, x.tab.Dialog = v.Rev, v.Dialog
+		x.tab.Rev, x.tab.Dialog, x.tab.Began, x.tab.Recent = v.Rev, v.Dialog, v.Began, v.Recent
+		x.tab.Chooser, x.tab.Choosers = v.Chooser, v.Choosers
 	}
 }
 

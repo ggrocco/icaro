@@ -122,7 +122,7 @@ var _ ComputerEngine = (*computerFake)(nil)
 func computerSpec() ComputerSpec {
 	return ComputerSpec{ID: "c_ABC", Image: "computer@sha256:1", Runtime: "runsc", Resolution: "1280x800", ShmBytes: 1 << 30,
 		Limits: sandbox.Limits{MemoryBytes: 2 << 30, Pids: 1024}, Egress: []string{"*", "private:portal.lan:8443"},
-		Browser: "/h/bots/b1/browser", Downloads: "/h/bots/b1/downloads", User: "1000:1000"}
+		Browser: "/h/bots/b1/browser", Downloads: "/h/bots/b1/downloads", Uploads: "/h/bots/b1/uploads", User: "1000:1000"}
 }
 
 // TestDockerComputersStart checks what a computer is made of (ADR 0053):
@@ -167,8 +167,10 @@ func TestDockerComputersStart(t *testing.T) {
 	case !strings.Contains(hc.Tmpfs[computerHome], "mode=1777"):
 		t.Fatalf("home tmpfs %v", hc.Tmpfs)
 	}
-	if len(hc.Mounts) != 2 || hc.Mounts[0].Source != "/h/bots/b1/browser" || hc.Mounts[0].Target != ComputerBrowserPath ||
-		hc.Mounts[1].Target != ComputerDownloadsPath || hc.Mounts[0].ReadOnly {
+	// The computer cannot change what is staged for it to upload.
+	if len(hc.Mounts) != 3 || hc.Mounts[0].Source != "/h/bots/b1/browser" || hc.Mounts[0].Target != ComputerBrowserPath ||
+		hc.Mounts[1].Target != ComputerDownloadsPath || hc.Mounts[0].ReadOnly || hc.Mounts[1].ReadOnly ||
+		hc.Mounts[2].Source != "/h/bots/b1/uploads" || hc.Mounts[2].Target != ComputerUploadsPath || !hc.Mounts[2].ReadOnly {
 		t.Fatalf("mounts %+v", hc.Mounts)
 	}
 	if got := strings.Join(comp.Cmd, " "); got != "--proxy icaro-egress:3128 --resolution 1280x800 --profile /computer/browser --downloads /computer/downloads" {
@@ -215,6 +217,11 @@ func TestDockerComputersStartFailures(t *testing.T) {
 	ctx := context.Background()
 	if _, err := (&DockerComputers{Engine: newComputerFake()}).Start(ctx, ComputerSpec{ID: "c_1"}); err == nil {
 		t.Fatal("an incomplete spec is refused")
+	}
+	noUploads := computerSpec()
+	noUploads.Uploads = ""
+	if _, err := (&DockerComputers{Engine: newComputerFake()}).Start(ctx, noUploads); err == nil {
+		t.Fatal("a spec with no uploads directory is refused")
 	}
 	boom := errors.New("boom")
 	for method, want := range map[string]string{

@@ -76,6 +76,9 @@ type ComputersConfig struct {
 	// Image is the computer image. A computer pins the digest it resolves
 	// to when it first starts, and keeps it until it is reset.
 	Image string `yaml:"image"`
+	// MaxFileMB caps each file a computer downloads into a workspace, or
+	// uploads from one.
+	MaxFileMB int64 `yaml:"max_file_mb"`
 	// Profiles are the computer profiles a bot or an agent profile names.
 	Profiles map[string]ComputerProfile `yaml:"profiles"`
 }
@@ -334,6 +337,9 @@ func validateComputers(c ComputersConfig) []error {
 	if strings.TrimSpace(c.Image) == "" {
 		errs = append(errs, errors.New("computers.image must name an image"))
 	}
+	if c.MaxFileMB < 1 {
+		errs = append(errs, errors.New("computers.max_file_mb must be >= 1"))
+	}
 	for key, d := range map[string]time.Duration{"idle_timeout": c.IdleTimeout, "handoff_timeout": c.HandoffTimeout} {
 		if d <= 0 {
 			errs = append(errs, fmt.Errorf("computers.%s must be > 0", key))
@@ -583,6 +589,7 @@ func Defaults() map[string]any {
 		"computers.idle_timeout":       "15m",
 		"computers.handoff_timeout":    "30m",
 		"computers.image":              DefaultComputerImage,
+		"computers.max_file_mb":        512,
 		"memory.distill.enabled":       true,
 		"memory.distill.model":         "auto",
 		"memory.distill.cpus":          2.0,

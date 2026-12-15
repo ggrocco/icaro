@@ -61,6 +61,14 @@ type ActionResult struct {
 	Selected string `json:"selected,omitempty"`
 	// Checked is the state browser_check left.
 	Checked *bool `json:"checked,omitempty"`
+	// Downloads names the downloads the action began; browser_downloads
+	// tells when each is saved in /workspace/downloads.
+	Downloads []string `json:"downloads_started,omitempty"`
+	// FileChooser is a file chooser the action opened, which waits for
+	// browser_upload.
+	FileChooser string `json:"file_chooser,omitempty"`
+	// Files are the workspace files browser_upload gave the input.
+	Files []string `json:"files,omitempty"`
 }
 
 // createTarget opens a new target for the op's tab and loads url in it;
@@ -102,7 +110,9 @@ func (x *opEnv) session(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	// A file chooser the page opens is reported, never shown: no one at
+	// the screen would answer it, and browser_upload does.
+	return x.c.Call(ctx, r.SessionID, "Page.setInterceptFileChooserDialog", map[string]any{"enabled": true}, nil)
 }
 
 func isNavigation(ev cdp.Event) bool {
@@ -352,28 +362,85 @@ func opClose(ctx context.Context, x *opEnv) (any, error) {
 type snapshotOut struct {
 	Text, URL string
 	Image     []byte
+	// NoImage says why an image asked for is missing.
+	NoImage string
 }
 
+// maxImageWidth caps the width of a snapshot's image (ADR 0054, settled
+// question 1).
+const maxImageWidth = 1280
+
 // opSnapshot reads the page's accessibility tree into a snapshot (ADR
-// 0054), redacting values the agent must not see.
-func opSnapshot(redact func(string) string) func(context.Context, *opEnv) (any, error) {
+// 0054), redacting values the agent must not see; with image it adds a
+// capture of the viewport.
+func opSnapshot(redact func(string) string, image bool) func(context.Context, *opEnv) (any, error) {
 	return func(ctx context.Context, x *opEnv) (any, error) {
 		if err := x.session(ctx); err != nil {
 			return nil, err
 		}
 		s, err := x.snapshot(ctx, redact)
-		if err != nil {
+		if err != nil || !image {
+			return s, err
+		}
+		if x.tab.Dialog != "" {
+			// The page draws nothing until the dialog is answered.
+			s.NoImage = "the page waits for a dialog"
+			return s, nil
+		}
+		if s.Image, err = x.viewportImage(ctx); err != nil {
 			return nil, err
 		}
 		return s, nil
 	}
 }
 
+// viewportImage captures the viewport, scaled down to maxImageWidth.
+func (x *opEnv) viewportImage(ctx context.Context) ([]byte, error) {
+	var m struct {
+		CSSLayoutViewport struct {
+			ClientWidth  float64 `json:"clientWidth"`
+			ClientHeight float64 `json:"clientHeight"`
+			PageX        float64 `json:"pageX"`
+			PageY        float64 `json:"pageY"`
+		} `json:"cssLayoutViewport"`
+	}
+	if err := x.c.Call(ctx, x.tab.Session, "Page.getLayoutMetrics", nil, &m); err != nil {
+		return nil, err
+	}
+	v := m.CSSLayoutViewport
+	if v.ClientWidth <= maxImageWidth || v.ClientHeight <= 0 {
+		return x.capture(ctx, nil)
+	}
+	return x.capture(ctx, map[string]any{"x": v.PageX, "y": v.PageY, "width": v.ClientWidth, "height": v.ClientHeight,
+		"scale": maxImageWidth / v.ClientWidth})
+}
+
+// capture takes a PNG of the viewport, or of clip on the page. Every
+// capture of a page goes through here, so a rule that refuses one
+// (ADR 0055) refuses them all.
+func (x *opEnv) capture(ctx context.Context, clip map[string]any) ([]byte, error) {
+	params := map[string]any{"format": "png"}
+	if clip != nil {
+		params["clip"] = clip
+	}
+	var r struct {
+		Data string `json:"data"`
+	}
+	if err := x.c.Call(ctx, x.tab.Session, "Page.captureScreenshot", params, &r); err != nil {
+		return nil, err
+	}
+	png, err := base64.StdEncoding.DecodeString(r.Data)
+	if err != nil {
+		return nil, fmt.Errorf("the screenshot was not valid: %w", err)
+	}
+	return png, nil
+}
+
 // snapshot reads the page. While a JavaScript dialog is open the page
 // answers nothing else, so the snapshot shows only the dialog.
 func (x *opEnv) snapshot(ctx context.Context, redact func(string) string) (*snapshotOut, error) {
 	url, title := x.info(ctx)
-	p := page{URL: url, Title: title, Rev: x.tab.Rev, Dialog: x.tab.Dialog}
+	p := page{URL: url, Title: title, Rev: x.tab.Rev, Dialog: x.tab.Dialog, Chooser: x.tab.Chooser.line()}
 	if p.Dialog != "" {
 		text := redact(formatSnapshot(p, nil) + "(the page waits for the dialog: answer it with browser_dialog)\n")
 		x.update.last = &text
@@ -529,7 +596,7 @@ func opScreenshot(ref string) func(context.Context, *opEnv) (any, error) {
 		if err := x.session(ctx); err != nil {
 			return nil, err
 		}
-		params := map[string]any{"format": "png"}
+		var clip map[string]any
 		if ref != "" {
 			backend, _, err := x.resolveRef(ref)
 			if err != nil {
@@ -551,18 +618,12 @@ func opScreenshot(ref string) func(context.Context, *opEnv) (any, error) {
 			if err := x.c.Call(ctx, x.tab.Session, "Page.getLayoutMetrics", nil, &m); err != nil {
 				return nil, err
 			}
-			params["clip"] = map[string]any{"x": b.x0 + m.CSSLayoutViewport.PageX, "y": b.y0 + m.CSSLayoutViewport.PageY,
+			clip = map[string]any{"x": b.x0 + m.CSSLayoutViewport.PageX, "y": b.y0 + m.CSSLayoutViewport.PageY,
 				"width": b.x1 - b.x0, "height": b.y1 - b.y0, "scale": 1}
 		}
-		var r struct {
-			Data string `json:"data"`
-		}
-		if err := x.c.Call(ctx, x.tab.Session, "Page.captureScreenshot", params, &r); err != nil {
-			return nil, err
-		}
-		png, err := base64.StdEncoding.DecodeString(r.Data)
+		png, err := x.capture(ctx, clip)
 		if err != nil {
-			return nil, fmt.Errorf("the screenshot was not valid: %w", err)
+			return nil, err
 		}
 		url, _ := x.info(ctx)
 		return &snapshotOut{Image: png, URL: url}, nil

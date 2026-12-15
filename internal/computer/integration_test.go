@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,7 +221,8 @@ func dockerOut(t *testing.T, args ...string) string {
 // refusal.
 func browserTools(t *testing.T, ctx context.Context, m *Manager, st *store.Store, owner Owner) {
 	t.Helper()
-	b := NewBrowsers(BrowserOptions{Computers: m, Store: st, Log: slog.Default()})
+	ws := &fakeWorkspaces{root: t.TempDir()}
+	b := NewBrowsers(BrowserOptions{Computers: m, Store: st, Workspaces: ws, Log: slog.Default()})
 	bctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = b.Run(bctx); close(done) }()
@@ -257,6 +259,7 @@ func browserTools(t *testing.T, ctx context.Context, m *Manager, st *store.Store
 		t.Fatalf("back: %+v %v", res, err)
 	}
 	actingTools(t, ctx, b, c, tab)
+	fileTools(t, ctx, b, ws, c, tab)
 	if err := b.Close(ctx, c, tab); err != nil {
 		t.Fatal(err)
 	}
@@ -344,5 +347,92 @@ func actingTools(t *testing.T, ctx context.Context, b *Browsers, c Caller, tab s
 	}, func(StepOutcome) {})
 	if err != nil || !strings.Contains(out, "step 4 click") || strings.Contains(out, "failed") || !strings.Contains(out, `"bought pt true"`) {
 		t.Fatalf("steps: %v\n%s", err, out)
+	}
+}
+
+// filesForm is a page with a download, a file input, and a hidden one a
+// button opens; each input reports what it was given in the title.
+const filesForm = `<title>Files</title>
+<a download="report.txt" href="data:text/plain,hello%20report">Report</a>
+<input type=file aria-label=Photo onchange="document.title='photo '+this.files[0].name+' '+this.files[0].size">
+<input type=file multiple id=many style="display:none"
+  onchange="Promise.all([...this.files].map(f => f.text())).then(t => document.title = 'many ' + t.join('+'))">
+<button onclick="document.getElementById('many').click()">Attach</button>`
+
+// loadHTML loads a page from a data URL, which the tools themselves never
+// open, and returns its snapshot and its references by name.
+func loadHTML(t *testing.T, ctx context.Context, b *Browsers, c Caller, tab, html string) (string, map[string]string) {
+	t.Helper()
+	_, err := b.call(ctx, c, &browserOp{name: "load", tab: tab, acts: true, navigates: true, run: func(ctx context.Context, x *opEnv) (any, error) {
+		if err := x.session(ctx); err != nil {
+			return nil, err
+		}
+		_, _, err := x.navigate(ctx, "data:text/html,"+url.PathEscape(html))
+		return nil, err
+	}}, time.Minute)
+	if err != nil {
+		t.Fatalf("load the page: %v", err)
+	}
+	text, _, err := b.Snapshot(ctx, c, tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := map[string]string{}
+	for _, m := range regexp.MustCompile(`(@\d+:\d+:\d+) (\w+) "([^"]*)"`).FindAllStringSubmatch(text, -1) {
+		refs[m[3]] = m[1]
+	}
+	return text, refs
+}
+
+// fileTools downloads a file into the workspace, uploads workspace files
+// to a file input and to a file chooser a click opens, and takes a
+// snapshot with an image.
+func fileTools(t *testing.T, ctx context.Context, b *Browsers, ws *fakeWorkspaces, c Caller, tab string) {
+	t.Helper()
+	text, refs := loadHTML(t, ctx, b, c, tab, filesForm)
+	for _, n := range []string{"Report", "Photo", "Attach"} {
+		if refs[n] == "" {
+			t.Fatalf("no %s in the snapshot:\n%s", n, text)
+		}
+	}
+	res, err := b.Click(ctx, c, tab, Click{Ref: refs["Report"]})
+	if err != nil || !slices.Equal(res.Downloads, []string{"report.txt"}) {
+		t.Fatalf("download: %+v %v", res, err)
+	}
+	var dl Download
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		dls, err := b.Downloads(ctx, c)
+		if err != nil || len(dls) != 1 {
+			t.Fatalf("downloads %+v %v", dls, err)
+		}
+		if dl = dls[0]; dl.State != DownloadActive && dl.State != DownloadSaving {
+			break
+		}
+	}
+	if dl.State != DownloadSaved || dl.Path != "/workspace/downloads/report.txt" || ws.read(c.Bot, "downloads/report.txt") != "hello report" {
+		t.Fatalf("downloaded %+v: %q", dl, ws.read(c.Bot, "downloads/report.txt"))
+	}
+
+	ws.write(t, c.Bot, "cv.txt", "curriculum")
+	ws.write(t, c.Bot, "a.txt", "a")
+	ws.write(t, c.Bot, "b.txt", "b")
+	if res, err := b.Upload(ctx, c, tab, Upload{Ref: refs["Photo"], Files: []string{"cv.txt"}}); err != nil || res.Title != "photo cv.txt 10" {
+		t.Fatalf("upload to an input: %+v %v", res, err)
+	}
+	res, err = b.Click(ctx, c, tab, Click{Ref: refs["Attach"]})
+	if err != nil || res.FileChooser != "open for files: answer it with browser_upload" {
+		t.Fatalf("a click that opens a chooser: %+v %v", res, err)
+	}
+	if _, err := b.Upload(ctx, c, tab, Upload{Files: []string{"/workspace/a.txt", "b.txt"}}); err != nil {
+		t.Fatalf("answer the chooser: %v", err)
+	}
+	var view *PageView
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if view, err = b.SnapshotImage(ctx, c, tab, true); err != nil || strings.Contains(view.Text, `"many a+b"`) {
+			break
+		}
+	}
+	if err != nil || !strings.Contains(view.Text, `"many a+b"`) || !strings.HasPrefix(string(view.Image), "\x89PNG") || view.NoImage != "" {
+		t.Fatalf("the chooser's files, and an image: %v %d bytes\n%s", err, len(view.Image), view.Text)
 	}
 }

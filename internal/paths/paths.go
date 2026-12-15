@@ -101,6 +101,10 @@ func (l Layout) BotBrowser(id string) string { return filepath.Join(l.Bot(id), "
 // copies finished ones into the bot's workspace.
 func (l Layout) BotDownloads(id string) string { return filepath.Join(l.Bot(id), "downloads") }
 
+// BotUploads is where the daemon stages files from a bot's workspace for
+// its computer's browser to upload; the computer mounts it read-only.
+func (l Layout) BotUploads(id string) string { return filepath.Join(l.Bot(id), "uploads") }
+
 // BotBrowserLog is a bot's browser log: one redacted JSON line per
 // browser tool call (ADR 0054).
 func (l Layout) BotBrowserLog(id string) string { return filepath.Join(l.Bot(id), "browser.log") }

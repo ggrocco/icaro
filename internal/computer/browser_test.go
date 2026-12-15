@@ -15,6 +15,7 @@ import (
 // benv is a browser driver over a manager env and a fake Chrome.
 type benv struct {
 	*env
+	ws    *fakeWorkspaces
 	fc    *fakeChrome
 	b     *Browsers
 	owner Owner
@@ -31,12 +32,15 @@ func newBrowserEnv(t *testing.T) *benv {
 	t.Helper()
 	e := newEnv(t, 4)
 	e.run()
-	be := &benv{env: e, fc: newFakeChrome(t)}
-	be.b = NewBrowsers(BrowserOptions{Computers: e.m, Store: e.fs, Dial: be.fc.dial, Secrets: fixedSecrets{testSecret},
+	be := &benv{env: e, fc: newFakeChrome(t), ws: &fakeWorkspaces{root: t.TempDir()}}
+	be.b = NewBrowsers(BrowserOptions{Computers: e.m, Store: e.fs, Dial: be.fc.dial, Secrets: fixedSecrets{testSecret}, Workspaces: be.ws,
 		CallTimeout: 5 * time.Second, Now: e.clk.now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	be.runBrowsers()
 	be.owner = e.bot("scout", "web")
 	be.c = Caller{Bot: be.owner.ID, Thread: "th_a", Delivery: "d_1"}
+	be.fc.mu.Lock()
+	be.fc.downloadDir, be.fc.uploadDir = e.lay.BotDownloads(be.owner.ID), e.lay.BotUploads(be.owner.ID)
+	be.fc.mu.Unlock()
 	be.shopDocs()
 	return be
 }
@@ -196,6 +200,30 @@ dialog: none   challenge: none
 	if png, _, err := be.b.Screenshot(ctx, be.c, tab, ""); err != nil || string(png) != "png:null" {
 		t.Fatalf("viewport screenshot %q %v", png, err)
 	}
+	// A snapshot's image is the viewport, scaled down to 1280 pixels wide.
+	if v, err := be.b.SnapshotImage(ctx, be.c, tab, true); err != nil || string(v.Image) != "png:null" || v.NoImage != "" || v.URL != shopURL ||
+		!strings.Contains(v.Text, "(page unchanged)") {
+		t.Fatalf("snapshot image %+v %v", v, err)
+	}
+	be.fc.mu.Lock()
+	be.fc.viewW = 2560
+	be.fc.mu.Unlock()
+	if v, err := be.b.SnapshotImage(ctx, be.c, tab, true); err != nil || string(v.Image) != `png:{"height":800,"scale":0.5,"width":2560,"x":0,"y":50}` {
+		t.Fatalf("a wide viewport %+v %v", v, err)
+	}
+	if v, err := be.b.SnapshotImage(ctx, be.c, tab, false); err != nil || v.Image != nil {
+		t.Fatalf("no image asked for %+v %v", v, err)
+	}
+	be.fc.setFail("Page.getLayoutMetrics", "boom")
+	if _, err := be.b.SnapshotImage(ctx, be.c, tab, true); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("metrics fail: %v", err)
+	}
+	be.fc.setFail("Page.getLayoutMetrics", "")
+	be.fc.setFail("Page.captureScreenshot", "boom")
+	if _, err := be.b.SnapshotImage(ctx, be.c, tab, true); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("capture fails: %v", err)
+	}
+	be.fc.setFail("Page.captureScreenshot", "")
 
 	// A new document: a new revision, and the old references are stale.
 	res, err = be.b.Navigate(ctx, be.c, tab, Navigation{URL: "https://shop.test/next"})

@@ -26,9 +26,12 @@ const (
 	LabelComputerRole = "icaro.computer.role"
 
 	// ComputerBrowserPath and ComputerDownloadsPath are where a computer
-	// sees its browser profile and its downloads (internal/computer/host).
+	// sees its browser profile and its downloads (internal/computer/host),
+	// and ComputerUploadsPath the files staged for it to upload, which it
+	// cannot change.
 	ComputerBrowserPath   = "/computer/browser"
 	ComputerDownloadsPath = "/computer/downloads"
+	ComputerUploadsPath   = "/computer/uploads"
 	// computerHome is the image user's home: a tmpfs, so nothing Chrome
 	// writes outside its profile survives a stop.
 	computerHome = "/home/computer"
@@ -56,9 +59,9 @@ type ComputerSpec struct {
 	// Egress is the computer profile's allowlist, in
 	// netguard.ParseComputerRule's grammar; empty reaches no website.
 	Egress []string
-	// Browser and Downloads are the host directories of the browser
-	// profile and of finished downloads.
-	Browser, Downloads string
+	// Browser, Downloads and Uploads are the host directories of the
+	// browser profile, of finished downloads and of staged uploads.
+	Browser, Downloads, Uploads string
 	// User is the uid:gid the computer runs as, which owns Browser and
 	// Downloads.
 	User string
@@ -126,7 +129,7 @@ func (d *DockerComputers) Pin(ctx context.Context, ref string) (string, error) {
 // Start creates the network, the proxy and the computer, and starts them.
 // Whatever it created is removed again when a step fails.
 func (d *DockerComputers) Start(ctx context.Context, s ComputerSpec) (att ComputerAttachment, err error) {
-	if s.ID == "" || s.Image == "" || s.Browser == "" || s.Downloads == "" {
+	if s.ID == "" || s.Image == "" || s.Browser == "" || s.Downloads == "" || s.Uploads == "" {
 		return ComputerAttachment{}, errors.New("computer spec: id, image and directories are required")
 	}
 	att.Network = d.NetworkName(s.ID)
@@ -221,11 +224,13 @@ func (d *DockerComputers) startProxy(ctx context.Context, s ComputerSpec, networ
 
 // computerSpec is the computer container: the baseline, its own network
 // only, the proxy named in /etc/hosts (another runtime cannot use
-// Docker's DNS), the two directories, and a tmpfs home.
+// Docker's DNS), the three directories, uploads read-only, and a tmpfs
+// home.
 func (d *DockerComputers) computerSpec(s ComputerSpec, network, proxyIP string) docker.Spec {
 	mounts := []mount.Mount{
 		{Type: mount.TypeBind, Source: s.Browser, Target: ComputerBrowserPath},
 		{Type: mount.TypeBind, Source: s.Downloads, Target: ComputerDownloadsPath},
+		{Type: mount.TypeBind, Source: s.Uploads, Target: ComputerUploadsPath, ReadOnly: true},
 	}
 	hc := sandbox.Baseline(sandbox.BaselineOptions{Limits: s.Limits, Mounts: mounts, NetworkMode: network, Runtime: s.Runtime})
 	// The image's entrypoint is tini already.

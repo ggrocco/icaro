@@ -35,7 +35,9 @@ func init() {
 
 		// The browser tools (ADR 0054) join each bot's MCP server; a bot
 		// is served them only when it has a computer.
-		bo := computer.BrowserOptions{Computers: a.Computers, Store: a.Store, Log: a.Log}
+		// Downloads are copied into, and uploads staged from, the bot's
+		// workspace, which the session manager owns.
+		bo := computer.BrowserOptions{Computers: a.Computers, Store: a.Store, Workspaces: a.Sessions, Log: a.Log}
 		if a.Secrets != nil {
 			bo.Secrets = a.Secrets
 		}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +25,9 @@ type fakeEl struct {
 	options    []fakeOption
 	// click is what a click does: load a URL, "alert:<message>",
 	// "toggle", "vanish" (it leaves the document), "download" (a load that
-	// stops without a new document) or "slow:<URL>" (a load that commits
-	// later).
+	// stops without a new document), "slow:<URL>" (a load that commits
+	// later) or "chooser:<backend>:<mode>" (a file chooser for an input
+	// opens).
 	click string
 	// enter is a URL Enter loads while the element has the focus.
 	enter string
@@ -34,6 +37,18 @@ type fakeEl struct {
 	// rejects makes the element refuse a value set by script.
 	rejects bool
 	value   string
+	// A "download" click with file downloads data under that name, or
+	// reports size bytes coming; cancel has the page cancel it.
+	file, data string
+	size       int64
+	cancel     bool
+}
+
+// fakeUpload is a DOM.setFileInputFiles: the input, and each file's
+// name and data as the browser would read them.
+type fakeUpload struct {
+	backend            int64
+	paths, names, data []string
 }
 
 type fakeOption struct {
@@ -231,6 +246,29 @@ func (f *fakeChrome) input(m cdp.Message, pg *fakePage, backend int64, evs *[][]
 			el.value = q.Text
 		}
 		return nil, nil, true
+	case "DOM.setFileInputFiles":
+		var q struct {
+			Files   []string `json:"files"`
+			Backend int64    `json:"backendNodeId"`
+		}
+		_ = json.Unmarshal(m.Params, &q)
+		if d.els[q.Backend] == nil {
+			return nil, fakeErr("No node with given id found"), true
+		}
+		up := fakeUpload{backend: q.Backend, paths: q.Files}
+		for _, p := range q.Files {
+			rel, ok := strings.CutPrefix(p, "/computer/uploads/")
+			if !ok {
+				return nil, fakeErr("not staged: " + p), true
+			}
+			b, err := os.ReadFile(filepath.Join(f.uploadDir, filepath.FromSlash(rel)))
+			if err != nil {
+				return nil, fakeErr(err.Error()), true
+			}
+			up.names, up.data = append(up.names, filepath.Base(rel)), append(up.data, string(b))
+		}
+		f.uploads = append(f.uploads, up)
+		return nil, nil, true
 	case "Page.handleJavaScriptDialog":
 		if !f.dialog {
 			return nil, fakeErr("No dialog is showing"), true
@@ -266,9 +304,17 @@ func (f *fakeChrome) effect(d *fakeDoc, pg *fakePage, session string, b int64, e
 	case strings.HasPrefix(c, "alert:"):
 		f.dialog = true
 		*evs = append(*evs, event("Page.javascriptDialogOpening", session, map[string]any{"type": "alert", "message": strings.TrimPrefix(c, "alert:")}))
+	case strings.HasPrefix(c, "chooser:"):
+		_, spec, _ := strings.Cut(c, ":")
+		backend, mode, _ := strings.Cut(spec, ":")
+		b, _ := strconv.ParseInt(backend, 10, 64)
+		*evs = append(*evs, event("Page.fileChooserOpened", session, map[string]any{"frameId": pg.id, "mode": mode, "backendNodeId": b}))
 	case c == "download":
-		*evs = append(*evs, event("Page.frameStartedLoading", session, map[string]any{"frameId": pg.id}),
-			event("Page.frameStoppedLoading", session, map[string]any{"frameId": pg.id}))
+		*evs = append(*evs, event("Page.frameStartedLoading", session, map[string]any{"frameId": pg.id}))
+		if el.file != "" {
+			f.download(pg, el, evs)
+		}
+		*evs = append(*evs, event("Page.frameStoppedLoading", session, map[string]any{"frameId": pg.id}))
 	case strings.HasPrefix(c, "slow:"):
 		*evs = append(*evs, event("Page.frameStartedLoading", session, map[string]any{"frameId": pg.id}))
 		go func() {
@@ -288,6 +334,37 @@ func (f *fakeChrome) effect(d *fakeDoc, pg *fakePage, session string, b int64, e
 		}()
 	default:
 		f.load(pg, session, c, evs)
+	}
+}
+
+// download is a download el begins: its events, and its file, written
+// under its id as the browser writes it.
+func (f *fakeChrome) download(pg *fakePage, el *fakeEl, evs *[][]byte) {
+	f.guids++
+	guid := fmt.Sprintf("%08d-0000-4000-8000-%012d", f.guids, f.guids)
+	frame := pg.id
+	if el.frame != "" {
+		frame = el.frame
+	}
+	total := int64(len(el.data))
+	if el.size != 0 {
+		total = el.size
+	}
+	*evs = append(*evs, event("Browser.downloadWillBegin", "", map[string]any{"frameId": frame, "guid": guid,
+		"url": pg.url() + "/files/" + el.file, "suggestedFilename": el.file}),
+		event("Browser.downloadProgress", "", map[string]any{"guid": guid, "state": "inProgress", "receivedBytes": total / 2, "totalBytes": total}))
+	switch {
+	case el.size != 0:
+		// The driver cancels it.
+	case el.cancel:
+		*evs = append(*evs, event("Browser.downloadProgress", "", map[string]any{"guid": guid, "state": "canceled"}))
+	default:
+		if f.downloadDir != "" {
+			if err := os.WriteFile(filepath.Join(f.downloadDir, guid), []byte(el.data), 0o600); err != nil {
+				f.t.Error(err)
+			}
+		}
+		*evs = append(*evs, event("Browser.downloadProgress", "", map[string]any{"guid": guid, "state": "completed", "receivedBytes": total, "totalBytes": total}))
 	}
 }
 

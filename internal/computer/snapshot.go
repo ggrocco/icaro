@@ -157,6 +157,7 @@ type page struct {
 	URL, Title string
 	Rev        int
 	Dialog     string // "" for none
+	Chooser    string // an open file chooser; "" for none
 	Challenge  bool
 	// FramesLeft counts frame documents not shown (over the cap, or out
 	// of reach).
@@ -201,7 +202,11 @@ func formatSnapshot(p page, elems []element) string {
 	if p.Challenge {
 		challenge = "needs-person (never solve it: ask a person with browser_handoff)"
 	}
-	fmt.Fprintf(&b, "dialog: %s   challenge: %s\n", dialog, challenge)
+	fmt.Fprintf(&b, "dialog: %s   challenge: %s", dialog, challenge)
+	if p.Chooser != "" {
+		b.WriteString("   file chooser: " + p.Chooser)
+	}
+	b.WriteByte('\n')
 	return b.String()
 }
 

@@ -261,6 +261,12 @@ func (o *stepsOut) text(total int) string {
 			if r.Dialog != "" {
 				b.WriteString(", dialog " + r.Dialog)
 			}
+			for _, d := range r.Downloads {
+				fmt.Fprintf(&b, ", download %q started", d)
+			}
+			if r.FileChooser != "" {
+				b.WriteString(", file chooser " + r.FileChooser)
+			}
 		}
 		b.WriteByte('\n')
 	}

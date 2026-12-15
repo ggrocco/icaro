@@ -60,6 +60,7 @@ const inspectScript = `function() {
     type: type,
     visible: el.getClientRects().length > 0 && (!el.checkVisibility || el.checkVisibility({visibilityProperty: true})),
     disabled: el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true',
+    multiple: input && el.multiple,
     editable: el.isContentEditable || (el.localName === 'textarea' && !el.readOnly) || (input && !el.readOnly && !noText.includes(type)),
     checked: checked,
     attrs: attrs,
@@ -138,6 +139,7 @@ type facts struct {
 	Type      string   `json:"type"`
 	Visible   bool     `json:"visible"`
 	Disabled  bool     `json:"disabled"`
+	Multiple  bool     `json:"multiple"`
 	Editable  bool     `json:"editable"`
 	Checked   *bool    `json:"checked"`
 	Attrs     []string `json:"attrs"`
@@ -486,6 +488,7 @@ func (fx effects) navigated(ctx context.Context, wait bool) bool {
 // opens, a navigation it starts, and the page settling. It reports the
 // page after them.
 func (x *opEnv) act(ctx context.Context, e *elem, input func(context.Context) error) (*ActionResult, error) {
+	began, choosers := x.tab.Began, x.tab.Choosers
 	fx := x.watch(ctx)
 	opened, err := untilDialog(ctx, fx.dialog, input)
 	if err != nil {
@@ -510,7 +513,15 @@ func (x *opEnv) act(ctx context.Context, e *elem, input func(context.Context) er
 	if changed && opened == nil {
 		opened, _ = untilDialog(ctx, fx.dialog, settle(settleNav))
 	}
+	// A download may begin as the load ends.
+	x.refresh(ctx)
 	res := x.result(ctx, changed, "")
+	if n := x.tab.Began - began; n > 0 {
+		res.Downloads = x.tab.Recent[max(0, len(x.tab.Recent)-n):]
+	}
+	if x.tab.Choosers > choosers {
+		res.FileChooser = x.tab.Chooser.line()
+	}
 	if opened != nil {
 		res.Dialog = dialogLine(opened.Params)
 	}

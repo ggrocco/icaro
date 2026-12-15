@@ -53,6 +53,7 @@ func TestLayout(t *testing.T) {
 		l.Bot("b_1"):           "/r/bots/b_1",
 		l.BotBrowser("b_1"):    "/r/bots/b_1/browser",
 		l.BotDownloads("b_1"):  "/r/bots/b_1/downloads",
+		l.BotUploads("b_1"):    "/r/bots/b_1/uploads",
 		l.BotBrowserLog("b_1"): "/r/bots/b_1/browser.log",
 	} {
 		if got != want {

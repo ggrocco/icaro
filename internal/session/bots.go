@@ -2,9 +2,11 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 
 	"icaro/internal/container"
 	"icaro/internal/creds"
+	"icaro/internal/safefile"
 	"icaro/internal/store"
 )
 
@@ -357,8 +360,8 @@ func (m *Manager) CopyBotFiles(from, to, dir string, files []string) ([]string, 
 	var read []file
 	seen, sum := map[string]bool{}, 0
 	for _, f := range files {
-		rel := strings.TrimPrefix(strings.TrimPrefix(f, container.WorkspacePath), "/")
-		if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) || (path.IsAbs(f) && !strings.HasPrefix(f, container.WorkspacePath+"/")) {
+		rel, err := workspaceRel(f)
+		if err != nil {
 			return nil, invalid("attachment %q is not a file in /workspace", f)
 		}
 		name := path.Base(rel)
@@ -425,6 +428,104 @@ func (m *Manager) RemoveBotFiles(botID, dir string) error {
 	defer func() { _ = root.Close() }()
 	return root.RemoveAll(dir)
 }
+
+// workspaceRel turns a file a bot names, relative to its workspace or
+// under /workspace, into its path relative to the workspace.
+func workspaceRel(f string) (string, error) {
+	rel := strings.TrimPrefix(strings.TrimPrefix(f, container.WorkspacePath), "/")
+	if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) || (path.IsAbs(f) && !strings.HasPrefix(f, container.WorkspacePath+"/")) {
+		return "", invalid("%q is not a file in %s", f, container.WorkspacePath)
+	}
+	return rel, nil
+}
+
+// CopyBotFile copies file f of a bot's workspace, named relative to it
+// or under /workspace, to dst: a regular file reached without leaving the
+// workspace, opened without blocking on a FIFO, and at most limit bytes.
+// It returns the bytes copied; on an error dst must be discarded.
+func (m *Manager) CopyBotFile(botID, f string, dst io.Writer, limit int64) (int64, error) {
+	if !botIDRe.MatchString(botID) {
+		return 0, invalid("%q is not a bot id", botID)
+	}
+	rel, err := workspaceRel(f)
+	if err != nil {
+		return 0, err
+	}
+	root, err := os.OpenRoot(m.botWorkspaceDir(botID))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	return safefile.Copy(dst, root, filepath.FromSlash(rel), limit)
+}
+
+// SaveBotFile writes what src holds, at most limit bytes, into directory
+// dir of a bot's workspace as name, or as "name (2).ext" and so on when
+// that is taken, and returns the file's path relative to the workspace.
+// The bytes go to a hidden temporary file first, which is linked into
+// place only when complete, so the bot never sees half a file and no file
+// it has is replaced. Everything goes through the workspace's root, so a
+// link the bot left there cannot lead the write out of it.
+func (m *Manager) SaveBotFile(botID, dir, name string, src io.Reader, limit int64) (string, error) {
+	if !filepath.IsLocal(dir) {
+		return "", invalid("%q is not a directory in a workspace", dir)
+	}
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || strings.ContainsFunc(name, unicode.IsControl) || len(name) > 255 {
+		return "", invalid("%q is not a file name", name)
+	}
+	ws, err := m.botWorkspace(botID)
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tmp := filepath.Join(dir, ".icaro-"+rand.Text()+".part")
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Remove(tmp) }()
+	n, err := io.Copy(f, io.LimitReader(src, limit+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	switch {
+	case err != nil:
+		return "", err
+	case n > limit:
+		return "", fmt.Errorf("%s: %w (%d bytes)", name, ErrFileTooLarge, limit)
+	}
+	ext := filepath.Ext(name)
+	if ext == name {
+		ext = ""
+	}
+	for i := 1; i <= maxSaveTries; i++ {
+		final := name
+		if i > 1 {
+			final = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), i, ext)
+		}
+		dst := filepath.Join(dir, final)
+		err := root.Link(tmp, dst)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		m.chownInRoot(root, dir, dst)
+		return filepath.ToSlash(dst), nil
+	}
+	return "", fmt.Errorf("%s: no free name in %s after %d tries", name, dir, maxSaveTries)
+}
+
+// maxSaveTries bounds the names SaveBotFile tries.
+const maxSaveTries = 100
 
 // writeNew writes data to a new file name under root.
 func writeNew(root *os.Root, name string, data []byte) error {

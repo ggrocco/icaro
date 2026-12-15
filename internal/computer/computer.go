@@ -236,6 +236,15 @@ func (m *Manager) Dirs(owner Owner) (browser, downloads string, err error) {
 	return "", "", fmt.Errorf("%w: no directories for %s %q", ErrNoComputer, owner.Kind, owner.ID)
 }
 
+// UploadDir returns the host directory where files are staged for owner's
+// browser to upload; the computer mounts it read-only.
+func (m *Manager) UploadDir(owner Owner) (string, error) {
+	if _, _, err := m.Dirs(owner); err != nil {
+		return "", err
+	}
+	return m.o.Layout.BotUploads(owner.ID), nil
+}
+
 // Get returns owner's computer. An owner with a computer profile that
 // never started one has a stopped computer with no id.
 func (m *Manager) Get(ctx context.Context, owner Owner) (*Computer, error) {
@@ -600,7 +609,12 @@ func (m *Manager) bringUp(ctx context.Context, row *store.ComputerRow) (containe
 	if err != nil {
 		return container.ComputerAttachment{}, err
 	}
-	for _, d := range []string{browser, downloads} {
+	uploads := m.o.Layout.BotUploads(owner.ID) // Dirs checked the owner
+	// A new browser holds none of the files staged for the last one.
+	if err := os.RemoveAll(uploads); err != nil {
+		return container.ComputerAttachment{}, err
+	}
+	for _, d := range []string{browser, downloads, uploads} {
 		if err := m.ensureDir(d); err != nil {
 			return container.ComputerAttachment{}, err
 		}
@@ -627,7 +641,7 @@ func (m *Manager) bringUp(ctx context.Context, row *store.ComputerRow) (containe
 	return m.o.Runtime.Start(ctx, container.ComputerSpec{
 		ID: row.ID, Image: row.Image, Runtime: rt, Resolution: prof.ScreenResolution(), ShmBytes: prof.ShmBytes(),
 		Limits: sandbox.Limits{MemoryBytes: lim.MemoryMB << 20, NanoCPUs: int64(lim.CPUs * 1e9), Pids: lim.Pids},
-		Egress: slices.Clone(prof.Egress), Browser: browser, Downloads: downloads, User: m.User(),
+		Egress: slices.Clone(prof.Egress), Browser: browser, Downloads: downloads, Uploads: uploads, User: m.User(),
 	})
 }
 

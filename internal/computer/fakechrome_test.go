@@ -47,6 +47,16 @@ type fakeChrome struct {
 	// driver, go before the events an input causes, so the driver is
 	// still reading them when the input's answer arrives.
 	noise int
+	// viewW is the viewport's width, 1280 when 0.
+	viewW int
+	// downloadDir is the host directory downloads are written to; empty
+	// writes none.
+	downloadDir string
+	guids       int
+	// uploadDir is the host directory /computer/uploads is; uploads are
+	// the files DOM.setFileInputFiles gave, as read from it.
+	uploadDir string
+	uploads   []fakeUpload
 	// clicks are the elements left-button releases hit.
 	clicks []int64
 }
@@ -350,7 +360,13 @@ func (f *fakeChrome) answer(m cdp.Message, url, target, frame string, backend in
 		return nil, fakeErr("Session with given id not found.")
 	}
 	switch m.Method {
-	case "Target.setDiscoverTargets", "Page.enable", "DOM.enable", "Accessibility.enable":
+	case "Target.setDiscoverTargets", "Page.enable", "DOM.enable", "Accessibility.enable", "Browser.setDownloadBehavior",
+		"Page.setInterceptFileChooserDialog":
+		return nil, nil
+	case "Browser.cancelDownload":
+		var p struct{ GUID string }
+		_ = json.Unmarshal(m.Params, &p)
+		*evs = append(*evs, event("Browser.downloadProgress", "", map[string]any{"guid": p.GUID, "state": "canceled"}))
 		return nil, nil
 	case "Target.getTargets":
 		infos := []any{map[string]any{"targetId": "SW", "type": "service_worker", "url": "https://shop.test/sw.js"}}
@@ -435,7 +451,11 @@ func (f *fakeChrome) answer(m cdp.Message, url, target, frame string, backend in
 		}
 		return map[string]any{"node": map[string]any{"backendNodeId": backend, "attributes": f.docOf(pg).attrs[backend]}}, nil
 	case "Page.getLayoutMetrics":
-		return map[string]any{"cssLayoutViewport": map[string]any{"clientWidth": 1280, "clientHeight": 800, "pageX": 0, "pageY": 50}}, nil
+		w := 1280
+		if f.viewW != 0 {
+			w = f.viewW
+		}
+		return map[string]any{"cssLayoutViewport": map[string]any{"clientWidth": w, "clientHeight": 800, "pageX": 0, "pageY": 50}}, nil
 	case "DOM.getBoxModel", "DOM.scrollIntoViewIfNeeded":
 		q, ok := f.docOf(pg).boxes[backend]
 		if !ok {

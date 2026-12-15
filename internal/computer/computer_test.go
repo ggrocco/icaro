@@ -244,10 +244,10 @@ func TestEnsureStartsAndPins(t *testing.T) {
 	s := e.rt.started[0]
 	if s.ID != c.ID || s.Resolution != "1280x800" || s.ShmBytes != 512<<20 || s.Limits.MemoryBytes != 3072<<20 ||
 		s.Limits.Pids != 256 || s.Limits.NanoCPUs != 1e9 || s.User != "1000:1000" || strings.Join(s.Egress, ",") != "*" ||
-		s.Browser != e.lay.BotBrowser(owner.ID) || s.Downloads != e.lay.BotDownloads(owner.ID) {
+		s.Browser != e.lay.BotBrowser(owner.ID) || s.Downloads != e.lay.BotDownloads(owner.ID) || s.Uploads != e.lay.BotUploads(owner.ID) {
 		t.Fatalf("spec %+v", s)
 	}
-	for _, d := range []string{s.Browser, s.Downloads} {
+	for _, d := range []string{s.Browser, s.Downloads, s.Uploads} {
 		if fi, err := os.Stat(d); err != nil || fi.Mode().Perm() != 0o700 {
 			t.Fatalf("%s: %v %v", d, fi, err)
 		}
@@ -270,8 +270,19 @@ func TestEnsureStartsAndPins(t *testing.T) {
 		t.Fatalf("stop %+v", e.rt.stopped)
 	}
 	e.cfg.Computers.Image = "computer:next"
+	staged := filepath.Join(s.Uploads, "1-x", "cv.pdf")
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.m.Ensure(ctx, owner); err != nil {
 		t.Fatal(err)
+	}
+	// Files staged for the last browser go.
+	if entries, err := os.ReadDir(s.Uploads); err != nil || len(entries) != 0 {
+		t.Fatalf("uploads after a start: %v %v", entries, err)
 	}
 	if e.rt.started[1].Image != "computer:latest@sha256:1" || e.rt.pins[1] != "computer:latest@sha256:1" {
 		t.Fatalf("the pinned image is kept: %+v %v", e.rt.started[1], e.rt.pins)
@@ -353,6 +364,9 @@ func TestProfileRules(t *testing.T) {
 	}
 	if _, _, err := e.m.Dirs(Bot("../x")); !errors.Is(err, ErrNoComputer) {
 		t.Fatalf("a bad id names no directory: %v", err)
+	}
+	if _, err := e.m.UploadDir(Bot("../x")); !errors.Is(err, ErrNoComputer) {
+		t.Fatalf("a bad id names no upload directory: %v", err)
 	}
 	paused := e.bot("paused", "web")
 	if err := e.st.SetBotStatus(ctx, paused.ID, store.BotPaused, store.BotActive); err != nil {

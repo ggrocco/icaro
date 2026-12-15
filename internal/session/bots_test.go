@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -12,12 +13,14 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
 	"icaro/internal/creds"
+	"icaro/internal/safefile"
 	"icaro/internal/store"
 )
 
@@ -1049,5 +1052,149 @@ func TestBotSessionTools(t *testing.T) {
 	ident, err := vm.m.MCPIdentity(ctx, vs.ID)
 	if err != nil || ident.BotID != vb.ID || ident.SessionID != vs.ID || ident.ProjectID != "" {
 		t.Fatalf("%+v %v", ident, err)
+	}
+}
+
+func TestSaveBotFile(t *testing.T) {
+	t.Parallel()
+	e, _ := newBotEnv(t, 1)
+	b := e.bot(t, "fetcher")
+	ws, err := e.m.botWorkspace(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(name, data string) (string, error) {
+		return e.m.SaveBotFile(b.ID, "downloads", name, strings.NewReader(data), 10)
+	}
+	// A taken name gets a number, before the extension, and no file the
+	// bot has is replaced.
+	for _, c := range []struct{ name, data, want string }{
+		{"report.pdf", "one", "downloads/report.pdf"},
+		{"report.pdf", "two", "downloads/report (2).pdf"},
+		{"report.pdf", "three", "downloads/report (3).pdf"},
+		{"README", "x", "downloads/README"},
+		{"README", "y", "downloads/README (2)"},
+		{".env", "z", "downloads/.env"},
+		{".env", "w", "downloads/.env (2)"},
+	} {
+		got, err := save(c.name, c.data)
+		if err != nil || got != c.want {
+			t.Fatalf("%s: %q %v", c.name, got, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(ws, got)); err != nil || string(data) != c.data {
+			t.Fatalf("%s holds %q %v", got, data, err)
+		}
+	}
+	if got, err := e.m.SaveBotFile(b.ID, "a/b", "deep.txt", strings.NewReader("d"), 10); err != nil || got != "a/b/deep.txt" {
+		t.Fatalf("a nested directory: %q %v", got, err)
+	}
+
+	// Refused: past the limit, a name that is not one, a directory out of
+	// the workspace, a bad bot id, a source that fails.
+	if _, err := save("big.bin", "01234567890"); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	for _, name := range []string{"", ".", "..", "a/b", `a\b`, "x\ny", strings.Repeat("n", 256)} {
+		if _, err := save(name, "x"); !isInvalid(err) {
+			t.Errorf("name %q: %v", name, err)
+		}
+	}
+	if _, err := e.m.SaveBotFile(b.ID, "../out", "x", strings.NewReader("x"), 10); !isInvalid(err) {
+		t.Fatalf("a directory out of the workspace: %v", err)
+	}
+	if _, err := e.m.SaveBotFile("../x", "downloads", "x", strings.NewReader("x"), 10); !isInvalid(err) {
+		t.Fatalf("a bad bot id: %v", err)
+	}
+	if _, err := e.m.SaveBotFile(b.ID, "downloads", "late.txt", iotest.ErrReader(errors.New("boom")), 10); err == nil || err.Error() != "boom" {
+		t.Fatalf("a failing source: %v", err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(ws, "downloads"))
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), ".icaro-") || strings.HasPrefix(en.Name(), "big") || strings.HasPrefix(en.Name(), "late") {
+			t.Fatalf("left behind: %s", en.Name())
+		}
+	}
+
+	// A link the bot left cannot lead the write out of its workspace.
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(ws, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.SaveBotFile(b.ID, "out", "x.txt", strings.NewReader("x"), 10); err == nil {
+		t.Fatal("wrote through a link out of the workspace")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("wrote outside: %v", entries)
+	}
+	// A directory that is a file.
+	if err := os.WriteFile(filepath.Join(ws, "plain"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.SaveBotFile(b.ID, "plain", "x.txt", strings.NewReader("x"), 10); err == nil {
+		t.Fatal("saved into a file")
+	}
+	// The names run out.
+	for range maxSaveTries - 1 {
+		if _, err := save("n.txt", "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := save("n.txt", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := save("n.txt", "x"); err == nil || !strings.Contains(err.Error(), "no free name") {
+		t.Fatalf("no free name: %v", err)
+	}
+}
+
+func TestCopyBotFile(t *testing.T) {
+	t.Parallel()
+	e, _ := newBotEnv(t, 1)
+	b := e.bot(t, "uploader")
+	ws, err := e.m.botWorkspace(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "out"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "out", "cv.pdf"), []byte("pdf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"out/cv.pdf", "/workspace/out/cv.pdf"} {
+		var buf bytes.Buffer
+		if n, err := e.m.CopyBotFile(b.ID, f, &buf, 10); err != nil || n != 3 || buf.String() != "pdf" {
+			t.Fatalf("%s: %d %q %v", f, n, buf.String(), err)
+		}
+	}
+	if _, err := e.m.CopyBotFile(b.ID, "out/cv.pdf", io.Discard, 2); !errors.Is(err, safefile.ErrTooLarge) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(ws, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.CopyBotFile(b.ID, "pipe", io.Discard, 10); !errors.Is(err, safefile.ErrNotRegular) {
+		t.Fatalf("a FIFO: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(ws, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.CopyBotFile(b.ID, "link", io.Discard, 10); err == nil {
+		t.Fatal("read through a link out of the workspace")
+	}
+	for _, f := range []string{"", "../x", "/etc/passwd", "/workspace"} {
+		if _, err := e.m.CopyBotFile(b.ID, f, io.Discard, 10); !isInvalid(err) {
+			t.Errorf("%q: %v", f, err)
+		}
+	}
+	if _, err := e.m.CopyBotFile("../x", "a", io.Discard, 10); !isInvalid(err) {
+		t.Fatalf("a bad bot id: %v", err)
+	}
+	if _, err := e.m.CopyBotFile("b_none", "a", io.Discard, 10); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no workspace: %v", err)
 	}
 }

@@ -169,6 +169,7 @@ A bot can have its own **computer**: a desktop and browser in a container of its
 computers:
   max_active: 2       # computers running at once
   idle_timeout: 15m   # stop after this long unused; the browser profile stays
+  max_file_mb: 512    # the largest file a download or an upload may be
   profiles:
     web:
       egress: ["*"]   # any public host; an empty list reaches no website
@@ -187,7 +188,7 @@ icaro bot computer reset billing --yes   # also wipes its cookies, storage and s
 - **Network.** Each computer has its own internal network and egress proxy, and reaches nothing else: not its bot's agent container, other computers, previews, the daemon, loopback, the LAN or the cloud metadata address. The proxy allows the hosts in the profile's `egress` list on ports 443 and 80, or on the port an entry names. `*` allows any public host and is never implied. A LAN host needs its own `private:host[:port]` entry. A name that resolves to both public and blocked addresses is dialed only at its public ones.
 - **Runtime.** A profile's `runtime` is used as set. Unset, it is Kata Containers where `/dev/kvm` and `kata-runtime check` work, else gVisor (`runsc`) where Docker has it, else, on macOS, plain `runc` inside Docker Desktop's VM. On any other host a computer does not start until its profile names a runtime; `runtime: runc` accepts the weaker boundary of a plain container.
 - **Lifecycle.** A computer starts on first use and stops after `computers.idle_timeout` unused. At most `computers.max_active` run at once; a start over the cap waits up to a minute for one to stop, then fails. On its first start a computer pins the image `computers.image` resolves to, and keeps it until a reset. Pausing, archiving or deleting the bot, or changing its computer profile, stops its computer. After a daemon restart, a computer still running under its bot's current profile is kept; any other is stopped.
-- **Files.** The browser profile, with the sites the bot is signed in to, is kept in `~/.icaro/bots/<id>/browser`, and downloads in `~/.icaro/bots/<id>/downloads`. Neither is mounted into the agent's container, and two bots share no cookies or sign-ins.
+- **Files.** The browser profile, with the sites the bot is signed in to, is kept in `~/.icaro/bots/<id>/browser`. Two bots share no cookies or sign-ins. The agent's container and the computer share no directory: the daemon copies each finished download into the bot's `/workspace/downloads`, and stages each upload from `/workspace` into `~/.icaro/bots/<id>/uploads`, which the computer can read but not change. Either copy takes regular files only, never through a link, and at most `computers.max_file_mb` (512 MiB unless set) each.
 
 The API is `GET /api/v1/bots/{name}/computer` (`read` scope) and `POST /api/v1/bots/{name}/computer/stop` and `/computer/reset` (`write`). Listing the bots also returns the computer profiles they may name.
 
@@ -200,7 +201,7 @@ A bot with a computer is served browser tools on its MCP server; a bot without o
 | `browser_tabs` | Lists the tabs of this conversation: id, title, origin and state (`open`, `closed` or `fenced`). |
 | `browser_open {url}` | Opens a tab at an `http`, `https` or `about:blank` URL and waits for the page to settle. |
 | `browser_navigate {tab, url \| back \| forward \| reload}` | Moves a tab. A closed or fenced tab reopens at the URL given or its last one. |
-| `browser_snapshot {tab}` | The page as text: one line per element, each with a reference such as `@3:0:51`, those in view first. |
+| `browser_snapshot {tab, image?}` | The page as text: one line per element, each with a reference such as `@3:0:51`, those in view first. With `image`, also a PNG of the viewport at most 1280 pixels wide. |
 | `browser_screenshot {tab, ref?}` | A PNG of the viewport, or of one element. |
 | `browser_wait {tab, text \| ref \| url, timeout?}` | Waits for text, an element or a URL: 10 seconds unless `timeout` says otherwise, at most 30. |
 | `browser_close {tab}` | Closes a tab. |
@@ -213,6 +214,8 @@ A bot with a computer is served browser tools on its MCP server; a bot without o
 | `browser_scroll {tab, ref?, direction?}` | Scrolls an element into view, or the page or an element by most of the viewport. |
 | `browser_dialog {tab, accept \| dismiss, text?}` | Answers the alert, confirm or prompt open on a tab. |
 | `browser_steps {tab, steps}` | Runs up to 20 of the acting tools and `browser_wait` on one tab, in order, and returns each step's outcome and one snapshot. |
+| `browser_upload {tab, ref?, paths}` | Gives up to 10 files from `/workspace` to a file input, or, with no `ref`, to the file chooser a click opened. |
+| `browser_downloads` | Lists this conversation's downloads, newest first: name, state, size, and once saved, the path in `/workspace/downloads`. |
 
 What they return:
 
@@ -223,11 +226,13 @@ What they return:
 - **Fencing.** If the browser exits or contact with the computer is lost while an action is in flight, the action is reported as `uncertain` and its tab is **fenced**. A fenced tab takes no action until it is navigated, so nothing is repeated by accident.
 - **Acting.** An action finds its element by reference, scrolls it into view, and needs it shown and enabled. A click, hover or check also needs the element on top at its centre: one under an overlay, a cookie banner or another frame fails as `covered` and is never clicked. The action then waits for the page to settle and reports its URL, whether a new page loaded, and any dialog it opened. While a dialog is open, the page does nothing else, so every action but `browser_dialog` is refused.
 - **Typing.** `browser_type` refuses password, one-time-code and payment card fields: secrets reach a page only through a person, or `sign_in` once the vault serves it. `browser_press` takes letters and digits only in a chord with Control, Alt or Meta, and refuses paste.
+- **Downloads.** An action that starts a download names it in `downloads_started`. The browser saves it under an id, never a name the page chose. Once it is complete, the daemon copies it to `/workspace/downloads` under the page's name, made safe and with secrets redacted, as `name (2).ext` when that is taken, and `browser_downloads` shows the path. A download over `computers.max_file_mb` is cancelled and listed as failed.
+- **Uploads.** No file chooser opens on the computer's screen. A click that opens one reports `file_chooser`, as does the snapshot, and `browser_upload` without a `ref` answers it. A file input can also take files by its reference, even when the page hides it. More than one file needs an input that takes several. The page receives each file under its own name. The files of the last 8 uploads stay staged, since a page reads a file when its form is sent; a computer's start clears them.
 - **Steps.** `browser_steps` stops at the first step that fails, and the steps after it do not run. Its references come from the snapshot taken before the call, so after a step loads a new page, later references fail as stale; a `wait` step can wait for the new page first. Each step is checked, refused and logged as the tool it names.
 - **Holds.** While a person has control of the computer, every browser tool is refused with `person_has_control`.
 - **Time.** A call ends after 60 seconds, a wait after its timeout plus 10.
 
-Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret. Screenshots are not logged, only that one was taken.
+Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret; an upload logs the files it gave. Screenshots and snapshot images are not logged, only that one was taken.
 
 ## Logins
 

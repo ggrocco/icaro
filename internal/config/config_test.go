@@ -484,7 +484,7 @@ computers:
 	}
 	c := cfg.Computers
 	if c.MaxActive != 2 || c.IdleTimeout != 15*time.Minute || c.HandoffTimeout != 30*time.Minute || len(c.Profiles) != 3 ||
-		c.Image != DefaultComputerImage {
+		c.Image != DefaultComputerImage || c.MaxFileMB != 512 {
 		t.Fatalf("defaults %+v", c)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -505,7 +505,7 @@ computers:
 		t.Fatalf("closed limits %+v, want the top-level %+v", l, cfg.Limits)
 	}
 
-	c.MaxActive, c.IdleTimeout, c.HandoffTimeout, c.Image = 0, 0, -time.Second, " "
+	c.MaxActive, c.IdleTimeout, c.HandoffTimeout, c.Image, c.MaxFileMB = 0, 0, -time.Second, " ", 0
 	c.Profiles = map[string]ComputerProfile{
 		"Bad Name": {},
 		"wide":     {Egress: []string{"private:*", "*:8443", "https://x"}, Resolution: "10x10", ShmMB: 1},
@@ -513,7 +513,7 @@ computers:
 	}
 	cfg.Computers = c
 	err = cfg.Validate()
-	for _, want := range []string{"computers.max_active must be >= 1", "computers.image must name an image", "computers.idle_timeout must be > 0", "computers.handoff_timeout must be > 0",
+	for _, want := range []string{"computers.max_active must be >= 1", "computers.image must name an image", "computers.max_file_mb must be >= 1", "computers.idle_timeout must be > 0", "computers.handoff_timeout must be > 0",
 		`computer profile name "Bad Name"`, `computers.profiles.wide.egress: "private:*"`, `computers.profiles.wide.egress: "*:8443"`,
 		`computers.profiles.wide.egress: "https://x"`, "computers.profiles.wide.resolution", "computers.profiles.wide.shm_mb",
 		"computers.profiles.neg.limits must not be negative"} {
