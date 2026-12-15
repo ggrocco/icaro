@@ -48,6 +48,14 @@ type CheckSpec struct {
 	// Summary is Markdown appended to the run's check when it ends; it may
 	// read steps.*, and a step that did not run renders as empty.
 	Summary string `json:"summary,omitempty" yaml:"summary,omitempty"`
+	// Annotations is a template rendered when the run ends, over the
+	// same names as Summary, giving a list of file annotations
+	// ({path, start_line, end_line, level, title, message}). A reporter
+	// that takes none drops them.
+	Annotations string `json:"annotations,omitempty" yaml:"annotations,omitempty"`
+	// Rerun lets the provider's Re-run button rerun the run (GitHub check
+	// runs, which need the GitHub App).
+	Rerun bool `json:"rerun,omitempty" yaml:"rerun,omitempty"`
 }
 
 // RootsCheck are the names a checks block's name and target may
@@ -219,6 +227,9 @@ type ActionInfo struct {
 	Inputs      map[string]InputInfo `json:"inputs"`
 	Outputs     []string             `json:"outputs"`
 	Hosts       []string             `json:"hosts"`
+	// Writes says the action changes something on the provider: its
+	// method is not GET or HEAD, or its GitHub App permissions write.
+	Writes bool `json:"writes,omitempty"`
 }
 
 // InputInfo is one typed action input.
@@ -259,6 +270,15 @@ type ReporterInfo struct {
 	Description string               `json:"description,omitempty"`
 	Default     bool                 `json:"default,omitempty"`
 	Target      map[string]InputInfo `json:"target"`
+	// Fallback is the reporter a check uses when this one's credentials
+	// are not configured.
+	Fallback string `json:"fallback,omitempty"`
+	// Annotations is the most file annotations the reporter sends for a
+	// check; 0 sends none.
+	Annotations int `json:"annotations,omitempty"`
+	// Rerun says the provider can ask the daemon to rerun a run it
+	// reported (GitHub check runs).
+	Rerun bool `json:"rerun,omitempty"`
 }
 
 // ActionExecutor runs a `uses:` step in-process (integration package).

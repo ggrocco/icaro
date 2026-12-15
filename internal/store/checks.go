@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -46,7 +47,11 @@ type RunCheck struct {
 	// State is the last state the provider accepted.
 	State string
 	// OffReason, when set, is why the check reports nothing.
-	OffReason    string
+	OffReason string
+	// Note says what the reporter chose, such as a fallback.
+	Note string
+	// URL is the check's page on the provider.
+	URL          string
 	Error        string
 	FailingSince *time.Time
 	Attempts     int
@@ -54,14 +59,14 @@ type RunCheck struct {
 	UpdatedAt    time.Time
 }
 
-const checkCols = `run_id, idx, step_id, integration, reporter, name, target_json, external_id, check_id, state, off_reason, error, failing_since, attempts, created_at, updated_at`
+const checkCols = `run_id, idx, step_id, integration, reporter, name, target_json, external_id, check_id, state, off_reason, note, url, error, failing_since, attempts, created_at, updated_at`
 
 func scanCheck(sc interface{ Scan(...any) error }) (*RunCheck, error) {
 	var c RunCheck
 	var failing sql.NullString
 	var created, updated string
 	err := sc.Scan(&c.RunID, &c.Idx, &c.StepID, &c.Integration, &c.Reporter, &c.Name, &c.TargetJSON, &c.ExternalID, &c.CheckID,
-		&c.State, &c.OffReason, &c.Error, &failing, &c.Attempts, &created, &updated)
+		&c.State, &c.OffReason, &c.Note, &c.URL, &c.Error, &failing, &c.Attempts, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -99,9 +104,9 @@ func (s *Store) EnsureRunChecks(ctx context.Context, runID string, checks []*Run
 			if c.TargetJSON == "" {
 				c.TargetJSON = "{}"
 			}
-			if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO run_checks (run_id, idx, step_id, integration, reporter, name, target_json, external_id, off_reason, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run_id, idx, step_id) DO NOTHING`),
-				runID, c.Idx, c.StepID, c.Integration, c.Reporter, c.Name, c.TargetJSON, c.ExternalID, c.OffReason, now, now); err != nil {
+			if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO run_checks (run_id, idx, step_id, integration, reporter, name, target_json, external_id, off_reason, note, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run_id, idx, step_id) DO NOTHING`),
+				runID, c.Idx, c.StepID, c.Integration, c.Reporter, c.Name, c.TargetJSON, c.ExternalID, c.OffReason, c.Note, now, now); err != nil {
 				return err
 			}
 		}
@@ -119,12 +124,13 @@ func (s *Store) ListRunChecks(ctx context.Context, runID string) ([]*RunCheck, e
 }
 
 // CheckSent records that the provider accepted state for a check, with
-// its id when the reporter's action returned one, and clears the last
-// error.
-func (s *Store) CheckSent(ctx context.Context, runID string, idx int, stepID, state, checkID string) error {
+// its id and page when the reporter's action returned them, and clears
+// the last error.
+func (s *Store) CheckSent(ctx context.Context, runID string, idx int, stepID, state, checkID, url string) error {
 	res, err := s.exec(ctx, `UPDATE run_checks SET state = ?, check_id = CASE WHEN ? = '' THEN check_id ELSE ? END,
+		url = CASE WHEN ? = '' THEN url ELSE ? END,
 		error = '', failing_since = NULL, attempts = 0, updated_at = ? WHERE run_id = ? AND idx = ? AND step_id = ?`,
-		state, checkID, checkID, ts(Now()), runID, idx, stepID)
+		state, checkID, checkID, url, url, ts(Now()), runID, idx, stepID)
 	if err != nil {
 		return err
 	}
@@ -167,4 +173,26 @@ func (s *Store) OpenCheckRuns(ctx context.Context) ([]string, error) {
 // before t, for the doctor.
 func (s *Store) FailingChecks(ctx context.Context, before time.Time) ([]*RunCheck, error) {
 	return s.listChecks(ctx, `failing_since IS NOT NULL AND failing_since < ?`, ts(before))
+}
+
+// RunChecksForCommit returns the run-level checks of an integration whose
+// recorded target has the given sha. sha must be a hex
+// commit id: it is matched inside the stored JSON.
+func (s *Store) RunChecksForCommit(ctx context.Context, integration, sha string) ([]*RunCheck, error) {
+	if !hexID(sha) {
+		return nil, fmt.Errorf("commit %q is not a hex id", sha)
+	}
+	return s.listChecks(ctx, `integration = ? AND step_id = '' AND target_json LIKE ?`, integration, `%"sha":"`+sha+`"%`)
+}
+
+func hexID(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

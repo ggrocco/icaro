@@ -45,6 +45,23 @@ type Reporter struct {
 	// Ignore is a condition over error.status and error.message: an
 	// action error it matches counts as sent.
 	Ignore string `json:"ignore,omitempty" yaml:"ignore,omitempty"`
+	// Fallback names the reporter a check uses instead when this one's
+	// create action has no configured credential: GitHub check runs need
+	// the App, so a token reports commit statuses.
+	Fallback string `json:"fallback,omitempty" yaml:"fallback,omitempty"`
+	// Annotations lets the reporter send file annotations, as
+	// check.annotations, PerRequest at a time as repeated updates.
+	Annotations *ReporterAnnotations `json:"annotations,omitempty" yaml:"annotations,omitempty"`
+	// Link names an output of the create action that is the check's page
+	// on the provider; the run's page links to it.
+	Link string `json:"link,omitempty" yaml:"link,omitempty"`
+}
+
+// ReporterAnnotations bound the annotations a reporter sends: PerRequest
+// in one call, and Max for a check in all.
+type ReporterAnnotations struct {
+	PerRequest int `json:"per_request" yaml:"per_request"`
+	Max        int `json:"max" yaml:"max"`
 }
 
 // ReporterLimits cut a check's title and summary to a provider's maxima,
@@ -70,7 +87,7 @@ var CheckStates = []string{CheckQueued, CheckRunning, CheckWaiting, CheckSucceed
 
 // CheckFields are the fields of the check.* root a reporter's inputs may
 // read; target holds the workflow's target fields.
-var CheckFields = []string{"details_url", "external_id", "id", "name", "state", "step", "summary", "target", "title"}
+var CheckFields = []string{"annotations", "details_url", "external_id", "id", "name", "state", "step", "summary", "target", "title"}
 
 // Default reporter limits.
 const (

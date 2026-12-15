@@ -303,6 +303,11 @@ func printChecks(w io.Writer, checks []apiclient.RunCheck) {
 			state, note = "off", c.Off
 		case c.Error != "":
 			note = fmt.Sprintf("last report failed (%d attempts): %s", c.Attempts, c.Error)
+		default:
+			note = c.Note
+		}
+		if c.URL != "" {
+			note = strings.TrimSpace(note + " " + c.URL)
 		}
 		if state == "" {
 			state = "pending"

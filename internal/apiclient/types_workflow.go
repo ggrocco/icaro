@@ -18,6 +18,7 @@ type WorkflowAction struct {
 	Inputs      map[string]WorkflowInput `json:"inputs"`
 	Outputs     []string                 `json:"outputs"`
 	Hosts       []string                 `json:"hosts"`
+	Writes      bool                     `json:"writes,omitempty"`
 }
 
 // WorkflowReporter describes an integration's checks reporter: the
@@ -29,6 +30,9 @@ type WorkflowReporter struct {
 	Description string                   `json:"description,omitempty"`
 	Default     bool                     `json:"default,omitempty"`
 	Target      map[string]WorkflowInput `json:"target"`
+	Fallback    string                   `json:"fallback,omitempty"`
+	Annotations int                      `json:"annotations,omitempty"`
+	Rerun       bool                     `json:"rerun,omitempty"`
 }
 
 // TriggerSpec is either a builtin trigger (Type manual|cron) or an

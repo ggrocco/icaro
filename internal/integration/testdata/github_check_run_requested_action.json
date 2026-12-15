@@ -1,0 +1,17 @@
+{
+  "action": "requested_action",
+  "check_run": {
+    "id": 4,
+    "head_sha": "ce587453ced02b1526dfb4cb910479d431683101",
+    "external_id": "icaro:01JRUNID000000000000000000",
+    "html_url": "https://github.com/acme/app/runs/4",
+    "status": "completed",
+    "conclusion": "failure",
+    "name": "icaro / review-pr",
+    "app": {"id": 2345, "slug": "icaro-acme"}
+  },
+  "requested_action": {"identifier": "fix-lint"},
+  "repository": {"id": 186853002, "name": "app", "full_name": "acme/app"},
+  "sender": {"login": "octocat", "id": 21031067},
+  "installation": {"id": 1234567}
+}

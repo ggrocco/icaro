@@ -153,6 +153,11 @@
       "additionalProperties": false,
       "description": "A commit check (ADR 0061): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter.",
       "properties": {
+        "annotations": {
+          "description": "A template rendered when the run ends, over the same names as summary, giving a list of file annotations {path, start_line, end_line, level, title, message}, such as ${{ fromJSON(steps.lint.outputs.annotations) }}. Paths are relative to the repository root; level is notice, warning or failure. Entries that do not fit are dropped and counted in the summary; a reporter that takes no annotations (commit statuses) drops them all.",
+          "maxLength": 2000,
+          "type": "string"
+        },
         "integration": {
           "description": "Integration manifest name; its manifest must declare a checks reporter.",
           "pattern": "^[a-z][a-z0-9-]{1,62}$",
@@ -168,6 +173,10 @@
           "description": "The manifest's reporter to use; defaults to its default reporter.",
           "pattern": "^[a-z][a-z0-9-]{1,62}$",
           "type": "string"
+        },
+        "rerun": {
+          "description": "Let the provider's Re-run button rerun the run: the same workflow version and trigger payload, attributed to who pressed it. GitHub check runs only, which need the GitHub App.",
+          "type": "boolean"
         },
         "steps": {
           "description": "Steps that get a check of their own.",

@@ -41,7 +41,8 @@ type HubOptions struct {
 	Apps AppTokens
 	// Observers see every verified delivery's matched events after they
 	// are recorded, such as the GitHub App installations record (ADR
-	// 0041). They cannot fail or change the delivery.
+	// 0041) and check reruns (ADR 0061). They cannot fail the delivery;
+	// what they report joins its results.
 	Observers []EventObserver
 }
 
@@ -356,9 +357,10 @@ func (h *Hub) Delivery(ctx context.Context, id string) (*DeliveryInfo, error) {
 	return &info, nil
 }
 
-// EventObserver is told about a verified delivery's matched events.
+// EventObserver is told about a verified delivery's matched events. What
+// it started, or refused with the reason, joins the delivery's results.
 type EventObserver interface {
-	ObserveEvents(ctx context.Context, integration string, events []EventResult)
+	ObserveEvents(ctx context.Context, integration, deliveryID string, events []EventResult) []WorkflowResult
 }
 
 // IntegrationInfo is the API view of a loaded integration.

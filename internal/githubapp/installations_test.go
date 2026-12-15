@@ -26,7 +26,7 @@ func TestInstallationsRecordsEvents(t *testing.T) {
 	st := &fakeInstallStore{}
 	r := &Installations{Store: st}
 	payload := map[string]any{"installation_id": float64(7), "account": "acme", "target_type": "Organization", "repository_selection": "all", "suspended": true}
-	r.ObserveEvents(context.Background(), "github", []integration.EventResult{
+	r.ObserveEvents(context.Background(), "github", "d1", []integration.EventResult{
 		{Event: "installation.created", Payload: payload},
 		{Event: "installation.deleted", Payload: payload},
 		{Event: "installation_repositories.added", Payload: map[string]any{"installation_id": float64(8)}},
@@ -49,8 +49,8 @@ func TestInstallationsRecordsEvents(t *testing.T) {
 		}
 	}
 	// Other integrations, and no store, record nothing.
-	r.ObserveEvents(context.Background(), "gitlab", []integration.EventResult{{Event: "installation.created", Payload: payload}})
-	(&Installations{}).ObserveEvents(context.Background(), "github", []integration.EventResult{{Event: "installation.created", Payload: payload}})
+	r.ObserveEvents(context.Background(), "gitlab", "d1", []integration.EventResult{{Event: "installation.created", Payload: payload}})
+	(&Installations{}).ObserveEvents(context.Background(), "github", "d1", []integration.EventResult{{Event: "installation.created", Payload: payload}})
 	if len(st.rows) != 3 {
 		t.Fatal(st.rows)
 	}
@@ -58,10 +58,10 @@ func TestInstallationsRecordsEvents(t *testing.T) {
 	var buf bytes.Buffer
 	st.err = errors.New("disk full")
 	r.Log = slog.New(slog.NewTextHandler(&buf, nil))
-	r.ObserveEvents(context.Background(), "github", []integration.EventResult{{Event: "installation.created", Payload: payload}})
+	r.ObserveEvents(context.Background(), "github", "d1", []integration.EventResult{{Event: "installation.created", Payload: payload}})
 	if !strings.Contains(buf.String(), "disk full") {
 		t.Fatal(buf.String())
 	}
 	r.Log = nil
-	r.ObserveEvents(context.Background(), "github", []integration.EventResult{{Event: "installation.created", Payload: payload}})
+	r.ObserveEvents(context.Background(), "github", "d1", []integration.EventResult{{Event: "installation.created", Payload: payload}})
 }

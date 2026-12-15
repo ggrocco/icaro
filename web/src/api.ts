@@ -195,7 +195,9 @@ export interface RunInfo {
 
 // RunCheck is one commit check a run reports through an integration's
 // checks reporter (ADR 0061). off says why it is not reported at all;
-// error and attempts describe failing reports, which keep being retried.
+// note what the reporter chose (such as commit statuses for lack of the
+// GitHub App); url is the check's page on the provider; error and
+// attempts describe failing reports, which keep being retried.
 export interface RunCheck {
   integration: string;
   reporter: string;
@@ -203,6 +205,8 @@ export interface RunCheck {
   step?: string;
   state: string;
   off?: string;
+  note?: string;
+  url?: string;
   error?: string;
   failing_since?: string;
   attempts?: number;
@@ -228,6 +232,20 @@ export interface ActionInfo {
   inputs: Record<string, InputInfo>;
   outputs: string[];
   hosts: string[];
+  writes?: boolean;
+}
+
+// ReporterInfo is an integration's checks reporter (ADR 0061): the target
+// fields a workflow's checks block gives it, and what it can do.
+export interface ReporterInfo {
+  integration: string;
+  name: string;
+  description?: string;
+  default?: boolean;
+  target: Record<string, InputInfo>;
+  fallback?: string;
+  annotations?: number;
+  rerun?: boolean;
 }
 
 export interface EventInfo {
@@ -252,6 +270,7 @@ export interface IntegrationInfo {
   shadows_builtin?: boolean;
   event_details?: Record<string, EventInfo>;
   action_details?: Record<string, ActionInfo>;
+  reporter_details?: Record<string, ReporterInfo>;
   manifest?: string;
 }
 
@@ -266,7 +285,7 @@ export interface Delivery {
   received_at: string;
   redelivery_of?: string;
   events: { event: string; payload?: Record<string, unknown>; error?: string; resumed?: { workflow: string; run_id: string; step: string }[] }[];
-  results: { workflow: string; event: string; run_id?: string; skipped?: string; deduplicated?: boolean; filtered?: boolean; error?: string }[];
+  results: { workflow: string; event: string; run_id?: string; skipped?: string; deduplicated?: boolean; filtered?: boolean; error?: string; rerun_of?: string }[];
   headers?: Record<string, string[]>;
   body?: string;
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"icaro/internal/integration"
+	"icaro/internal/logs"
 	"icaro/internal/store"
 	"icaro/internal/workflow"
 	"icaro/internal/workflow/events"
@@ -28,7 +29,10 @@ import (
 // Publisher sends one report through an integration's reporter; the
 // integration action executor.
 type Publisher interface {
-	Report(ctx context.Context, r integration.CheckReport) (string, error)
+	Report(ctx context.Context, r integration.CheckReport) (integration.ReportResult, error)
+	// PickReporter resolves the reporter a new check uses: the named or
+	// default one, or its fallback when its credentials are missing.
+	PickReporter(ctx context.Context, integration, name string) (picked, note string, err error)
 }
 
 // Reporters resolves integrations' checks reporters; the workflow catalog.
@@ -246,13 +250,25 @@ func (r *Reporter) send(ctx context.Context, run *store.Run, spec *workflow.Spec
 		secrets, _ = r.o.Secrets.Values(ctx)
 	}
 	if c.StepID == "" {
+		var dropped []string
+		if store.CheckDone(want) {
+			rep.Annotations, dropped = r.annotations(run, spec, c, steps)
+		}
 		rep.Title, rep.Summary = runText(run, spec, c, want, steps, secrets)
+		if len(dropped) > 0 {
+			rep.Summary += droppedNote(dropped)
+		}
+		rep.Summary = logs.RedactString(rep.Summary, secrets)
+		redactAnnotations(rep.Annotations, secrets)
 	} else {
 		rep.Title, rep.Summary = stepText(byID[c.StepID], want, secrets)
 	}
-	id, err := r.o.Publisher.Report(ctx, rep)
+	res, err := r.o.Publisher.Report(ctx, rep)
 	if err == nil {
-		if err := r.o.Store.CheckSent(ctx, run.ID, c.Idx, c.StepID, want, id); err != nil {
+		if res.Warning != "" {
+			r.log.Info("check report incomplete", "run", run.ID, "check", c.Name, "warning", res.Warning)
+		}
+		if err := r.o.Store.CheckSent(ctx, run.ID, c.Idx, c.StepID, want, res.ID, res.URL); err != nil {
 			r.log.Warn("record check", "run", run.ID, "check", c.Name, "err", err)
 		}
 		return 0
