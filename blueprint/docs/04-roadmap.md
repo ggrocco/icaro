@@ -95,15 +95,15 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [15 — Memory distiller](phases/15-memory-distiller.md) | In progress | [ADR 0036](adr/0036-local-memory-distiller.md) is accepted. Spike S12 passed on the build machine's CPU; the 8 GB laptop, Mac, GPU and person-graded set are still open |
 | [16 — Agent steps](phases/16-agent-steps.md) | Built; S11 open | Every deliverable is built and tested, end to end against Docker with a fake CLI. Open: spike S11 in step mode (real Claude/Codex logins: flags, recorded streams, inject) and the acceptance run with a real subscription |
 | [17 — Call steps](phases/17-call-steps.md) | Built | Every deliverable is built and tested: the engine and service end to end with a fake Docker, and the store on SQLite and Postgres. [ADR 0038](adr/0038-call-workflow-steps.md) is accepted |
-| [18 — GitHub App mode](phases/18-github-app.md) | In progress | Part A (provider and manifests) being built; Part C (step access) waits on spike S13 |
+| [18 — GitHub App mode](phases/18-github-app.md) | In progress | Part A (provider and manifests) built; Part C (step access) waits on spike S13 |
 | [19 — Multi-runner scale-out](phases/19-multi-runner.md) | Not started | Waits on [ADR 0040](adr/0040-multi-runner-scale-out.md) being accepted |
 | [20 — Browser desktop and microVM sessions](phases/20-browser-microvm.md) | Built; S14 open | Parts A–C are built and tested. The browser image and the desktop viewer were checked end to end against Docker. Open: spike S14 on a KVM host (which also pins the opt-in `kata` CI job), the Kata acceptance run, and Claude Code driving the `browser` tools with a real login |
 | [21 — Vault](phases/21-vault.md) | Built | Every deliverable is built and tested, the store on SQLite and Postgres, with the web UI's Vault page and `docs/vault.md` |
 | [22 — Bots](phases/22-bots.md) | Built; S11 and S16 open | [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) are accepted. Every deliverable is built and tested, end to end against Docker with a fake CLI, except a bot's computer, which comes with Phase 23. Open: spikes S11 and S16, which must pass on real logins before bots are released |
 | [23 — Computers](phases/23-computers.md) | Not started | Waits on Phases 20 and 22, on [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) being accepted, and on spike S15 |
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
-| [25 — Automatic updates](phases/25-auto-update.md) | Not started | Waits on [ADR 0060](adr/0060-automatic-updates.md) being accepted |
-| [26 — Commit checks](phases/26-commit-checks.md) | In progress | Part A (reporter, GitLab and GitHub commit statuses) built; Part B (GitHub check runs, annotations, rerun) waits on Phase 18 Part A |
+| [25 — Automatic updates](phases/25-auto-update.md) | Not started | [ADR 0060](adr/0060-automatic-updates.md) is accepted; no spike gates it |
+| [26 — Commit checks](phases/26-commit-checks.md) | In progress | Parts A (reporter, GitLab and GitHub commit statuses) and B (GitHub check runs, annotations, rerun) built; the acceptance criteria against live GitHub and GitLab are open |
 
 Open spikes:
 
