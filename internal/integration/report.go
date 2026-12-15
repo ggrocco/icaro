@@ -220,11 +220,14 @@ func Batches(list []map[string]any, per, max int) [][]map[string]any {
 		return nil
 	}
 	list = list[:min(len(list), max)]
-	var out [][]map[string]any
-	for len(list) > 0 {
-		n := min(per, len(list))
-		out = append(out, list[:n])
-		list = list[n:]
+	// The loop runs a count fixed up front, so no change to it can loop
+	// for ever appending empty batches (mutation testing ran out of memory
+	// on the earlier while-loop).
+	n := (len(list) + per - 1) / per
+	out := make([][]map[string]any, 0, n)
+	for b := 0; b < n; b++ {
+		lo := b * per
+		out = append(out, list[lo:min(lo+per, len(list))])
 	}
 	return out
 }
