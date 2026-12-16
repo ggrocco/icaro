@@ -45,14 +45,16 @@ func TestUpdateReattachesRunningSession(t *testing.T) {
 	}
 	h.bin = installed
 
-	// A signed release mirror whose next version is the same build.
+	// A signed release mirror whose next version is this source tree,
+	// stamped with the next version as GoReleaser stamps the tag: the
+	// handoff watcher only accepts a daemon that reports that version.
 	const next = "v99.0.0"
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	key, err := update.PublicKeyPEM(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	archive := tarGz(t, "icaro", data)
+	archive := tarGz(t, "icaro", buildVersion(t, next))
 	name := update.ArchiveName(next, runtime.GOOS, runtime.GOARCH)
 	sum := sha256.Sum256(archive)
 	sums := []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")
@@ -162,4 +164,21 @@ func tarGz(t *testing.T, name string, body []byte) []byte {
 	_ = tw.Close()
 	_ = zw.Close()
 	return buf.Bytes()
+}
+
+// buildVersion builds cmd/icaro from this tree with its version set to
+// version, and returns the binary.
+func buildVersion(t *testing.T, version string) []byte {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "icaro")
+	cmd := exec.Command("go", "build", "-ldflags", "-X icaro/internal/cli.version="+version, "-o", out, "../../cmd/icaro") //nolint:gosec // our own build
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", version, err, b)
+	}
+	data, err := os.ReadFile(out) //nolint:gosec // the binary just built
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
