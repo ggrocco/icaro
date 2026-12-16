@@ -895,6 +895,9 @@ func TestAskWhileShuttingDown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = e.m.Run(ctx); close(done) }()
+	// Before Run starts, ask refuses with errNotStarted, and the start
+	// below would never reach the runtime.
+	<-e.m.started
 	owner := e.bot("hold", "web")
 	errs := make(chan error, 1)
 	go func() { _, err := e.m.Ensure(context.Background(), owner); errs <- err }()
