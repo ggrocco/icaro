@@ -79,7 +79,7 @@ func (m *Manager) ReadLog(owner Owner, n int, thread string) ([]LogLine, error) 
 		return nil, err
 	}
 	off := max(st.Size()-logTail, 0)
-	buf, err := io.ReadAll(io.NewSectionReader(f, off, st.Size()-off))
+	buf, err := io.ReadAll(io.NewSectionReader(f, off, logTail)) // to the end: off is at most logTail before it
 	if err != nil {
 		return nil, err
 	}

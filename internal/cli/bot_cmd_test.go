@@ -148,6 +148,9 @@ func TestComputerPanelFormatting(t *testing.T) {
 			t.Errorf("log: missing %q in\n%s", want, out.String())
 		}
 	}
+	if strings.Contains(out.String(), "(step 0)") {
+		t.Errorf("a call outside browser_steps shows a step:\n%s", out.String())
+	}
 }
 
 // TestTakeoverFormatting prints a bot's request, a person's lease and an

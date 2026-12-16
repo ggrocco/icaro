@@ -179,7 +179,7 @@ func TestFetchHandoffs(t *testing.T) {
 	}
 	f.set(func(f *fakeAPI) {
 		delete(f.fail, "GET /api/v1/bot-deliveries")
-		f.fail["GET /api/v1/bots/scout/computer/takeover"] = http.StatusBadGateway
+		f.fail["GET /api/v1/bots/scout/computer/takeover"] = http.StatusInternalServerError // the first status not skipped
 	})
 	if st = Fetch(context.Background(), remoteDaemon(srv)); !strings.Contains(st.HandoffErr, "injected") || st.Handoffs != nil || st.BotErr != "" {
 		t.Fatalf("takeover failure: %+v", st)
