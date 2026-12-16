@@ -1,0 +1,5 @@
+# Releases a daemon must not install by itself (ADR 0060): one tag per
+# line, e.g. v1.4.0. List a release here, in a pull request merged before
+# it is tagged, when it cannot be rolled back automatically, such as one
+# whose migration an older binary cannot read. Its release.json then says
+# requires_manual: true, and update.auto: install only notifies of it.

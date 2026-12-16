@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,4 +154,123 @@ func connCtx(t *testing.T, network string) context.Context {
 		t.Cleanup(func() { _ = s.Close() })
 	}
 	return ConnContext(context.Background(), c)
+}
+
+// startReopenUI runs a listener that keeps its reopen request in dir.
+func startReopenUI(t *testing.T, addr, dir string, now time.Time) (*uiListener, func()) {
+	t.Helper()
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ui") })
+	u := &uiListener{addr: addr, handler: func() http.Handler { return h }, log: &App{Log: discardLog()},
+		reqs: make(chan chan uiResult), keep: make(chan chan error), reopen: filepath.Join(dir, uiReopenFile), now: func() time.Time { return now }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- u.Run(ctx) }()
+	return u, func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run = %v", err)
+		}
+	}
+}
+
+func TestUIListenerReopensAfterAHandoff(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	marker := filepath.Join(dir, uiReopenFile)
+
+	// Closed: a handoff asks for nothing.
+	u, stop := startReopenUI(t, "127.0.0.1:0", dir, now)
+	if err := u.KeepOpen(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a closed listener left a request: %v", err)
+	}
+	// Open: the handoff asks the next daemon to open it at start.
+	url, err := u.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.KeepOpen(); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	addr := strings.TrimPrefix(url, "http://")
+	next, stop := startReopenUI(t, addr, dir, now.Add(time.Minute))
+	waitServing(t, url)
+	if got, err := next.Open(); err != nil || got != url {
+		t.Fatalf("Open after a reopen = %q, %v", got, err)
+	}
+	stop()
+	// The request stays for a rollback daemon, until it is stale.
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+	_, stop = startReopenUI(t, addr, dir, now.Add(uiReopenWithin))
+	stop()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a stale request was kept: %v", err)
+	}
+	// A broken request is dropped too.
+	if err := os.WriteFile(marker, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stop = startReopenUI(t, addr, dir, now)
+	stop()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("a broken request was kept: %v", err)
+	}
+}
+
+func TestUIListenerReopenFailures(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	if err := os.WriteFile(filepath.Join(dir, uiReopenFile), []byte(now.UTC().Format(time.RFC3339)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+	// A busy port is logged; the daemon starts anyway.
+	u, stop := startReopenUI(t, busy.Addr().String(), dir, now)
+	if _, err := u.Open(); err == nil {
+		t.Error("open on a busy port succeeded")
+	}
+	stop()
+	// An unwritable run directory fails the request.
+	u, stop = startReopenUI(t, "127.0.0.1:0", filepath.Join(dir, "missing"), now)
+	if _, err := u.Open(); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.KeepOpen(); err == nil {
+		t.Error("a request in a missing directory succeeded")
+	}
+	stop()
+	// No listener running: KeepOpen gives up, and keepUIOpen only logs.
+	idle := &uiListener{keep: make(chan chan error)}
+	defer func(w time.Duration) { uiWait = w }(uiWait)
+	uiWait = 10 * time.Millisecond
+	if err := idle.KeepOpen(); err == nil {
+		t.Error("KeepOpen without Run succeeded")
+	}
+	keepUIOpen(&App{Log: discardLog()})
+	keepUIOpen(&App{Log: discardLog(), ui: idle})
+}
+
+func waitServing(t *testing.T, url string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res, err := httpGet(url)
+		if err == nil {
+			_ = res.Body.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is not served: %v", url, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

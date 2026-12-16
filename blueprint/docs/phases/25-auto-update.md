@@ -9,7 +9,9 @@
 
 ## Deliverables
 
-- [ ] **Release pipeline.** GoReleaser publishes `release.json` (`version`, `requires_manual`), listed in `checksums.txt`. `hack/sign` and `install.sh` are unchanged.
+- [x] **Release pipeline.** GoReleaser publishes `release.json` (`version`, `requires_manual`), listed in `checksums.txt`. `hack/sign` and `install.sh` are unchanged.
+
+  *`hack/releasemanifest` writes it before the build. A release is `requires_manual` when its tag is listed in `hack/releasemanifest/requires-manual.txt`, which a pull request changes before the tag, so the flag is reviewed like code.*
 - [x] **Config.** New fields under `update`:
   - `check` (default `true`);
   - `auto` (`off`, `notify` (default), `install`);
@@ -62,11 +64,15 @@
   - `icaro update --skip <version>`.
   - A once-a-day stderr hint on a TTY, never with `--json` or `--quiet`.
   - Then run `go run ./hack/gendocs`.
-- [ ] **Web UI.**
+- [x] **Web UI.**
   - An update banner (version, notes link, **Install now** or the package manager's command, **Skip this version**).
   - An Updates section in Settings: policy, channel, last check, pending install, last outcome.
   - A "rolled back" notice that links to the startup log.
-- [ ] **Desktop app.** A tray notification when a version first becomes available, and an **Install update** menu item, over `internal/apiclient` only.
+
+  *The browser cannot open a local file, so the notice names the log's path (`~/.icaro/logs/daemon.log`) and links to Settings. The banner also tells a page loaded from the old version to reload once the daemon runs the new one. Settings is a new page; it reads the config and changes nothing. An install started from the UI writes a request in the run directory, valid for 3 minutes, so the next daemon (or the old one after a rollback) opens the loopback UI listener again; the page reconnects and offers **Reload**. Without it the listener stays closed until `icaro ui`, as ADR 0023 has it.*
+- [x] **Desktop app.** A tray notification when a version first becomes available, and an **Install update** menu item, over `internal/apiclient` only.
+
+  *It also notifies when the daemon comes back on a new version and when an install is rolled back. Clicking a notification opens Settings; only the menu item installs.*
 - [x] **Doctor checks:**
 
   | Check | Severity |
@@ -76,9 +82,9 @@
   | Staged install waiting longer than `max_defer` | warning |
   | Last automatic install rolled back | warning |
 
-- [ ] **Docs.** `docs/upgrading.md` covers the policy, quiet moments, snapshots and rollback; also update `docs/desktop.md`, `docs/ui.md` and `README.md`. Refresh the screenshots that show the banner.
+- [x] **Docs.** `docs/upgrading.md` covers the policy, quiet moments, snapshots and rollback; also update `docs/desktop.md`, `docs/ui.md` and `README.md`. Refresh the screenshots that show the banner.
 
-  *`docs/upgrading.md` is done; the rest comes with the web UI and desktop work.*
+  *No README screenshot showed a banner. `docs/images/web-update.png` is new: the banner and Settings of a real daemon offered a signed release from a local mirror. `web-run.png` still lacks the new **Settings** entry in the sidebar; it needs a Docker run of `hello` to refresh.*
 
 ## Acceptance criteria
 

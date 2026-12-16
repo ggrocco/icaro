@@ -14,6 +14,9 @@ before:
     - go mod download
     - mkdir -p build
     - go run ./hack/sign embed -in install.sh -out build/install.sh
+    # release.json (ADR 0060): the version and whether a daemon may
+    # install it by itself (hack/releasemanifest/requires-manual.txt).
+    - go run ./hack/releasemanifest -tag {{ .Tag }} -out build/release.json
 
 builds:
   - id: icaro
@@ -45,6 +48,10 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  # Listed in the signed checksums, so release.json is as trusted as the
+  # binaries; checksums.txt keeps the plain sha256sum format.
+  extra_files:
+    - glob: build/release.json
 
 sboms:
   - artifacts: archive
@@ -75,6 +82,7 @@ release:
   prerelease: auto
   extra_files:
     - glob: build/install.sh
+    - glob: build/release.json
 
 # Homebrew tap (ggrocco/homebrew-tap): `brew install ggrocco/tap/icaro`.
 homebrew_casks:

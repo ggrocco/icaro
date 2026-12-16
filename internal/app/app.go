@@ -73,6 +73,9 @@ type App struct {
 	BotTools *bots.Tools     // bot sessions' MCP server: memory and bot tools (ADR 0052)
 	// Desktop is the session desktop viewer; nil without sessions.
 	Desktop *desktopsvc.Service
+	// ui is the loopback UI listener, which an update handoff asks to
+	// open again in the next daemon.
+	ui *uiListener
 	// SessionMCP is the MCP server each session kind is served, keyed by
 	// kind. The wirers record a server where they hand it to the session
 	// spine; a kind served none (a run session) is absent.

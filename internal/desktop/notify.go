@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"icaro/internal/apiclient"
 )
@@ -30,6 +31,16 @@ type Watcher struct {
 	bots   diff
 	misses int
 	down   bool
+	update updateSeen
+}
+
+// updateSeen is the update state already told: the release offered, and
+// after the first poll, the running version and the last rollback.
+type updateSeen struct {
+	baseline   bool
+	offered    string
+	current    string
+	rolledBack time.Time
 }
 
 // diff finds the IDs of a newest-first list that are new since the last
@@ -87,6 +98,42 @@ func (w *Watcher) Observe(s State) []Notification {
 	if s.BotErr == "" {
 		out = append(out, w.botFailures(s.BotFailed)...)
 	}
+	if s.Update != nil {
+		out = append(out, w.updates(*s.Update)...)
+	}
+	return out
+}
+
+// updates notifies once per release when a newer one is first offered,
+// including one already offered when the app starts, and after the first
+// poll, when the daemon comes back on another version or rolled an
+// install back. Clicking one opens Settings.
+func (w *Watcher) updates(u Update) []Notification {
+	settings := Action{Kind: ActOpenUI, Arg: "settings"}
+	seen := &w.update
+	var out []Notification
+	if seen.baseline && u.Current != seen.current && u.Current != "" {
+		out = append(out, Notification{ID: "update-running-" + u.Current, Title: "Ícaro " + u.Current + " is running", Action: settings})
+	}
+	if seen.baseline && u.RolledBack != "" && !u.RolledBackAt.Equal(seen.rolledBack) {
+		body := "It did not start; the previous version is back."
+		if u.RollbackErr != "" {
+			body += " " + u.RollbackErr
+		}
+		out = append(out, Notification{ID: "update-rolled-back-" + u.RolledBack, Title: "Ícaro " + u.RolledBack + " was rolled back", Body: clip(body, 200), Action: settings})
+	}
+	if u.Offered != "" && u.Offered != seen.offered {
+		body := "Install it from the tray menu."
+		switch {
+		case !u.CanInstall && u.Command != "":
+			body = "Update with: " + u.Command
+		case !u.CanInstall && u.Reason != "":
+			body = "Install it by hand: " + u.Reason
+		}
+		out = append(out, Notification{ID: "update-" + u.Offered, Title: "Ícaro " + u.Offered + " is available", Body: clip(body, 200), Action: settings})
+		seen.offered = u.Offered
+	}
+	seen.baseline, seen.current, seen.rolledBack = true, u.Current, u.RolledBackAt
 	return out
 }
 

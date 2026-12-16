@@ -105,6 +105,7 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 		Handoffs: updateStore{a.Store},
 		RunDir:   a.Layout.RunDir(),
 		Handoff: func(ctx context.Context, from, to string) error {
+			keepUIOpen(a)
 			return update.Handoff(ctx, update.HandoffConfig{
 				Store: updateStore{a.Store},
 				Snapshot: func(ctx context.Context, from string) (string, error) {
@@ -124,6 +125,18 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 			}, from, to)
 		},
 		Log: a.Log.With("component", "update"),
+	}
+}
+
+// keepUIOpen asks the next daemon to open the UI listener if it is open
+// now, so a browser that asked for the install reconnects to it. Without
+// it, the page needs `icaro ui` again.
+func keepUIOpen(a *App) {
+	if a.ui == nil {
+		return
+	}
+	if err := a.ui.KeepOpen(); err != nil {
+		a.Log.Warn("the UI listener will not reopen after the update", "err", err)
 	}
 }
 

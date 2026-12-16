@@ -19,6 +19,7 @@ const (
 	ActStartDaemon ActionKind = "start"     //
 	ActLoginItem   ActionKind = "login"     // toggles launch at login
 	ActTrayOnly    ActionKind = "tray-only" // toggles tray-only mode
+	ActInstall     ActionKind = "install"   // installs the daemon's offered or staged update
 	ActQuit        ActionKind = "quit"      //
 )
 
@@ -67,6 +68,9 @@ func Menu(s State, p Prefs) []Item {
 	if s.Reachable {
 		// The workflow assistant's chats (ADR 0035).
 		m = append(m, Item{Label: "Ask the assistant", Action: Action{Kind: ActOpenUI, Arg: "assistant"}})
+		if s.Update != nil {
+			m = append(m, updateItems(*s.Update)...)
+		}
 		m = append(m, sep())
 		m = append(m, runsSection(s)...)
 		m = append(m, sep())
@@ -151,6 +155,23 @@ func previewsSection(ps []Preview) []Item {
 		items = append(items, it)
 	}
 	return append([]Item{{Label: "Previews", Disabled: true}}, items...)
+}
+
+// updateItems offers the daemon's newer release (ADR 0060): Install
+// update when the daemon can install it, otherwise how to, in Settings.
+func updateItems(u Update) []Item {
+	settings := Action{Kind: ActOpenUI, Arg: "settings"}
+	switch {
+	case u.Pending != "":
+		return []Item{{Label: "Install update " + u.Pending + " now", Action: Action{Kind: ActInstall}}}
+	case u.Offered == "":
+		return nil
+	case u.CanInstall:
+		return []Item{{Label: "Install update " + u.Offered, Action: Action{Kind: ActInstall}}}
+	case u.Command != "":
+		return []Item{{Label: "Update " + u.Offered + ": " + clip(u.Command, 40), Action: settings}}
+	}
+	return []Item{{Label: "Update " + u.Offered + " available (install by hand)", Action: settings}}
 }
 
 func usageItem(u Usage) Item {

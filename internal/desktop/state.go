@@ -35,6 +35,29 @@ type State struct {
 	// daemon that runs no bots lists none, without an error.
 	BotFailed []BotDelivery
 	BotErr    string
+	// Update is the daemon's update state (ADR 0060); nil when it could
+	// not be read, e.g. from a daemon older than automatic updates.
+	Update *Update
+}
+
+// Update is what the tray shows of the daemon's update state.
+type Update struct {
+	Current string
+	// Offered is the newer release the daemon offers: available and not
+	// skipped. Empty when there is none.
+	Offered string
+	// Pending is a release staged and waiting for a quiet moment.
+	Pending string
+	// CanInstall is set when the daemon can install it itself; otherwise
+	// Command is the package manager's, or Reason why it cannot.
+	CanInstall bool
+	Command    string
+	Reason     string
+	// RolledBack names the last automatic install that was rolled back,
+	// with its time, so a new rollback is told apart from an old one.
+	RolledBack   string
+	RolledBackAt time.Time
+	RollbackErr  string
 }
 
 // Run is a run as the tray lists it.
@@ -129,7 +152,28 @@ func Fetch(ctx context.Context, d *Daemon) State {
 	if err != nil {
 		st.BotErr = err.Error()
 	}
+	if us, err := c.UpdateStatus(ctx); err == nil {
+		st.Update = update(us)
+	}
 	return st
+}
+
+// update condenses the daemon's update status. A release that must be
+// installed by hand, or by the package manager, is still offered; the
+// menu then says how instead of installing it.
+func update(us *apiclient.UpdateStatus) *Update {
+	u := &Update{Current: us.Current, Pending: us.Pending, Command: us.Install.Command, Reason: us.Install.Reason}
+	if us.Available && us.Latest != "" && us.Latest != us.Skipped {
+		u.Offered = us.Latest
+	}
+	u.CanInstall = us.Install.Mode == apiclient.UpdateModeSelf && !us.Manual
+	if us.Manual {
+		u.Reason = "this release must be installed by hand; read its release notes"
+	}
+	if li := us.LastInstall; li.Outcome == apiclient.UpdateRolledBack {
+		u.RolledBack, u.RolledBackAt, u.RollbackErr = li.Version, li.At, li.Error
+	}
+	return u
 }
 
 // botFailures lists people's messages to bots that failed or were

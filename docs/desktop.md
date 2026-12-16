@@ -40,6 +40,7 @@ The app reads the same configuration as the CLI. It honors `--config` and `--hom
 - **Run workflow:** your active workflows. A workflow that needs no trigger fields starts with one click. One that needs trigger fields (marked `…`) opens in the UI so you can fill them in.
 - **Previews:** each preview's status. Click a running one to open its URL in your browser.
 - **Today's usage:** tokens and the estimated cost from `icaro usage`. It is marked `≥` when some usage has no price, and flagged when the day is over `usage.daily_limit_usd`. Click it for the **Usage** page.
+- **Install update:** shown when the daemon offers a newer release. It asks the daemon to install it now, as **Install now** in the web UI does; the daemon restarts on the new version, and rolls back by itself if it does not come up. For a Homebrew, deb or rpm install, the item shows the package manager's command and opens **Settings** instead. See [Upgrading](upgrading.md).
 - **Launch at login**, **Tray only (no window at launch)** and **Quit Ícaro**.
 
 On macOS, the number next to the icon is the number of active runs. A `!` means the daemon is not reachable.
@@ -51,8 +52,9 @@ The app posts a notification when:
 - **A run fails.** Failures from before the app started are not repeated. A run that failed while the daemon was down still counts, for example one the daemon marked failed when it restarted. More than three failures at once become a single notification.
 - **A message you sent to a [bot](bots.md) gets no answer**: its delivery failed or was interrupted. As with runs, earlier ones are not repeated, and more than three at once become a single notification. A daemon that runs no bots has none.
 - **The daemon stops answering**, after two polls in a row (about 6 seconds). It posts again when the daemon is back.
+- **A newer release is available**, once per version while the app runs, including one already offered when the app starts. It posts again when the daemon comes back on a new version, or when an install was rolled back.
 
-Clicking a run notification opens the run, and clicking a bot notification opens the thread. Clicking the outage notification starts the daemon. macOS asks for permission the first time; you can change it later in **System Settings → Notifications**.
+Clicking a run notification opens the run, and clicking a bot notification opens the thread. Clicking an update notification opens **Settings** in the web UI; it never installs anything. Clicking the outage notification starts the daemon. macOS asks for permission the first time; you can change it later in **System Settings → Notifications**.
 
 ## Launch at login and tray-only mode
 

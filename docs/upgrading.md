@@ -45,6 +45,8 @@ The daemon checks for a newer release on its own ([ADR 0060](../blueprint/docs/a
 
 When a release is available:
 
+- the [web UI](ui.md) shows a banner on every page, with **Install now** and **Skip this version**, and its **Settings** page shows the policy, the last check and the last install;
+- the [desktop app](desktop.md) posts a notification once per version and adds **Install update** to its menu;
 - after a command that talks to the daemon, the CLI prints one line to stderr, at most once a day, only on a terminal, and never with `--json`;
 - `icaro doctor` names it;
 - `icaro update --check` asks the running daemon, so it gives the same answer as every client.
@@ -82,7 +84,7 @@ Some releases are never installed automatically:
 - **The release's `release.json` sets `requires_manual: true`.** That file is listed in the signed `checksums.txt`. The daemon only notifies; install the release by hand after reading its notes.
 - **An install the daemon may not replace.** This covers a package manager's binary, an unwritable one, and Windows.
 
-On Postgres the daemon writes no snapshot: back the database up yourself. A rolled-back install shows in `icaro doctor` and `icaro update --check`.
+On Postgres the daemon writes no snapshot: back the database up yourself. A rolled-back install shows in `icaro doctor`, `icaro update --check`, the web UI (until you dismiss it) and a desktop notification.
 
 ## Roll back
 

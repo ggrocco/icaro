@@ -56,13 +56,17 @@ func TestUpdateReattachesRunningSession(t *testing.T) {
 	}
 	archive := tarGz(t, "icaro", buildVersion(t, next))
 	name := update.ArchiveName(next, runtime.GOOS, runtime.GOARCH)
-	sum := sha256.Sum256(archive)
-	sums := []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n")
+	// release.json as GoReleaser publishes it (hack/releasemanifest),
+	// listed in the signed checksums.
+	manifest := []byte(`{"version": "` + next + `", "requires_manual": false}` + "\n")
+	sum, msum := sha256.Sum256(archive), sha256.Sum256(manifest)
+	sums := []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n" + hex.EncodeToString(msum[:]) + "  " + update.ManifestFile + "\n")
 	files := map[string][]byte{
-		"/latest":                         []byte(next + "\n"),
-		"/" + next + "/" + name:           archive,
-		"/" + next + "/checksums.txt":     sums,
-		"/" + next + "/checksums.txt.sig": ed25519.Sign(priv, sums),
+		"/latest":                              []byte(next + "\n"),
+		"/" + next + "/" + name:                archive,
+		"/" + next + "/" + update.ManifestFile: manifest,
+		"/" + next + "/checksums.txt":          sums,
+		"/" + next + "/checksums.txt.sig":      ed25519.Sign(priv, sums),
 	}
 	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := files[r.URL.Path]
