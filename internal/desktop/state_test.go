@@ -136,3 +136,56 @@ func TestFetchBotFailures(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+func TestFetchHandoffs(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.set(func(f *fakeAPI) {
+		f.waiting = []apiclient.BotDelivery{
+			// One turn of scout's: its request names the second delivery.
+			{ID: "d1", Bot: "scout", ThreadID: "t1", Status: apiclient.DeliveryWaiting, Error: "handoff"},
+			{ID: "d2", Bot: "scout", ThreadID: "t2", Status: apiclient.DeliveryWaiting, Error: "handoff"},
+			{ID: "d3", Bot: "buyer", ThreadID: "t3", Status: apiclient.DeliveryWaiting, Error: "handoff"},
+			{ID: "d4", Bot: "gone", ThreadID: "t4", Status: apiclient.DeliveryWaiting, Error: "handoff"},
+			{ID: "d5", Bot: "done", ThreadID: "t5", Status: apiclient.DeliveryWaiting, Error: "handoff"},
+			{ID: "d6", Bot: "idle", ThreadID: "t6", Status: apiclient.DeliveryWaiting, Error: "handoff"},
+		}
+		f.takeovers = map[string]*apiclient.Takeover{
+			"scout": {ID: "k1", Delivery: "d2", Message: "Solve the captcha", Status: apiclient.TakeoverRequested},
+			"buyer": {ID: "k2", Delivery: "d9", Status: apiclient.TakeoverActive, Actor: "token:ana"},
+			"done":  {ID: "k3", Status: apiclient.TakeoverEnded},
+			"idle":  nil,
+		}
+	})
+	st := Fetch(context.Background(), remoteDaemon(srv))
+	if st.HandoffErr != "" || st.Err != "" {
+		t.Fatalf("%+v", st)
+	}
+	want := []Handoff{
+		{ID: "k1", Bot: "scout", Thread: "t2", Message: "Solve the captcha", Status: apiclient.TakeoverRequested},
+		{ID: "k2", Bot: "buyer", Thread: "t3", Status: apiclient.TakeoverActive},
+	}
+	if len(st.Handoffs) != len(want) || st.Handoffs[0] != want[0] || st.Handoffs[1] != want[1] {
+		t.Fatalf("handoffs %+v", st.Handoffs)
+	}
+	if n := strings.Count(strings.Join(f.called(), "\n"), "/api/v1/bots/scout/computer/takeover"); n != 1 {
+		t.Errorf("scout's takeover asked %d times", n)
+	}
+
+	// A daemon that runs no bots has none; any other failure is the
+	// handoffs' own error.
+	f.set(func(f *fakeAPI) { f.fail["GET /api/v1/bot-deliveries"] = http.StatusServiceUnavailable })
+	if st = Fetch(context.Background(), remoteDaemon(srv)); st.HandoffErr != "" || st.Handoffs != nil {
+		t.Fatalf("no bots: %+v", st)
+	}
+	f.set(func(f *fakeAPI) {
+		delete(f.fail, "GET /api/v1/bot-deliveries")
+		f.fail["GET /api/v1/bots/scout/computer/takeover"] = http.StatusBadGateway
+	})
+	if st = Fetch(context.Background(), remoteDaemon(srv)); !strings.Contains(st.HandoffErr, "injected") || st.Handoffs != nil || st.BotErr != "" {
+		t.Fatalf("takeover failure: %+v", st)
+	}
+	f.set(func(f *fakeAPI) { f.fail["GET /api/v1/bot-deliveries"] = http.StatusInternalServerError })
+	if st = Fetch(context.Background(), remoteDaemon(srv)); !strings.Contains(st.HandoffErr, "injected") || st.Handoffs != nil {
+		t.Fatalf("listing failure: %+v", st)
+	}
+}

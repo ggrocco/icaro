@@ -27,6 +27,8 @@ func RegisterBots(s *Server, b *botsvc.Service) {
 	m.Handle("GET /api/v1/bots/{name}/computer", s.Auth(service.ScopeRead, h.computer))
 	m.Handle("POST /api/v1/bots/{name}/computer/stop", s.Auth(service.ScopeWrite, h.stopComputer))
 	m.Handle("POST /api/v1/bots/{name}/computer/reset", s.Auth(service.ScopeWrite, h.resetComputer))
+	m.Handle("GET /api/v1/bots/{name}/computer/tabs", s.Auth(service.ScopeRead, h.tabs))
+	m.Handle("GET /api/v1/bots/{name}/computer/log", s.Auth(service.ScopeRead, h.browserLog))
 	// The inbox (ADR 0052): a person's messages, the bot's threads and
 	// the deliveries it acts on.
 	m.Handle("POST /api/v1/bots/{name}/messages", s.Auth(service.ScopeWrite, h.send))
@@ -257,6 +259,33 @@ func (h *botHandlers) stopComputer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// tabs lists every thread's tabs on a bot's computer.
+func (h *botHandlers) tabs(w http.ResponseWriter, r *http.Request) {
+	out, err := h.b.Tabs(r.Context(), r.PathValue("name"))
+	if err != nil {
+		h.s.writeError(w, err)
+		return
+	}
+	if out == nil {
+		out = []botsvc.Tab{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tabs": out})
+}
+
+// browserLog returns the last lines of a bot's browser log, oldest
+// first: ?limit= and ?thread=.
+func (h *botHandlers) browserLog(w http.ResponseWriter, r *http.Request) {
+	out, err := h.b.BrowserLog(r.Context(), r.PathValue("name"), botsvc.LogQuery{Limit: queryInt(r, "limit", 0), Thread: r.URL.Query().Get("thread")})
+	if err != nil {
+		h.s.writeError(w, err)
+		return
+	}
+	if out == nil {
+		out = []botsvc.LogLine{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": out})
 }
 
 func (h *botHandlers) resetComputer(w http.ResponseWriter, r *http.Request) {

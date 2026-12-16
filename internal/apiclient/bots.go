@@ -80,6 +80,36 @@ func (c *Client) ResetBotComputer(ctx context.Context, name string) error {
 	return c.doJSON(ctx, http.MethodPost, botPath(name, "computer", "reset"), nil, nil)
 }
 
+// ListBotTabs lists every thread's tabs on a bot's computer, as they were
+// opened (ADR 0054).
+func (c *Client) ListBotTabs(ctx context.Context, name string) ([]BotTab, error) {
+	var out struct {
+		Tabs []BotTab `json:"tabs"`
+	}
+	return out.Tabs, c.doJSON(ctx, http.MethodGet, botPath(name, "computer", "tabs"), nil, &out)
+}
+
+// BotBrowserLog returns the last lines of a bot's browser log, oldest
+// first: limit of them (0 for the daemon's default), only thread's when
+// thread is set.
+func (c *Client) BotBrowserLog(ctx context.Context, name string, limit int, thread string) ([]BrowserLogLine, error) {
+	q := url.Values{}
+	if limit != 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if thread != "" {
+		q.Set("thread", thread)
+	}
+	path := botPath(name, "computer", "log")
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out struct {
+		Lines []BrowserLogLine `json:"lines"`
+	}
+	return out.Lines, c.doJSON(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetBotTakeover returns a bot computer's open takeover: a person's
 // control lease or the bot's request for one; nil when there is none
 // (ADR 0056).

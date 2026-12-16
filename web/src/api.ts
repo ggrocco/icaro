@@ -360,11 +360,20 @@ export const query = (q: Record<string, string | number | undefined>) => {
   return s ? "?" + s : "";
 };
 
-// desktopURL is the WebSocket of a session's desktop (ADR 0050), opened
-// as viewer connection viewer: the id that may take its control lease.
+// screenURL is the WebSocket at path on this daemon, opened as viewer
+// connection viewer: the id that may take the screen's control lease.
+const screenURL = (path: string, viewer: string | undefined, loc: Pick<Location, "protocol" | "host">) =>
+  `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}${path}` + (viewer ? "?viewer=" + encodeURIComponent(viewer) : "");
+
+// desktopURL is the WebSocket of a session's desktop (ADR 0050): its
+// computer's screen.
 export const desktopURL = (id: string, viewer?: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
-  `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/api/v1/sessions/${encodeURIComponent(id)}/desktop` +
-  (viewer ? "?viewer=" + encodeURIComponent(viewer) : "");
+  screenURL(`/api/v1/sessions/${encodeURIComponent(id)}/desktop`, viewer, loc);
+
+// botDesktopURL is the WebSocket of a bot's computer screen (ADR 0056);
+// opening it starts the computer.
+export const botDesktopURL = (name: string, viewer?: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
+  screenURL(`/api/v1/bots/${encodeURIComponent(name)}/computer/desktop`, viewer, loc);
 
 // newViewerID draws a viewer connection's id: 24 random URL-safe
 // characters, new for each connection (ADR 0056).

@@ -187,6 +187,23 @@ type fakeComputers struct {
 	get, stop error
 	stopped   []string
 	reset     []string
+	// logRead is the last ReadLog's arguments.
+	logRead []any
+}
+
+func (f *fakeComputers) Tabs(_ context.Context, o computer.Owner) ([]computer.Tab, error) {
+	if f.get != nil {
+		return nil, f.get
+	}
+	return []computer.Tab{{TabInfo: computer.TabInfo{Tab: "t1", State: "open"}, Thread: "th_" + o.ID}}, nil
+}
+
+func (f *fakeComputers) ReadLog(o computer.Owner, n int, thread string) ([]computer.LogLine, error) {
+	f.logRead = []any{o.ID, n, thread}
+	if f.get != nil {
+		return nil, f.get
+	}
+	return []computer.LogLine{{Tool: computer.ToolBrowserOpen, Thread: thread, Outcome: "ok"}}, nil
 }
 
 func (f *fakeComputers) Get(_ context.Context, o computer.Owner) (*computer.Computer, error) {
@@ -265,6 +282,24 @@ func TestComputers(t *testing.T) {
 	if err := s.ResetComputer(ctx, "plain"); !errors.As(err, &br) {
 		t.Fatalf("reset without a computer: %v", err)
 	}
+	if tabs, err := s.Tabs(ctx, "scout"); err != nil || len(tabs) != 1 || tabs[0].Thread != "th_"+scout.ID {
+		t.Fatalf("tabs %+v %v", tabs, err)
+	}
+	if _, err := s.Tabs(ctx, "plain"); !errors.As(err, &br) {
+		t.Fatalf("tabs without a computer: %v", err)
+	}
+	if lines, err := s.BrowserLog(ctx, "scout", LogQuery{}); err != nil || len(lines) != 1 || fc.logRead[1] != DefaultLogLines || fc.logRead[2] != "" {
+		t.Fatalf("log %+v %v %v", lines, fc.logRead, err)
+	}
+	if _, err := s.BrowserLog(ctx, "scout", LogQuery{Limit: 7, Thread: "th_1"}); err != nil || fc.logRead[0] != scout.ID || fc.logRead[1] != 7 || fc.logRead[2] != "th_1" {
+		t.Fatalf("log query %v %v", fc.logRead, err)
+	}
+	if _, err := s.BrowserLog(ctx, "scout", LogQuery{Limit: -1}); !errors.As(err, &br) {
+		t.Fatalf("a negative limit: %v", err)
+	}
+	if _, err := s.BrowserLog(ctx, "plain", LogQuery{}); !errors.As(err, &br) {
+		t.Fatalf("log without a computer: %v", err)
+	}
 	for _, c := range []struct {
 		err  error
 		want func(error) bool
@@ -278,6 +313,12 @@ func TestComputers(t *testing.T) {
 		fc.get = c.err
 		if _, err := s.Computer(ctx, "scout"); !c.want(err) {
 			t.Fatalf("%v mapped to %v", c.err, err)
+		}
+		if _, err := s.Tabs(ctx, "scout"); !c.want(err) {
+			t.Fatalf("tabs: %v mapped to %v", c.err, err)
+		}
+		if _, err := s.BrowserLog(ctx, "scout", LogQuery{}); !c.want(err) {
+			t.Fatalf("log: %v mapped to %v", c.err, err)
 		}
 	}
 }

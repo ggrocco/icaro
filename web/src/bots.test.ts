@@ -6,14 +6,21 @@ import {
   botsApi,
   canCancel,
   canRetry,
+  deliveryNote,
   deliveryPending,
   displayActor,
   firstLine,
+  handoffOf,
+  logTarget,
   parseOrigin,
+  tabThread,
+  takeoverOpen,
   threadLabel,
   threadPending,
+  toolLabel,
   type BotThreadDetail,
 } from "./bots";
+import type { Takeover } from "./api";
 
 interface Call {
   method: string;
@@ -43,8 +50,8 @@ describe("bots api", () => {
 
   it("lists bots with the profiles they may run under, null as empty", async () => {
     const calls = stub((p) => (p.includes("all") ? { bots: [{ name: "old" }], profiles: ["claude"] } : { bots: null, profiles: null }));
-    expect(await botsApi.list()).toEqual({ bots: [], profiles: [] });
-    expect(await botsApi.list(true)).toEqual({ bots: [{ name: "old" }], profiles: ["claude"] });
+    expect(await botsApi.list()).toEqual({ bots: [], profiles: [], computerProfiles: [] });
+    expect(await botsApi.list(true)).toEqual({ bots: [{ name: "old" }], profiles: ["claude"], computerProfiles: [] });
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/v1/bots", "GET /api/v1/bots?all=true"]);
   });
 
@@ -118,6 +125,49 @@ describe("bots api", () => {
     ]);
   });
 
+  it("lists the computer profiles a bot may name", async () => {
+    stub(() => ({ bots: [], profiles: ["claude"], computer_profiles: ["web"] }));
+    expect((await botsApi.list()).computerProfiles).toEqual(["web"]);
+  });
+
+  it("drives a bot's computer, its panel and its takeover", async () => {
+    const calls = stub((p, m) => {
+      if (m === "POST" && p.endsWith("/stop")) return undefined;
+      if (m === "POST" && p.endsWith("/reset")) return undefined;
+      if (p.endsWith("/computer/tabs")) return { tabs: null };
+      if (p.includes("/computer/log")) return p.includes("limit") ? { lines: [{ tool: "browser_open", outcome: "ok" }] } : { lines: null };
+      if (p.endsWith("/computer/takeover") && m === "GET") return p.includes("idle") ? { takeover: null } : { takeover: { status: "requested" } };
+      if (p.includes("/takeover")) return { status: m === "POST" && p.endsWith("/takeover") ? "active" : "ended" };
+      return { status: "stopped", profile: "web" };
+    });
+    expect((await botsApi.computer("scout bot")).status).toBe("stopped");
+    await botsApi.stopComputer("scout bot");
+    await botsApi.resetComputer("scout bot");
+    expect(await botsApi.tabs("scout bot")).toEqual([]);
+    expect(await botsApi.browserLog("scout bot")).toEqual([]);
+    expect(await botsApi.browserLog("scout bot", { limit: 20, thread: "th 1" })).toEqual([{ tool: "browser_open", outcome: "ok" }]);
+    expect(await botsApi.takeover("scout bot")).toEqual({ status: "requested" });
+    expect(await botsApi.takeover("idle")).toBeUndefined();
+    expect((await botsApi.takeControl("scout bot", "v_1")).status).toBe("active");
+    expect((await botsApi.handBack("scout bot")).status).toBe("ended");
+    expect((await botsApi.cancelTakeover("scout bot")).status).toBe("ended");
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "GET /api/v1/bots/scout%20bot/computer",
+      "POST /api/v1/bots/scout%20bot/computer/stop",
+      "POST /api/v1/bots/scout%20bot/computer/reset",
+      "GET /api/v1/bots/scout%20bot/computer/tabs",
+      "GET /api/v1/bots/scout%20bot/computer/log",
+      "GET /api/v1/bots/scout%20bot/computer/log?limit=20&thread=th+1",
+      "GET /api/v1/bots/scout%20bot/computer/takeover",
+      "GET /api/v1/bots/idle/computer/takeover",
+      "POST /api/v1/bots/scout%20bot/computer/takeover",
+      "POST /api/v1/bots/scout%20bot/computer/takeover/return",
+      "POST /api/v1/bots/scout%20bot/computer/takeover/cancel",
+    ]);
+    expect(calls[8].body).toEqual({ viewer: "v_1" });
+    expect(calls.filter((c) => c.method === "POST").every((c) => c.csrf === "1")).toBe(true);
+  });
+
   it("raises the daemon's error", async () => {
     stub(() => ({ error: "bots cannot run on this daemon" }), 503);
     const err = await botsApi.allDeliveries().catch((e) => e);
@@ -165,6 +215,55 @@ describe("delivery rules", () => {
     expect(threadPending(t([]))).toBe(false);
     expect(threadPending(t(["completed", undefined]))).toBe(false);
     expect(threadPending(t(["completed", "running"]))).toBe(true);
+  });
+});
+
+describe("computer rules", () => {
+  const t = (status: Takeover["status"], delivery?: string): Takeover => ({ status, delivery, created_at: "" });
+
+  it("knows an open takeover and the delivery that asked for it", () => {
+    expect(takeoverOpen(undefined)).toBe(false);
+    expect(takeoverOpen(t("requested"))).toBe(true);
+    expect(takeoverOpen(t("active"))).toBe(true);
+    expect(takeoverOpen(t("ended"))).toBe(false);
+    expect(handoffOf(t("requested", "d1"), "d1")).toEqual(t("requested", "d1"));
+    expect(handoffOf(t("active", "d1"), "d1")?.status).toBe("active");
+    expect(handoffOf(t("requested", "d1"), "d2")).toBeUndefined();
+    expect(handoffOf(t("ended", "d1"), "d1")).toBeUndefined();
+    expect(handoffOf(t("active"), "")).toBeUndefined();
+    expect(handoffOf(undefined, "d1")).toBeUndefined();
+  });
+
+  it("explains a delivery parked by a handoff", () => {
+    expect(deliveryNote({ status: "waiting", error: "handoff" })).toBe("waiting for a person to take over the browser");
+    expect(deliveryNote({ status: "failed", error: "handoff" })).toBe("handoff");
+    expect(deliveryNote({ status: "failed", error: "boom" })).toBe("boom");
+    expect(deliveryNote({ status: "waiting", error: "approval" })).toBe("approval");
+    expect(deliveryNote({ status: "queued" })).toBeUndefined();
+  });
+
+  it("finds the thread that drives a tab", () => {
+    const tabs = [
+      { tab: "t1", thread: "th_a", state: "open" as const, created_at: "", updated_at: "" },
+      { tab: "t2", state: "closed" as const, created_at: "", updated_at: "" },
+    ];
+    expect(tabThread(tabs, "t1")).toBe("th_a");
+    expect(tabThread(tabs, "t2")).toBeUndefined();
+    expect(tabThread(tabs, "t9")).toBeUndefined();
+    expect(tabThread(tabs, undefined)).toBeUndefined();
+    expect(tabThread(undefined, "t1")).toBeUndefined();
+  });
+
+  it("labels browser log lines", () => {
+    expect(toolLabel({ tool: "browser_click" })).toBe("click");
+    expect(toolLabel({ tool: "browser_type", step: 3 })).toBe("type (step 3)");
+    expect(toolLabel({ tool: "sign_in", step: 0 })).toBe("sign_in");
+    expect(toolLabel({ tool: "vault_browser_fill" })).toBe("vault_browser_fill"); // only a leading browser_ goes
+    expect(logTarget({ target: "textbox Search", text: 'red "socks"' })).toBe('textbox Search "red \\"socks\\""');
+    expect(logTarget({ target: "button Buy" })).toBe("button Buy");
+    expect(logTarget({ text: "x" })).toBe('"x"');
+    expect(logTarget({ target: "link", text: "" })).toBe("link");
+    expect(logTarget({})).toBe("");
   });
 });
 

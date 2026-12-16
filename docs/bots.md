@@ -100,12 +100,15 @@ The web UI's **Bots** page lists your bots, and above them your messages to any 
 - **Threads:** the main thread first, then the open task threads (**Show closed threads** adds the rest), and **New thread**, which opens one with your first message and an optional title.
 - **The conversation** of the chosen thread. Each of your messages shows how its delivery is going, with **Cancel** while it is queued or running and **Retry** once it failed, was interrupted or was cancelled. A message from another bot or a workflow is set apart and marked *untrusted input*. While a delivery is on its way, the page checks the thread every 1.5 seconds; bots have no live stream yet. **Close thread** closes a task thread.
 - **The inbox:** the bot's last 50 deliveries in every thread, newest first, with who sent each one, how it went and the same actions.
+- **The computer**, for a bot that has one: its state, profile and runtime, **Show the screen**, **Stop** and **Reset**, every thread's tabs, and the last 50 lines of its browser log, newest first, each linked to its thread. The page checks it every 4 seconds. See [A bot's computer](#a-bots-computer).
+
+**New bot** and **Edit** pick the bot's computer profile, or none. A bot's request for a person, from `browser_handoff`, shows as a card under the message that asked and in the computer panel; see [Handing over to a person](#handing-over-to-a-person).
 
 A paused bot keeps what you send queued until you resume it. An archived bot's page is read-only.
 
 ### Desktop notifications
 
-The [desktop app](desktop.md#notifications) notifies you when a message you sent to a bot fails or is interrupted, and clicking the notification opens its thread. Messages from other bots and workflows are left out: a delegated failure goes back to the bot that asked, and a `bot` step's failure fails its run, which notifies you as a run.
+The [desktop app](desktop.md#notifications) notifies you when a message you sent to a bot fails or is interrupted, and when a bot asks a person to take over its browser. Clicking the notification opens the thread. Messages from other bots and workflows are left out: a delegated failure goes back to the bot that asked, and a `bot` step's failure fails its run, which notifies you as a run.
 
 ## Bots working together
 
@@ -183,6 +186,8 @@ icaro bot edit billing --computer web    # --computer "" removes it
 icaro bot computer show billing
 icaro bot computer stop billing          # the browser profile stays
 icaro bot computer reset billing --yes   # also wipes its cookies, storage and sign-ins
+icaro bot computer tabs billing          # every thread's tabs
+icaro bot computer log billing --limit 20   # the browser log's last lines; --thread ID for one thread
 ```
 
 - **Network.** Each computer has its own internal network and egress proxy, and reaches nothing else: not its bot's agent container, other computers, previews, the daemon, loopback, the LAN or the cloud metadata address. The proxy allows the hosts in the profile's `egress` list on ports 443 and 80, or on the port an entry names. `*` allows any public host and is never implied. A LAN host needs its own `private:host[:port]` entry. A name that resolves to both public and blocked addresses is dialed only at its public ones.
@@ -190,7 +195,7 @@ icaro bot computer reset billing --yes   # also wipes its cookies, storage and s
 - **Lifecycle.** A computer starts on first use and stops after `computers.idle_timeout` unused. At most `computers.max_active` run at once; a start over the cap waits up to a minute for one to stop, then fails. On its first start a computer pins the image `computers.image` resolves to, and keeps it until a reset. Pausing, archiving or deleting the bot, or changing its computer profile, stops its computer. After a daemon restart, a computer still running under its bot's current profile is kept; any other is stopped.
 - **Files.** The browser profile, with the sites the bot is signed in to, is kept in `~/.icaro/bots/<id>/browser`. Two bots share no cookies or sign-ins. The agent's container and the computer share no directory: the daemon copies each finished download into the bot's `/workspace/downloads`, and stages each upload from `/workspace` into `~/.icaro/bots/<id>/uploads`, which the computer can read but not change. Either copy takes regular files only, never through a link, and at most `computers.max_file_mb` (512 MiB unless set) each.
 
-The API is `GET /api/v1/bots/{name}/computer` (`read` scope) and `POST /api/v1/bots/{name}/computer/stop` and `/computer/reset` (`write`). Listing the bots also returns the computer profiles they may name.
+The API is `GET /api/v1/bots/{name}/computer`, `/computer/tabs` and `/computer/log?limit=N&thread=ID` (`read` scope), and `POST /api/v1/bots/{name}/computer/stop` and `/computer/reset` (`write`). Listing the bots also returns the computer profiles they may name.
 
 ### Browser tools
 
@@ -233,22 +238,24 @@ What they return:
 - **Holds.** While a person has control of the computer, every browser tool is refused with `person_has_control`.
 - **Time.** A call ends after 60 seconds, a wait after its timeout plus 10.
 
-Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret; an upload logs the files it gave. Screenshots and snapshot images are not logged, only that one was taken.
+Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret; an upload logs the files it gave. Screenshots and snapshot images are not logged, only that one was taken. The bot's page shows the last 50 lines, and `icaro bot computer log` up to 500, oldest first, by thread with `--thread`.
 
 ### Handing over to a person
 
 A CAPTCHA, a second factor or a choice only you can make stops a bot. It calls `browser_handoff`, says what it needs, and ends its turn. The delivery then **waits**, like an approval: nobody is answered and a workflow's `bot` step stays parked, with no time limit but the step's own.
 
-Open the bot's computer in the desktop viewer and take control. The viewer is view-only until you do; while you hold control your keyboard and mouse reach the computer, and the bot's tools are refused. Then:
+The request shows on the bot's page in the web UI, under the message that asked and in the computer panel, with the bot's message; the [desktop app](desktop.md#notifications) notifies you of it. **Show the screen** opens the computer's screen, view-only. **Take control** there passes your keyboard and mouse on, and the bot's tools are refused while you hold it. Then:
 
-- **Return** it. The delivery is queued again, and the bot's next turn starts from a fixed message saying that you handed control back and that it should take a fresh snapshot. The references it held before are stale, since you may have changed the page.
-- **Cancel** it. The delivery is cancelled with the reason `a person cancelled the handoff`, and whoever asked the bot is answered with that.
+- **Return** it with **Hand back**. The delivery is queued again, and the bot's next turn starts from a fixed message saying that you handed control back and that it should take a fresh snapshot. The references it held before are stale, since you may have changed the page.
+- **Cancel** it with **Cancel request**. The delivery is cancelled with the reason `a person cancelled the handoff`, and whoever asked the bot is answered with that.
 
 ```sh
 icaro bot computer takeover billing        # the request, or who has control
 icaro bot computer return billing          # hand it back without driving
 icaro bot computer cancel billing --yes    # cancel the delivery that asked
 ```
+
+You can also take control when the bot did not ask, to look at a page with it or set something up: its browser tools wait until you hand the computer back or **End takeover**.
 
 Only one window holds control at a time, and only one person: another person who asks is refused. Closing or losing the window, or `computers.handoff_timeout` (30 minutes by default) without input, ends your control without deciding, and the bot's request waits again. A daemon restart does the same. Cancelling the delivery another way (`icaro bot cancel`, the asking bot's `interrupt`, closing the thread, archiving the bot) ends the request; a workflow step's deadline ends it as `expired`. Each start and end of control is in the vault's audit trail as `desktop_control` and `desktop_control_end`.
 

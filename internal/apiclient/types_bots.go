@@ -59,6 +59,35 @@ type BotComputer struct {
 	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
+// BotTab is a tab on a bot's computer, as its panel lists it.
+// It mirrors the JSON of computer.Tab.
+type BotTab struct {
+	Tab    string `json:"tab"`
+	Title  string `json:"title,omitempty"`
+	Origin string `json:"origin,omitempty"`
+	URL    string `json:"url,omitempty"`
+	// State is open, closed or fenced.
+	State     string    `json:"state"`
+	Thread    string    `json:"thread,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BrowserLogLine is one line of a bot's browser log, redacted as it was
+// written (ADR 0054). It mirrors the JSON of computer.LogLine.
+type BrowserLogLine struct {
+	Time     time.Time `json:"time"`
+	Delivery string    `json:"delivery,omitempty"`
+	Thread   string    `json:"thread,omitempty"`
+	Tool     string    `json:"tool"`
+	Tab      string    `json:"tab,omitempty"`
+	Origin   string    `json:"origin,omitempty"`
+	Target   string    `json:"target,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Step     int       `json:"step,omitempty"`
+	Outcome  string    `json:"outcome"`
+}
+
 // Takeover is a computer's control lease, held by one person's viewer
 // connection, or a bot's browser_handoff request for one (ADR 0056).
 // It mirrors the JSON of computer.Takeover.

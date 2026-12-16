@@ -81,6 +81,7 @@ type Store interface {
 	EnsureComputer(ctx context.Context, ownerKind, ownerID, profile string) (*store.ComputerRow, error)
 	GetComputer(ctx context.Context, id string) (*store.ComputerRow, error)
 	GetComputerByOwner(ctx context.Context, ownerKind, ownerID string) (*store.ComputerRow, error)
+	ListComputerTabs(ctx context.Context, computerID string) ([]*store.ComputerTabRow, error)
 	ListComputers(ctx context.Context, statuses ...string) ([]*store.ComputerRow, error)
 	UpdateComputer(ctx context.Context, c *store.ComputerRow, from ...string) error
 	TouchComputer(ctx context.Context, id string, now time.Time) error

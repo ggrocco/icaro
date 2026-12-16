@@ -125,3 +125,34 @@ func TestWatcherBotFailures(t *testing.T) {
 		t.Fatalf("%+v", n)
 	}
 }
+
+func TestWatcherHandoffs(t *testing.T) {
+	var w Watcher
+	// A bot already waiting when the app starts is news: it still waits.
+	s := State{Reachable: true, Handoffs: []Handoff{
+		{ID: "k1", Bot: "scout", Thread: "t/1", Message: "Solve the captcha\non the checkout page", Status: "requested"},
+		{ID: "k2", Bot: "buyer", Thread: "t2", Status: "active"},
+	}}
+	n := w.Observe(s)
+	want := Notification{ID: "bot-handoff-k1", Title: "scout needs a person in its browser", Body: "Solve the captcha on the checkout page",
+		Action: Action{Kind: ActOpenUI, Arg: "bots/scout/t%2F1"}}
+	if len(n) != 1 || n[0] != want {
+		t.Fatalf("a request, not a lease a person holds: %+v", n)
+	}
+	if n := w.Observe(s); len(n) != 0 {
+		t.Fatal("each request once")
+	}
+	// A request filed again after a lease ended without a decision is new.
+	s.Handoffs = append(s.Handoffs, Handoff{ID: "k3", Bot: "scout", Thread: "t/1", Status: "requested"})
+	n = w.Observe(s)
+	if len(n) != 1 || n[0].ID != "bot-handoff-k3" || n[0].Body != "It waits for a person to take over its browser." {
+		t.Fatalf("%+v", n)
+	}
+	// A failed listing moves nothing.
+	if n := w.Observe(State{Reachable: true, HandoffErr: "injected"}); len(n) != 0 {
+		t.Fatalf("%+v", n)
+	}
+	if n := w.Observe(s); len(n) != 0 {
+		t.Fatalf("still seen after a failed listing: %+v", n)
+	}
+}

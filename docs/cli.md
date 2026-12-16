@@ -175,7 +175,7 @@ container, network and egress proxy, which it drives only through the daemon's b
 starts on first use and stops after computers.idle_timeout; its browser profile, with the sites it
 is signed in to, is kept until a reset.
 
-Subcommands: `cancel` `reset` `return` `show` `stop` `takeover`
+Subcommands: `cancel` `log` `reset` `return` `show` `stop` `tabs` `takeover`
 
 ## `icaro bot computer cancel`
 
@@ -187,6 +187,22 @@ icaro bot computer cancel NAME [flags]
 
 ```text
       --yes   do not ask for confirmation
+```
+
+## `icaro bot computer log`
+
+Show the last lines of a bot's browser log, oldest first: each browser tool the bot called, on which
+tab and site, the element it acted on and how it went. Secrets were redacted as the log was written,
+and typed text is kept only for fields that are not secret.
+
+```text
+icaro bot computer log NAME [--limit N] [--thread ID] [flags]
+```
+
+```text
+      --json            print JSON
+      --limit int       how many of the last lines (default 100, at most 500)
+      --thread string   only this thread's lines
 ```
 
 ## `icaro bot computer reset`
@@ -228,6 +244,20 @@ Stop a bot's computer; its browser profile stays, and the next browser call star
 
 ```text
 icaro bot computer stop NAME
+```
+
+## `icaro bot computer tabs`
+
+List the tabs on a bot's computer, as they were opened: each thread sees and drives only its own.
+A closed tab reopens when its thread navigates it; a fenced one lost contact mid-action and stays
+closed until its thread asks for it.
+
+```text
+icaro bot computer tabs NAME [flags]
+```
+
+```text
+      --json   print JSON
 ```
 
 ## `icaro bot computer takeover`

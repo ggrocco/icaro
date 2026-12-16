@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -301,8 +303,112 @@ func botComputerCmd(opts *Options) *cobra.Command {
 			"is signed in to, is kept until a reset.",
 	}
 	cmd.AddCommand(botComputerShowCmd(opts), botComputerStopCmd(opts), botComputerResetCmd(opts),
+		botComputerTabsCmd(opts), botComputerLogCmd(opts),
 		botTakeoverShowCmd(opts), botTakeoverReturnCmd(opts), botTakeoverCancelCmd(opts))
 	return cmd
+}
+
+// botComputerTabsCmd lists a bot computer's tabs (ADR 0054).
+func botComputerTabsCmd(opts *Options) *cobra.Command {
+	var asJSON bool
+	tabs := &cobra.Command{
+		Use:   "tabs NAME",
+		Short: "List the tabs on a bot's computer, every thread's",
+		Long: "List the tabs on a bot's computer, as they were opened: each thread sees and drives only its own.\n" +
+			"A closed tab reopens when its thread navigates it; a fenced one lost contact mid-action and stays\n" +
+			"closed until its thread asks for it.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			tabs, err := c.ListBotTabs(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return PrintJSON(cmd.OutOrStdout(), tabs)
+			}
+			printBotTabs(cmd.OutOrStdout(), args[0], tabs)
+			return nil
+		},
+	}
+	tabs.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return tabs
+}
+
+// printBotTabs prints a bot computer's tabs for people.
+func printBotTabs(out io.Writer, bot string, tabs []apiclient.BotTab) {
+	if len(tabs) == 0 {
+		fmt.Fprintf(out, "the computer of bot %s has no tabs\n", bot)
+		return
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TAB\tTHREAD\tSTATE\tURL\tTITLE")
+	for _, t := range tabs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.Tab, orDash(t.Thread), t.State, orDash(t.URL), orDash(t.Title))
+	}
+	_ = tw.Flush()
+}
+
+// botComputerLogCmd prints a bot's browser log (ADR 0054).
+func botComputerLogCmd(opts *Options) *cobra.Command {
+	var (
+		asJSON bool
+		limit  int
+		thread string
+	)
+	log := &cobra.Command{
+		Use:   "log NAME [--limit N] [--thread ID]",
+		Short: "Show the last lines of a bot's browser log: what it did on which site",
+		Long: "Show the last lines of a bot's browser log, oldest first: each browser tool the bot called, on which\n" +
+			"tab and site, the element it acted on and how it went. Secrets were redacted as the log was written,\n" +
+			"and typed text is kept only for fields that are not secret.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := opts.Client(cmd.Context())
+			if err != nil {
+				return err
+			}
+			lines, err := c.BotBrowserLog(cmd.Context(), args[0], limit, thread)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return PrintJSON(cmd.OutOrStdout(), lines)
+			}
+			printBrowserLog(cmd.OutOrStdout(), args[0], lines)
+			return nil
+		},
+	}
+	log.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	log.Flags().IntVar(&limit, "limit", 0, "how many of the last lines (default 100, at most 500)")
+	log.Flags().StringVar(&thread, "thread", "", "only this thread's lines")
+	return log
+}
+
+// printBrowserLog prints browser log lines for people.
+func printBrowserLog(out io.Writer, bot string, lines []apiclient.BrowserLogLine) {
+	if len(lines) == 0 {
+		fmt.Fprintf(out, "the browser log of bot %s is empty\n", bot)
+		return
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TIME\tTHREAD\tTOOL\tTAB\tSITE\tTARGET\tOUTCOME")
+	for _, l := range lines {
+		tool := l.Tool
+		if l.Step > 0 {
+			tool = fmt.Sprintf("%s (step %d)", tool, l.Step)
+		}
+		target := l.Target
+		if l.Text != "" {
+			target = strings.TrimSpace(target + " " + strconv.Quote(l.Text))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", l.Time.Local().Format("2006-01-02 15:04:05"), orDash(l.Thread), tool,
+			orDash(l.Tab), orDash(l.Origin), orDash(target), l.Outcome)
+	}
+	_ = tw.Flush()
 }
 
 // botTakeoverShowCmd shows a bot computer's takeover (ADR 0056).

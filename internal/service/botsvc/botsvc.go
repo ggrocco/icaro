@@ -19,6 +19,8 @@ type (
 	UpdateRequest = bots.UpdateRequest
 	LoginReset    = bots.LoginReset
 	Computer      = computer.Computer
+	Tab           = computer.Tab
+	LogLine       = computer.LogLine
 
 	Thread         = bots.Thread
 	ThreadDetail   = bots.ThreadDetail
@@ -49,6 +51,8 @@ type Bots interface {
 type Computers interface {
 	Get(ctx context.Context, owner computer.Owner) (*computer.Computer, error)
 	Stop(ctx context.Context, owner computer.Owner) error
+	Tabs(ctx context.Context, owner computer.Owner) ([]computer.Tab, error)
+	ReadLog(owner computer.Owner, n int, thread string) ([]computer.LogLine, error)
 }
 
 // Inbox is what the service needs of bots.Inbox (ADR 0052).
@@ -310,6 +314,47 @@ func (s *Service) ResetComputer(ctx context.Context, ref string) error {
 		return err
 	}
 	return mapErr(s.b.ResetComputer(ctx, ref))
+}
+
+// Tabs lists every thread's tabs on a bot's computer, as they were
+// opened: what its panel shows beside the screen (ADR 0054).
+func (s *Service) Tabs(ctx context.Context, ref string) ([]Tab, error) {
+	b, c, err := s.computerOf(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.Tabs(ctx, computer.Bot(b.ID))
+	return out, mapComputerErr(err)
+}
+
+// LogQuery picks the lines of a browser log a read returns.
+type LogQuery struct {
+	// Limit is how many of the last lines; 0 means DefaultLogLines, and
+	// more than computer.MaxLogLines is that many.
+	Limit int
+	// Thread keeps one thread's lines.
+	Thread string
+}
+
+// DefaultLogLines is how many lines a browser log read returns unless
+// asked for another number.
+const DefaultLogLines = 100
+
+// BrowserLog returns the last lines of a bot's browser log, oldest first:
+// what the bot did on which site (ADR 0054).
+func (s *Service) BrowserLog(ctx context.Context, ref string, q LogQuery) ([]LogLine, error) {
+	if q.Limit < 0 {
+		return nil, &service.BadRequest{Msg: "limit must not be negative"}
+	}
+	b, c, err := s.computerOf(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if q.Limit == 0 {
+		q.Limit = DefaultLogLines
+	}
+	out, err := c.ReadLog(computer.Bot(b.ID), q.Limit, q.Thread)
+	return out, mapComputerErr(err)
 }
 
 // mapComputerErr maps the computer manager's errors.

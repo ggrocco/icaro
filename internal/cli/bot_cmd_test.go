@@ -93,6 +93,15 @@ func TestBotComputerCommands(t *testing.T) {
 	wantCLI(t, []string{"bot", "computer", "reset", "scout", "--yes"}, "reset the computer of bot scout")
 	failCLI(t, "not found", "bot", "computer", "stop", "nope")
 
+	// A computer that never ran has no tabs and an empty log (ADR 0054).
+	wantCLI(t, []string{"bot", "computer", "tabs", "scout"}, "the computer of bot scout has no tabs")
+	wantCLI(t, []string{"bot", "computer", "tabs", "scout", "--json"}, "[]")
+	wantCLI(t, []string{"bot", "computer", "log", "scout", "--limit", "5", "--thread", "th_1"}, "the browser log of bot scout is empty")
+	wantCLI(t, []string{"bot", "computer", "log", "scout", "--json"}, "[]")
+	failCLI(t, "negative", "bot", "computer", "log", "scout", "--limit", "-1")
+	failCLI(t, "not found", "bot", "computer", "tabs", "nope")
+	failCLI(t, "not found", "bot", "computer", "log", "nope")
+
 	// A computer that never ran has no takeover to answer (ADR 0056).
 	wantCLI(t, []string{"bot", "computer", "takeover", "scout"}, "nobody has control of the computer of bot scout, and it asked for no one")
 	wantCLI(t, []string{"bot", "computer", "takeover", "scout", "--json"}, "null")
@@ -114,6 +123,31 @@ func TestBotComputerCommands(t *testing.T) {
 	failCLI(t, "has no computer", "bot", "computer", "reset", "scout", "--yes")
 	wantCLI(t, []string{"bot", "edit", "scout", "--computer", "web"}, "updated bot scout")
 	wantCLI(t, []string{"bot", "rm", "scout", "--yes"}, "deleted bot scout")
+}
+
+// TestComputerPanelFormatting prints a computer's tabs and browser log.
+func TestComputerPanelFormatting(t *testing.T) {
+	var out strings.Builder
+	printBotTabs(&out, "scout", []apiclient.BotTab{
+		{Tab: "t_1", Thread: "th_1", State: "open", URL: "https://shop.example/cart", Title: "Cart"},
+		{Tab: "t_2", State: "fenced"},
+	})
+	for _, want := range []string{"TAB", "THREAD", "t_1  th_1", "https://shop.example/cart  Cart", "t_2  -", "fenced"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("tabs: missing %q in\n%s", want, out.String())
+		}
+	}
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	out.Reset()
+	printBrowserLog(&out, "scout", []apiclient.BrowserLogLine{
+		{Time: at, Thread: "th_1", Tool: "browser_type", Tab: "t_1", Origin: "https://shop.example", Target: "textbox Search", Text: "red socks", Outcome: "ok"},
+		{Time: at, Tool: "browser_click", Step: 3, Outcome: "error: covered"},
+	})
+	for _, want := range []string{"TIME", "OUTCOME", at.Local().Format("2006-01-02 15:04:05"), `textbox Search "red socks"`, "browser_click (step 3)", "error: covered", "https://shop.example"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("log: missing %q in\n%s", want, out.String())
+		}
+	}
 }
 
 // TestTakeoverFormatting prints a bot's request, a person's lease and an

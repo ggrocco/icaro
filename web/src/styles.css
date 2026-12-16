@@ -1660,6 +1660,15 @@ main.login {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.desktop-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+.desktop-viewer > p {
+  margin: 0;
+}
 
 /* Bots (ADR 0051, ADR 0052): threads beside the conversation, the inbox
    below. A message from another bot or a workflow is set apart from a
@@ -1783,4 +1792,101 @@ button.small {
 }
 .delivery-state {
   font-size: 12.5px;
+}
+
+/* A bot's computer (ADR 0053, ADR 0054, ADR 0056): its screen on demand,
+   its tabs beside the browser log, and a request for a person set apart
+   like an approval. */
+.computer-panel {
+  margin: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.computer-panel > .row {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.computer-panel h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.computer-panel h3 {
+  font-size: 13.5px;
+  margin: 0 0 6px;
+}
+.computer-panel > p {
+  margin: 0;
+}
+.computer-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 24px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .computer-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.computer-tabs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.computer-tabs li {
+  padding: 6px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+.computer-tabs li.handoff {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.computer-tabs .row {
+  gap: 8px;
+}
+.tab-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-url {
+  overflow-wrap: anywhere;
+}
+.browser-log td {
+  font-size: 12.5px;
+  vertical-align: top;
+}
+.browser-log td.log-error {
+  color: var(--bad);
+}
+.handoff-card {
+  border-left: 3px solid var(--warn);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+}
+.handoff-card.active {
+  border-left-color: var(--accent);
+}
+.handoff-card .row {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.handoff-card p {
+  margin: 0;
+}
+.handoff-message {
+  white-space: pre-wrap;
+}
+.chat-msg .handoff-card {
+  margin-top: 8px;
 }

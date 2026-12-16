@@ -2,7 +2,7 @@
 // the Bots page shows them by. Bots have no event stream; the page polls a
 // thread while one of its deliveries is still on its way.
 
-import { request, query } from "./api";
+import { request, query, type Takeover } from "./api";
 
 export type BotStatus = "active" | "paused" | "archived";
 
@@ -13,6 +13,9 @@ export interface Bot {
   description?: string;
   profile: string;
   instructions?: string;
+  // The computer profile of the bot's own browser (ADR 0053); none
+  // without one.
+  computer?: string;
   status: BotStatus;
   created_by?: string;
   created_at: string;
@@ -85,9 +88,55 @@ export interface NewBot {
   description?: string;
   profile: string;
   instructions?: string;
+  computer?: string;
 }
 
-export type BotChanges = Partial<Pick<Bot, "display_name" | "description" | "profile" | "instructions">>;
+// A computer of "" removes the bot's computer.
+export type BotChanges = Partial<Pick<Bot, "display_name" | "description" | "profile" | "instructions" | "computer">>;
+
+// BotComputer is a bot's computer (ADR 0053): its own desktop and
+// browser, which it drives only through the daemon's browser tools.
+export interface BotComputer {
+  id: string;
+  owner_kind: string;
+  owner_id: string;
+  profile: string;
+  status: string; // stopped, starting, running or failed
+  runtime?: string;
+  image?: string;
+  error?: string;
+  last_used_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// BotTab is a tab on a bot's computer. Each thread sees and drives only
+// its own; people see every thread's.
+export interface BotTab {
+  tab: string;
+  title?: string;
+  origin?: string;
+  url?: string;
+  state: "open" | "closed" | "fenced";
+  thread?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// BrowserLogLine is one browser tool call in a bot's browser log, redacted
+// as it was written (ADR 0054).
+export interface BrowserLogLine {
+  time: string;
+  delivery?: string;
+  thread?: string;
+  tool: string;
+  tab?: string;
+  origin?: string;
+  target?: string;
+  text?: string;
+  step?: number;
+  outcome: string;
+}
 
 export interface DeliveryQuery {
   thread?: string;
@@ -102,12 +151,17 @@ const deliveryQuery = (q: DeliveryQuery) =>
   query({ thread: q.thread, status: q.status?.join(","), origin: q.origin?.join(","), limit: q.limit });
 
 export const botsApi = {
-  // list returns the bots (archived ones with all) and the profiles bots
-  // may run under; with no profile listed, bots are off.
+  // list returns the bots (archived ones with all), the profiles bots
+  // may run under (with none listed, bots are off) and the computer
+  // profiles a bot may name.
   list: (all = false) =>
-    request<{ bots: Bot[] | null; profiles?: string[] | null }>("GET", "/api/v1/bots" + query({ all: all ? "true" : undefined })).then((r) => ({
+    request<{ bots: Bot[] | null; profiles?: string[] | null; computer_profiles?: string[] | null }>(
+      "GET",
+      "/api/v1/bots" + query({ all: all ? "true" : undefined }),
+    ).then((r) => ({
       bots: r.bots ?? [],
       profiles: r.profiles ?? [],
+      computerProfiles: r.computer_profiles ?? [],
     })),
   get: (name: string) => request<Bot>("GET", bot(name)),
   create: (b: NewBot) => request<Bot>("POST", "/api/v1/bots", b),
@@ -129,6 +183,29 @@ export const botsApi = {
     request<{ deliveries: BotDelivery[] | null }>("GET", `${bot(name)}/deliveries` + deliveryQuery(q)).then((r) => r.deliveries ?? []),
   cancel: (name: string, id: string) => request<BotDelivery>("POST", `${bot(name)}/deliveries/${encodeURIComponent(id)}/cancel`),
   retry: (name: string, id: string) => request<BotSendResult>("POST", `${bot(name)}/deliveries/${encodeURIComponent(id)}/retry`),
+  // A bot's computer (ADR 0053): its state, its tabs and browser log, and
+  // the takeover of its screen by a person (ADR 0056).
+  computer: (name: string) => request<BotComputer>("GET", `${bot(name)}/computer`),
+  stopComputer: (name: string) => request<void>("POST", `${bot(name)}/computer/stop`),
+  resetComputer: (name: string) => request<void>("POST", `${bot(name)}/computer/reset`),
+  tabs: (name: string) => request<{ tabs: BotTab[] | null }>("GET", `${bot(name)}/computer/tabs`).then((r) => r.tabs ?? []),
+  // browserLog returns the last lines, oldest first.
+  browserLog: (name: string, q: { limit?: number; thread?: string } = {}) =>
+    request<{ lines: BrowserLogLine[] | null }>("GET", `${bot(name)}/computer/log` + query({ limit: q.limit, thread: q.thread })).then(
+      (r) => r.lines ?? [],
+    ),
+  // takeover is the open takeover, a person's lease or the bot's request
+  // for one; undefined when there is none.
+  takeover: (name: string) =>
+    request<{ takeover: Takeover | null }>("GET", `${bot(name)}/computer/takeover`).then((r) => r.takeover ?? undefined),
+  // takeControl gives viewer connection viewer the lease: the bot's
+  // request, or a takeover of the caller's own.
+  takeControl: (name: string, viewer: string) => request<Takeover>("POST", `${bot(name)}/computer/takeover`, { viewer }),
+  // handBack returns the computer: a bot that asked continues.
+  handBack: (name: string) => request<Takeover>("POST", `${bot(name)}/computer/takeover/return`),
+  // cancelTakeover ends the takeover and cancels the delivery that asked.
+  cancelTakeover: (name: string) => request<Takeover>("POST", `${bot(name)}/computer/takeover/cancel`),
+
   // allDeliveries lists every bot's deliveries, each with its bot's name.
   allDeliveries: (q: DeliveryQuery = {}) =>
     request<{ deliveries: BotDelivery[] | null }>("GET", "/api/v1/bot-deliveries" + deliveryQuery({ ...q, thread: undefined })).then(
@@ -141,8 +218,33 @@ const pending = ["queued", "starting", "running", "waiting"];
 export const deliveryPending = (status?: string) => !!status && pending.includes(status);
 
 // Only a queued, starting or running delivery is cancelled; a waiting one
-// waits on another bot's answer and ends with it.
+// waits for a person to answer its bot's handoff, and ends with it.
 export const canCancel = (status: string) => ["queued", "starting", "running"].includes(status);
+
+// takeoverOpen reports whether a takeover still waits for or has a person.
+export const takeoverOpen = (t?: Takeover): t is Takeover => !!t && t.status !== "ended";
+
+// handoffOf returns the open takeover a delivery asked for with
+// browser_handoff, or undefined.
+export const handoffOf = (t: Takeover | undefined, delivery: string) => (takeoverOpen(t) && t.delivery === delivery ? t : undefined);
+
+// deliveryNote is how a delivery's status reads beside it: a delivery
+// parked by its bot's handoff waits for a person.
+export const deliveryNote = (d: Pick<BotDelivery, "status" | "error">) =>
+  d.status === "waiting" && d.error === "handoff" ? "waiting for a person to take over the browser" : d.error;
+
+// tabThread returns the thread that drives tab, from the computer's tabs.
+export const tabThread = (tabs: BotTab[] | undefined, tab?: string) => (tab ? tabs?.find((t) => t.tab === tab)?.thread : undefined);
+
+// toolLabel is a browser log line's tool as people read it: without the
+// browser_ prefix, with its step in a browser_steps batch.
+export const toolLabel = (l: Pick<BrowserLogLine, "tool" | "step">) =>
+  l.tool.replace(/^browser_/, "") + (l.step ? ` (step ${l.step})` : "");
+
+// logTarget is what a browser log line acted on, with the text typed into
+// a field that is not secret.
+export const logTarget = (l: Pick<BrowserLogLine, "target" | "text">) =>
+  [l.target, l.text ? JSON.stringify(l.text) : ""].filter(Boolean).join(" ");
 
 export const canRetry = (status: string) => ["failed", "interrupted", "cancelled"].includes(status);
 

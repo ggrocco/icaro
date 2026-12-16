@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, desktopURL, newViewerID } from "./api";
+import { api, botDesktopURL, desktopURL, newViewerID } from "./api";
 
 describe("desktopURL", () => {
   it("uses ws on http and wss on https, on the page's own host", () => {
     expect(desktopURL("s 1", undefined, { protocol: "http:", host: "127.0.0.1:8787" })).toBe("ws://127.0.0.1:8787/api/v1/sessions/s%201/desktop");
     expect(desktopURL("abc", "v_1", { protocol: "https:", host: "icaro.example" })).toBe("wss://icaro.example/api/v1/sessions/abc/desktop?viewer=v_1");
+  });
+
+  it("opens a bot's computer screen the same way", () => {
+    expect(botDesktopURL("scout bot", "v/1", { protocol: "http:", host: "127.0.0.1:8787" })).toBe(
+      "ws://127.0.0.1:8787/api/v1/bots/scout%20bot/computer/desktop?viewer=v%2F1",
+    );
+    expect(botDesktopURL("scout", undefined, { protocol: "https:", host: "icaro.example" })).toBe("wss://icaro.example/api/v1/bots/scout/computer/desktop");
   });
 
   it("draws a new URL-safe viewer id each time", () => {

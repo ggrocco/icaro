@@ -22,7 +22,7 @@ When several agents work on the same project, they need room to work independent
 | Turn a repeated task into automation | Connect container steps, agent steps, integration actions, approvals, and waits in a workflow, and call one workflow from another. Run it manually, on a schedule, or from an event. |
 | Write workflows faster | Describe what you want to the workflow assistant. It drafts and validates the YAML with your own Claude Code or Codex login, and you review each change as a diff before saving. |
 | Keep agents on call | Create bots: persistent agents with their own login, memory, workspace, and conversations. Message them from the web UI, the CLI, or a workflow step, and let them ask each other for help. |
-| Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs or messages to bots fail. |
+| Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs or messages to bots fail, or a bot needs you in its browser. |
 | Let agents use a browser | Give a profile a desktop, or a session or a bot its own computer: Google Chrome in a separate container, under gVisor or a Kata microVM where the host has one, that the agent drives through daemon browser tools and never reaches directly. Watch it or take control from the web UI. A session's computer opens its own preview and no other, and a bot can hand you a page it cannot finish, such as a sign-in, and wait for you to return control. |
 | Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
@@ -40,7 +40,7 @@ The run view shows each step's status and outputs, with logs streamed live. Buil
 
 ![Ícaro native Linux desktop window editing the hello workflow, with form fields, validation status, an Ask the assistant button, and a graph of its steps.](docs/images/desktop-app.png)
 
-Shown here is the Linux build. The desktop app opens the same UI in its own window and adds a menu with active runs, recent failures, previews, usage, the assistant, and quick actions. It can launch at login and notify you about failed runs, messages to bots that got no answer, or daemon outages. [Desktop setup and platform status](docs/desktop.md).
+Shown here is the Linux build. The desktop app opens the same UI in its own window and adds a menu with active runs, recent failures, previews, usage, the assistant, and quick actions. It can launch at login and notify you about failed runs, messages to bots that got no answer, bots that ask you to take over their browser, or daemon outages. [Desktop setup and platform status](docs/desktop.md).
 
 These captures use local demo workflows. See the [screenshot notes](docs/images/README.md) for the capture environment and how to refresh them.
 
