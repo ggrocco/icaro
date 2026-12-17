@@ -378,8 +378,14 @@ func TestSessionHook(t *testing.T) {
 		return err == nil && p.Status == store.PreviewRunning && p.SessionID == "S2" && p.ProjectID == "P1"
 	})
 	// A session's computer reaches its running preview by the address
-	// people open, mapped to the routed service (ADR 0053).
-	if r, err := e.m.ComputerRoute(e.ctx, "S2"); err != nil || r != "with.localhost:18780="+NameFor(dir).Alias+":8000" {
+	// people open, mapped to the routed service (ADR 0053). The alias
+	// hashes the stored path, which has its symlinks resolved (macOS's
+	// temp dir is under one).
+	norm, err := NormalizePath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.m.ComputerRoute(e.ctx, "S2"); err != nil || r != "with.localhost:18780="+NameFor(norm).Alias+":8000" {
 		t.Fatalf("route: %q %v", r, err)
 	}
 	if r, err := e.m.ComputerRoute(e.ctx, "S1"); err != nil || r != "" {
