@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,11 +76,18 @@ func CallerFrom(ctx context.Context) (Caller, bool) {
 	return c, ok
 }
 
-// Content is one item of a tool result.
+// Content is one item of a tool result: text, or an image whose Data is
+// base64.
 type Content struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
+}
+
+// ImageContent is an image item of a tool result.
+func ImageContent(mimeType string, data []byte) Content {
+	return Content{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: mimeType}
 }
 
 // ToolResult is the result of tools/call.
@@ -135,6 +143,9 @@ type Tool struct {
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 	Annotations  *Annotations    `json:"annotations,omitempty"`
 	Handler      Handler         `json:"-"`
+	// Visible, when set, decides per caller whether the tool is served:
+	// one it hides is neither listed nor callable, as if absent.
+	Visible func(ctx context.Context) bool `json:"-"`
 }
 
 // Resource is a registered resource.
@@ -336,7 +347,9 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 	case "tools/list":
 		tools := make([]Tool, 0, len(s.tools))
 		for _, n := range s.ToolNames() {
-			tools = append(tools, s.tools[n])
+			if t := s.tools[n]; t.Visible == nil || t.Visible(ctx) {
+				tools = append(tools, t)
+			}
 		}
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
@@ -348,6 +361,9 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid params: " + err.Error()}
 		}
 		t, ok := s.tools[p.Name]
+		if ok && t.Visible != nil && !t.Visible(ctx) {
+			ok = false
+		}
 		if !ok {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
 		}

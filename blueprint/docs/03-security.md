@@ -43,7 +43,7 @@
 - **Git credentials stay on the host.** `icaro session push` pushes a session's own branch from the host with the user's git credentials, so no container needs them. Every host-side git command on session worktrees runs with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, `protocol.file.allow=never` and no submodule recursion, because the agent controlled the worktree.
 - Docker non-root is documented as a weak boundary. On Linux, a profile can run its containers under gVisor (`profiles.<name>.runtime: runsc`, [ADR 0029](adr/0029-gvisor-runtime.md)), so an escape also needs a gVisor bug. It applies to the profile's agent sessions, to agent steps run under that profile, and, for `workflows.profile`, to image steps; Ícaro's helpers and preview stacks stay on Docker's default runtime.
 - **MicroVM profiles** ([ADR 0048](adr/0048-microvm-runtime.md)). On Linux with KVM, `runtime: io.containerd.kata.v2` runs the profile's containers in a Kata microVM, so an escape also needs a hypervisor escape. The baseline applies inside the guest. Because virtiofs cannot carry a host socket, the memory MCP goes through the profile's egress proxy relay, authenticated by the session's capability token (current token of a running session of that profile), never by the request.
-- **Browser desktops** ([ADR 0050](adr/0050-session-desktop.md)). Chrome runs inside the session, through the session's egress proxy, with CDP and VNC bound to the container's loopback. It runs without its own sandbox, because the baseline forbids the namespaces it needs; a microVM runtime is the recommended boundary for it. A person reaches the desktop only through the daemon's authenticated WebSocket (`write`), bridged over `docker exec`; no port is published and every open is audited.
+- **Browser desktops** ([ADR 0050](adr/0050-session-desktop.md), amended by [ADR 0053](adr/0053-computers.md)). A session's desktop is a computer: Chrome runs in its own container, network and egress proxy, never in the agent's container, and the agent drives it only through the daemon's browser tools. It runs without its own sandbox, because the baseline forbids the namespaces it needs, so the computer runs under Kata or gVisor where the host has one. A person reaches the desktop only through the daemon's authenticated WebSocket (`write`), bridged over `docker exec`; no port is published and every open is audited.
 
 **Secrets and logs**
 
@@ -77,12 +77,12 @@
 
 **Computers and vault sign-in** *(proposed: [ADR 0053](adr/0053-computers.md)–[ADR 0056](adr/0056-computer-takeover.md); these become mandatory when the ADRs are accepted)*
 
-- **A bot's browser is a computer, not part of its agent container.** A computer:
+- **A bot's browser is a computer, not part of its agent container,** and so is a coding session's when its profile names a computer profile. A computer:
   - runs under the full baseline, on Kata where its check passes, else runsc, and on runc only when set (doctor reports it);
-  - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry;
+  - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry. A coding session's computer also has one route, from its preview's address to that preview's service, and never reaches the preview proxy or another session's preview ([ADR 0053](adr/0053-computers.md), settled question 6);
   - exposes no CDP port;
   - holds no profile home, `inject` token, worktree or secret;
-  - keeps a browser profile that belongs to one bot.
+  - keeps a browser profile that belongs to one bot or one session.
 - **The agent never holds a browser connection to a computer.** The daemon drives the browser over a `docker exec` stdio bridge. Every tool result is untrusted data with secret-like URL parameters redacted. There is no page-script (`evaluate`) tool.
 - **Logins with `sign_in` delivery are never returned to an agent:**
   - `vault_get` refuses their password and TOTP seed;

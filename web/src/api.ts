@@ -396,14 +396,53 @@ export const query = (q: Record<string, string | number | undefined>) => {
   return s ? "?" + s : "";
 };
 
-// desktopURL is the WebSocket of a session's desktop (ADR 0050).
-export const desktopURL = (id: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
-  `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}/api/v1/sessions/${encodeURIComponent(id)}/desktop`;
+// screenURL is the WebSocket at path on this daemon, opened as viewer
+// connection viewer: the id that may take the screen's control lease.
+const screenURL = (path: string, viewer: string | undefined, loc: Pick<Location, "protocol" | "host">) =>
+  `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}${path}` + (viewer ? "?viewer=" + encodeURIComponent(viewer) : "");
+
+// desktopURL is the WebSocket of a session's desktop (ADR 0050): its
+// computer's screen.
+export const desktopURL = (id: string, viewer?: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
+  screenURL(`/api/v1/sessions/${encodeURIComponent(id)}/desktop`, viewer, loc);
+
+// botDesktopURL is the WebSocket of a bot's computer screen (ADR 0056);
+// opening it starts the computer.
+export const botDesktopURL = (name: string, viewer?: string, loc: Pick<Location, "protocol" | "host"> = window.location) =>
+  screenURL(`/api/v1/bots/${encodeURIComponent(name)}/computer/desktop`, viewer, loc);
+
+// newViewerID draws a viewer connection's id: 24 random URL-safe
+// characters, new for each connection (ADR 0056).
+export const newViewerID = () => {
+  const b = new Uint8Array(18);
+  crypto.getRandomValues(b);
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_");
+};
+
+// Takeover is a desktop's control lease, or a bot's request for one.
+export interface Takeover {
+  id?: string;
+  requested_by?: string;
+  delivery?: string;
+  tab?: string;
+  message?: string;
+  actor?: string;
+  status: "requested" | "active" | "ended";
+  outcome?: "returned" | "cancelled" | "expired";
+  created_at: string;
+  started_at?: string;
+  ended_at?: string;
+}
 
 export const api = {
   vault: () => request<{ entries: VaultEntry[] }>("GET", "/api/v1/vault").then((r) => r.entries ?? []),
   vaultAudit: (q: VaultAuditQuery = {}) =>
     request<{ audit: VaultAuditRow[] }>("GET", "/api/v1/vault/audit" + query({ ...q })).then((r) => r.audit ?? []),
+
+  // A session desktop's control lease, held by one viewer connection.
+  takeDesktop: (id: string, viewer: string) =>
+    request<Takeover>("POST", `/api/v1/sessions/${encodeURIComponent(id)}/desktop/control`, { viewer }),
+  releaseDesktop: (id: string) => request<Takeover>("DELETE", `/api/v1/sessions/${encodeURIComponent(id)}/desktop/control`),
 
   me: () => request<Me>("GET", "/api/v1/ui/me"),
   login: (token: string) => request<Me>("POST", "/api/v1/ui/login", { token }),

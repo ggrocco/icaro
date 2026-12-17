@@ -5,8 +5,9 @@ import { Loading } from "./common";
 // the bundle; load them on first use.
 const YamlEditorImpl = lazy(() => import("./YamlEditor").then((m) => ({ default: m.YamlEditor })));
 const RunGraphImpl = lazy(() => import("./RunGraph").then((m) => ({ default: m.RunGraph })));
-// noVNC, only on a session's desktop page.
+// noVNC, only on a session's desktop page and a bot's watched screen.
 const SessionDesktopImpl = lazy(() => import("../pages/SessionDesktop"));
+const DesktopViewerImpl = lazy(() => import("./DesktopViewer"));
 
 export function YamlEditor(props: ComponentProps<typeof YamlEditorImpl>) {
   return (
@@ -28,6 +29,14 @@ export function SessionDesktop(props: ComponentProps<typeof SessionDesktopImpl>)
   return (
     <Suspense fallback={<Loading what="desktop" />}>
       <SessionDesktopImpl {...props} />
+    </Suspense>
+  );
+}
+
+export function DesktopViewer(props: ComponentProps<typeof DesktopViewerImpl>) {
+  return (
+    <Suspense fallback={<Loading what="screen" />}>
+      <DesktopViewerImpl {...props} />
     </Suspense>
   );
 }

@@ -77,6 +77,35 @@ func ParseRule(entry string) (Rule, error) {
 	return r, nil
 }
 
+// AnyPublic is the entry that allows any public host on the request
+// kind's default port. Only a computer profile accepts it (ADR 0053):
+// ParseRule refuses it, ParseComputerRule reads it.
+const AnyPublic = "*"
+
+// ParseComputerRule parses a computer profile's egress entry: anything
+// ParseRule accepts, or AnyPublic. AnyPublic takes no port and no
+// private: prefix, so it never reaches a blocked address.
+func ParseComputerRule(entry string) (Rule, error) {
+	s := strings.ToLower(strings.TrimSpace(entry))
+	if s == AnyPublic {
+		return Rule{Host: AnyPublic}, nil
+	}
+	host := strings.TrimPrefix(s, PrivatePrefix)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if host == AnyPublic {
+		return Rule{}, fmt.Errorf("%q: %s allows any public host and stands alone, with no port or %s prefix", entry, AnyPublic, PrivatePrefix)
+	}
+	return ParseRule(entry)
+}
+
+// ParseComputerAllowlist parses a computer profile's egress entries with
+// ParseComputerRule; the first invalid one is an error.
+func ParseComputerAllowlist(entries []string) (Allowlist, error) {
+	return parseAllowlist(entries, ParseComputerRule)
+}
+
 // validName reports whether s is a DNS name: dot-separated labels of 1-63
 // letters, digits, hyphens or underscores, 253 characters at most.
 func validName(s string) bool {
@@ -119,11 +148,18 @@ func (r Rule) String() string {
 // Wildcard reports whether the rule is "*.domain".
 func (r Rule) Wildcard() bool { return strings.HasPrefix(r.Host, "*.") }
 
+// Any reports whether the rule is AnyPublic.
+func (r Rule) Any() bool { return r.Host == AnyPublic }
+
 // MatchHost reports whether host (a name or an IP address, as a request
 // names it) is the rule's host, or a subdomain of a wildcard's domain. A
-// wildcard never matches an IP address.
+// wildcard never matches an IP address; AnyPublic matches every host, and
+// the address guard then refuses the blocked ones.
 func (r Rule) MatchHost(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	if r.Any() {
+		return h != ""
+	}
 	if a, err := netip.ParseAddr(h); err == nil {
 		return a.Unmap().String() == r.Host
 	}
@@ -138,9 +174,13 @@ type Allowlist []Rule
 
 // ParseAllowlist parses every entry; the first invalid one is an error.
 func ParseAllowlist(entries []string) (Allowlist, error) {
+	return parseAllowlist(entries, ParseRule)
+}
+
+func parseAllowlist(entries []string, parse func(string) (Rule, error)) (Allowlist, error) {
 	out := make(Allowlist, 0, len(entries))
 	for _, e := range entries {
-		r, err := ParseRule(e)
+		r, err := parse(e)
 		if err != nil {
 			return nil, err
 		}

@@ -1,8 +1,8 @@
 # ADR 0054 — Browser tools: agents drive their computer's browser through the daemon
 
-**Status:** Proposed.
+**Status:** Accepted. The open questions are settled below. Spike S15 needs a KVM host and Docker Desktop for macOS, so [Phase 23](../phases/23-computers.md) is built and tested on runc, and on runsc in the `gvisor` CI job; S15 must pass before computers are released, and the Kata default waits on spike S14.
 - Companion to [ADR 0053](0053-computers.md).
-- Adds browser tools to a bot session's MCP socket.
+- Adds browser tools to the MCP socket of a session with a computer: a bot's, or a coding session's ([ADR 0053](0053-computers.md), settled question 2).
 - Adds a small in-house client for the Chrome DevTools Protocol (CDP).
 - For computers, these tools take the place of the Playwright MCP server that [ADR 0050](0050-session-desktop.md) gives session desktops.
 - Gated by spikes S15 and S17.
@@ -92,7 +92,7 @@ page https://portal.vendor.com/invoices  "Invoices – Vendor"   rev 7
 dialog: none   challenge: none
 ```
 
-- **References.** A reference is `revision:frame:backendNodeId`. Every navigation and every takeover bumps the revision, so a stale reference fails clearly instead of hitting another element.
+- **References.** A reference is `revision:frame:backendNodeId`. Every new document in the tab and every takeover bumps the revision, so a stale reference fails clearly instead of hitting another element. A move within the document (a fragment, `history.pushState`) keeps the revision: the document's nodes, and so its references, stay the same (settled question 3).
 - **Order.** Elements in the viewport come first.
 - **Caps.** At most 200 elements and 20,000 characters. A truncated snapshot says how many elements were left out.
 - **Diffs.** On the same document, a snapshot equal to the previous one returns `(page unchanged)`, and a changed one can return a line diff.
@@ -165,7 +165,23 @@ dialog: none   challenge: none
   - the UI panel that shows it.
 - **Implementation is [Phase 23](../phases/23-computers.md).**
 
-## Open questions
+## Settled questions
 
-1. Should the snapshot include a small viewport screenshot when the agent asks (`image: true`), for pages whose accessibility tree is poor, such as canvas apps?
-2. Should a declarative batch tool (`browser_steps`: a list of click/type/wait steps run in one call) be added to cut turns and tokens? OpenBot measured a modest gain for its script tool.
+1. **A snapshot can carry an image.** `browser_snapshot {tab, image: true}` adds a screenshot of the viewport, scaled to at most 1280 pixels wide, to the text snapshot, for pages whose accessibility tree is poor, such as canvas apps. It is refused exactly when `browser_screenshot` is (a protected document, or a registered value found by the capture scan, [ADR 0055](0055-vault-sign-in.md)), and the image is not logged.
+2. **`browser_steps` runs a batch.** `browser_steps {tab, steps}` runs up to 20 steps on one tab, in order. A step is one of `click`, `type`, `select`, `check`, `press`, `scroll`, `hover` and `wait`, with that tool's arguments.
+   - **Same checks.** Each step gets its tool's checks: actionability and the hit test, the typing refusals, settling. Holds are checked before every step, so a takeover or a protected entry stops the batch.
+   - **References.** They come from the snapshot taken before the call. A navigation during the batch bumps the revision, so later references fail as stale rather than hitting another element.
+   - **Result.** The batch stops at the first failed step. It returns each step's outcome and one snapshot (or `(page unchanged)`) at the end.
+   - **Log and time.** Each step is one line in the browser log. The 60 s call timeout covers the whole batch.
+3. **Revisions follow documents.** Settled while building the tools. A node's backend id is never reused within a document, so a reference stays exact until the document is replaced. The revision moves when the tab's top frame commits a new document, not on a move within it, which would make every reference of a single-page app stale at each route change.
+4. **How the acting tools act.** Settled while building them.
+   - **Fixed scripts in an isolated world.** The daemon reads an element's state, checks the focus and changes a few values with scripts of its own, run in an isolated world of the element's frame, never the page's main world. They read whether the element is shown, enabled, editable or checked, and which element has the focus across frames and shadow roots. They also select a field's text before typing, set the value of a date, time, colour or range input (which take no typed text), and pick the option of a native `<select>`. A script that changes a value fires `input` and `change` as a person's edit does. No model-written text is ever run, so this is not the `evaluate` tool above.
+   - **Hit test.** It passes when the node at the point is the target, or, in the target's own frame, a node inside it (across shadow roots) or inside a `<label>` whose control is the target, since a click there reaches the target. Anything else, another frame included, is `covered`.
+   - **Typing replaces.** `browser_type` selects the field's text and inserts the new text over it, so a retry never doubles it. Empty text clears the field.
+   - **Keys.** `browser_press` takes letters and digits only in a chord with Control, Alt or Meta, so text always goes through `browser_type` and its refusals. Paste is refused: the clipboard may hold what a person copied during a takeover.
+   - **One tab in front.** The tab is brought to the front before every action, so its input and timers run as in a tab a person is looking at.
+   - **Dialogs.** A page with an open JavaScript dialog answers nothing else, so every action but `browser_dialog` is refused until it is answered. An action that opens one returns at once with the dialog in its result, and the daemon sends that page nothing more until then.
+5. **File choosers and images.** Settled while building `browser_upload`, `browser_downloads` and snapshot images.
+   - **File choosers are intercepted.** No file chooser ever opens on the computer's screen (`Page.setInterceptFileChooserDialog`); the image's policy refuses file dialogs anyway. A chooser a page opens for a file input is reported in the action's `file_chooser` and in the snapshot, and `browser_upload` with no `ref` answers it. Pages hide their file inputs behind a button, so this is the usual way in; `ref` still names an input directly, shown or not, since nothing is clicked. More than one path needs an input that takes several. A new document drops the chooser.
+   - **Downloads are reported where they start.** An action that starts a download names it in `downloads_started`; `browser_downloads` lists the thread's downloads with their state and, once saved, their workspace path ([ADR 0053](0053-computers.md), settled question 5).
+   - **One capture.** A snapshot's image and `browser_screenshot` share one capture path and its refusals. The image is the layout viewport, scaled down to 1280 pixels wide when wider. While a dialog is open the page draws nothing, so the snapshot says why it has no image rather than failing.

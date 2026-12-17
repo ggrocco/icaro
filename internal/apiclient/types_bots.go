@@ -11,6 +11,7 @@ type Bot struct {
 	Description  string    `json:"description,omitempty"`
 	Profile      string    `json:"profile"`
 	Instructions string    `json:"instructions,omitempty"`
+	Computer     string    `json:"computer,omitempty"`
 	Status       string    `json:"status"`
 	CreatedBy    string    `json:"created_by,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -25,6 +26,7 @@ type CreateBotRequest struct {
 	Description  string `json:"description,omitempty"`
 	Profile      string `json:"profile"`
 	Instructions string `json:"instructions,omitempty"`
+	Computer     string `json:"computer,omitempty"`
 }
 
 // UpdateBotRequest changes a bot's editable fields; a nil field is left as
@@ -35,6 +37,72 @@ type UpdateBotRequest struct {
 	Description  *string `json:"description,omitempty"`
 	Profile      *string `json:"profile,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
+	// Computer names a computer profile; "" removes the bot's computer.
+	Computer *string `json:"computer,omitempty"`
+}
+
+// BotComputer is a bot's computer (ADR 0053).
+// It mirrors the JSON of computer.Computer.
+type BotComputer struct {
+	ID        string `json:"id"`
+	OwnerKind string `json:"owner_kind"`
+	OwnerID   string `json:"owner_id"`
+	Profile   string `json:"profile"`
+	Status    string `json:"status"`
+	Runtime   string `json:"runtime,omitempty"`
+	Image     string `json:"image,omitempty"`
+	Error     string `json:"error,omitempty"`
+	// Preview is the preview address a session's computer reaches.
+	Preview    string     `json:"preview,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// BotTab is a tab on a bot's computer, as its panel lists it.
+// It mirrors the JSON of computer.Tab.
+type BotTab struct {
+	Tab    string `json:"tab"`
+	Title  string `json:"title,omitempty"`
+	Origin string `json:"origin,omitempty"`
+	URL    string `json:"url,omitempty"`
+	// State is open, closed or fenced.
+	State     string    `json:"state"`
+	Thread    string    `json:"thread,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BrowserLogLine is one line of a bot's browser log, redacted as it was
+// written (ADR 0054). It mirrors the JSON of computer.LogLine.
+type BrowserLogLine struct {
+	Time     time.Time `json:"time"`
+	Delivery string    `json:"delivery,omitempty"`
+	Thread   string    `json:"thread,omitempty"`
+	Tool     string    `json:"tool"`
+	Tab      string    `json:"tab,omitempty"`
+	Origin   string    `json:"origin,omitempty"`
+	Target   string    `json:"target,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Step     int       `json:"step,omitempty"`
+	Outcome  string    `json:"outcome"`
+}
+
+// Takeover is a computer's control lease, held by one person's viewer
+// connection, or a bot's browser_handoff request for one (ADR 0056).
+// It mirrors the JSON of computer.Takeover.
+type Takeover struct {
+	ID          string     `json:"id,omitempty"`
+	RequestedBy string     `json:"requested_by,omitempty"`
+	Delivery    string     `json:"delivery,omitempty"`
+	Tab         string     `json:"tab,omitempty"`
+	Message     string     `json:"message,omitempty"`
+	Actor       string     `json:"actor,omitempty"`
+	Status      string     `json:"status"`
+	Outcome     string     `json:"outcome,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
 }
 
 // BotLoginReset is what a login reset changed in a bot's home layer.

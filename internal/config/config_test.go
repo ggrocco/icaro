@@ -125,7 +125,7 @@ func TestValidate(t *testing.T) {
 	cfg.Bots.MaxDelegationDepth, cfg.Bots.MaxDeliveriesPerRoot = 0, 1
 	err = cfg.Validate()
 	for _, want := range []string{"version 99", "bad name", "noegress.egress is mandatory", "hostname", "default_profile", "mysql",
-		`noprivatehost.egress: "private:"`, `badport.egress: "registry.lan:0"`, `badport.egress: "git.example:ssh"`, `star.egress: "*"`, ":port",
+		`noprivatehost.egress: "private:"`, `badport.egress: "registry.lan:0"`, `badport.egress: "git.example:ssh"`, `star.egress: "*" (any public host) is accepted only in computers.profiles`, ":port",
 		"inj.inject: unknown provider \"gemini\"", "inj.inject.openai: \"bad name\" is not a secret name",
 		`bots.profiles: "claude" is listed twice`, `bots.profiles: "missing" is not a profile`, `bots.profiles: profile "inj" runs agent ""; bots need claude or codex`,
 		`bots.profiles: profile "desk" has a desktop`, "bots.max_active must be >= 1", "bots.idle_timeout must be > 0",
@@ -452,6 +452,85 @@ func TestCallBrakesConfig(t *testing.T) {
 	cfg.Workflows.MaxCallDepth, cfg.Workflows.MaxRunsPerRoot = 32, 10000
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestComputersConfig: computers.* defaults, a profile loaded from the
+// file, and the rules Validate applies (ADR 0053).
+func TestComputersConfig(t *testing.T) {
+	home := isolate(t)
+	if err := os.MkdirAll(filepath.Join(home, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `version: 1
+computers:
+  profiles:
+    web:
+      egress: ["*"]
+      runtime: runsc
+      resolution: 1280x800
+      shm_mb: 1024
+      limits: {memory_mb: 3072, pids: 1024}
+    portal:
+      egress: ["portal.vendor.com", "*.vendor-cdn.com", "private:billing.lan:443"]
+    closed: {}
+profiles:
+  claude:
+    computer: web
+`
+	if err := os.WriteFile(filepath.Join(home, "config", "icaro.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A coding profile names a computer profile (ADR 0053, settled
+	// question 2), merged over the built-in profile.
+	if p := cfg.Profiles["claude"]; p.Computer != "web" || p.Agent != "claude" || len(p.Egress) == 0 {
+		t.Fatalf("claude profile %+v", p)
+	}
+	c := cfg.Computers
+	if c.MaxActive != 2 || c.IdleTimeout != 15*time.Minute || c.HandoffTimeout != 30*time.Minute || len(c.Profiles) != 3 ||
+		c.Image != DefaultComputerImage || c.MaxFileMB != 512 {
+		t.Fatalf("defaults %+v", c)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	web, closed := c.Profiles["web"], c.Profiles["closed"]
+	if web.Runtime != "runsc" || web.ScreenResolution() != "1280x800" || web.ShmBytes() != 1024<<20 {
+		t.Fatalf("web %+v", web)
+	}
+	// An unset egress list reaches nothing; nothing implies "*".
+	if len(closed.Egress) != 0 || closed.ScreenResolution() != DefaultDesktopResolution || closed.ShmBytes() != DefaultDesktopShmMB<<20 {
+		t.Fatalf("closed %+v", closed)
+	}
+	if l := cfg.ComputerLimits("web"); l.MemoryMB != 3072 || l.Pids != 1024 || l.CPUs != cfg.Limits.CPUs {
+		t.Fatalf("web limits %+v", l)
+	}
+	if l := cfg.ComputerLimits("closed"); l != cfg.Limits {
+		t.Fatalf("closed limits %+v, want the top-level %+v", l, cfg.Limits)
+	}
+
+	c.MaxActive, c.IdleTimeout, c.HandoffTimeout, c.Image, c.MaxFileMB = 0, 0, -time.Second, " ", 0
+	c.Profiles = map[string]ComputerProfile{
+		"Bad Name": {},
+		"wide":     {Egress: []string{"private:*", "*:8443", "https://x"}, Resolution: "10x10", ShmMB: 1},
+		"neg":      {Limits: ComputerLimits{Pids: -1}},
+	}
+	cfg.Computers = c
+	claude := cfg.Profiles["claude"]
+	claude.Computer = "gone"
+	cfg.Profiles["claude"] = claude
+	err = cfg.Validate()
+	for _, want := range []string{"computers.max_active must be >= 1", `profiles.claude.computer: "gone" is not in computers.profiles`, "computers.image must name an image", "computers.max_file_mb must be >= 1", "computers.idle_timeout must be > 0", "computers.handoff_timeout must be > 0",
+		`computer profile name "Bad Name"`, `computers.profiles.wide.egress: "private:*"`, `computers.profiles.wide.egress: "*:8443"`,
+		`computers.profiles.wide.egress: "https://x"`, "computers.profiles.wide.resolution", "computers.profiles.wide.shm_mb",
+		"computers.profiles.neg.limits must not be negative"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in %v", want, err)
+		}
 	}
 }
 
