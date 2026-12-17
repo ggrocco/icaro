@@ -87,7 +87,7 @@ func (m *Manager) ReadLog(owner Owner, n int, thread string) ([]LogLine, error) 
 	if off > 0 {
 		raw = raw[1:] // the first line starts before the tail
 	}
-	out := make([]LogLine, 0, min(n, len(raw)))
+	out := []LogLine{} // at most n, which is at most MaxLogLines
 	for i := len(raw) - 1; i >= 0 && len(out) < n; i-- {
 		var l LogLine
 		if len(bytes.TrimSpace(raw[i])) == 0 || json.Unmarshal(raw[i], &l) != nil || l.Tool == "" {
