@@ -35,7 +35,7 @@
 
   The clock and HTTP are faked in its unit tests.
 - [x] **Install mode detection.** Each install is one of `self`, `package_manager` (Homebrew, deb, rpm, each with the command to run) or `unsupported` (binary not writable, Windows). `install.sh` writes the `.icaro-install` marker.
-- [ ] **Quiet moments.** One predicate over the session, assist, bot, terminal, takeover and run managers, asked over their channels with no new locks. It answers whether work is in flight and names what blocks. It covers:
+- [x] **Quiet moments.** One predicate over the session, assist, bot, terminal, takeover and run managers, asked over their channels with no new locks. It answers whether work is in flight and names what blocks. It covers:
   - in-flight assistant, agent-step and bot turns;
   - attached terminals;
   - takeover leases and desktop viewers;
@@ -43,7 +43,7 @@
 
   `update.window` and `update.max_defer` apply on top.
 
-  *Built for assistant, bot and agent-step turns, steps in their first 30 seconds, desktop viewers and attached terminals. The turns and steps are counted in the store (`UpdateBusy`, read-only queries), the viewers by `desktopsvc`, and the terminals by `sessionsvc`. `icaro sh`, `icaro claude` and `icaro session attach` run `docker exec` themselves, so they hold a lease while it runs: `POST /api/v1/sessions/{id}/terminal`, held as long as the request is open, so a client that dies lets go with its connection. The client takes it again after a daemon restart. Not yet covered: takeover leases, which do not exist yet.*
+  *Built for assistant, bot and agent-step turns, steps in their first 30 seconds, desktop viewers and attached terminals. The turns and steps are counted in the store (`UpdateBusy`, read-only queries), the viewers by `desktopsvc`, and the terminals by `sessionsvc`. `icaro sh`, `icaro claude` and `icaro session attach` run `docker exec` themselves, so they hold a lease while it runs: `POST /api/v1/sessions/{id}/terminal`, held as long as the request is open, so a client that dies lets go with its connection. The client takes it again after a daemon restart. Takeover leases (Phase 23, ADR 0056) need no count of their own: a person takes control through an open desktop connection, which `desktopsvc` counts among the viewers, and a bot that asks for a person parks its delivery as `waiting` in the store, which a restart does not cut.*
 - [x] **Background install.** Download, verify, stage and smoke-test through the existing Phase 8 code. Then:
   - on SQLite, a `VACUUM INTO` snapshot under `~/.icaro/backups/`, keeping the last 2;
   - the swap;
