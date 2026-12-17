@@ -21,13 +21,6 @@ type GitHubInstallation struct {
 
 const ghInstallCols = `id, account, target_type, repository_selection, suspended, removed, updated_at`
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // PutGitHubInstallation records an installation's current state; empty
 // text fields keep what was recorded before, since not every event
 // carries them.
