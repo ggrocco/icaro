@@ -107,17 +107,21 @@ Run before any other deliverable, on the reference Linux machine (with KVM) and 
 - [x] **UI.** The computer panel on the Bots page (tabs, viewer, Take control, the browser log), takeover cards in the conversation, and desktop-app notifications for handoffs.
 
   *(Built: `web/src/pages/BotComputer.tsx` holds the panel: state, profile and runtime, **Show the screen**, **Stop**, **Reset**, every thread's tabs from `GET .../computer/tabs` and the browser log. It polls the computer and the takeover every 4 seconds. The viewer is `components/DesktopViewer.tsx`, shared with the session desktop page: noVNC opens view-only, and **Take control** asks for the lease with the connection's own viewer id. A bot's request shows as a card under the message that asked and in the panel, with **Show the screen**, **Hand back** and **Cancel request**; a person's own takeover shows as **End takeover**. New bot and Edit pick the computer profile. The desktop app notifies of each open request, including one already open when it starts, and the notification opens the thread. `icaro bot computer tabs` and `log` give the same from a terminal.)*
-- [ ] **Doctor checks:**
+- [x] **Doctor checks:**
   - a computer profile on runc where Kata or runsc would work;
   - a computer image digest that is not verifiable;
   - a computer profile with `*` egress, reported as information;
   - a profile that still names the agent-browser image for its desktop. *(Done with session desktops on computers: "desktop images".)*
-- [ ] **Docs.**
+
+  *(Built: `container.ComputerRuntimeCheck`, "computer runtimes", runs the runtime order of invariant 3 for every computer profile, desktop ones included. It warns about `runc` where Kata or gVisor works, or on a host with neither, and fails a profile with no runtime set on such a host, or with one Docker has not registered or that cannot start; on Docker Desktop it reports `runc` inside the VM without a warning. "computer images" in `internal/app/computerdoctor.go` inspects `computers.image` and the image each computer pinned: a local build, with no registry digest to check against the release's signature, is a warning, and a pinned local build that is gone is an error naming the computers to reset. "computer egress" names the profiles that hold `*`, as OK with a detail, since doctor has no information severity. Docker unreachable skips them.)*
+- [x] **Docs.**
   - `docs/computers.md`, with links from `docs/browser.md`.
   - [Architecture §11](../01-architecture.md#11-bots-and-computers).
   - [Security](../03-security.md): threats and computer policies.
   - The README and screenshots.
   - ADRs 0053, 0054 and 0056 marked Accepted, ADR 0050's amendment, and the decision index. *(Done when the phase started.)*
+
+  *(Built: `docs/computers.md` covers who gets a computer, every setting with its default, what a computer reaches, its isolation, the image and how to verify it with cosign, the browser tools and log, watching and control, the doctor checks and troubleshooting; `docs/browser.md`, `docs/bots.md`, `docs/sessions.md`, `docs/security.md` and the docs index link to it. Architecture §11 and the security model describe computers as built, with threat 7 no longer proposed, the computer policies apart from vault sign-in (still proposed with ADR 0055), and the doctor rows. The README's browser row and guide table name the page. No screenshot changes: the README's two screenshots show a workflow run and the desktop app's editor, which computers did not change.)*
 
 ## Acceptance criteria
 
