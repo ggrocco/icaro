@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -52,4 +54,41 @@ func (s *Store) ListGitHubInstallations(ctx context.Context) ([]*GitHubInstallat
 		out = append(out, &in)
 	}
 	return out, rows.Err()
+}
+
+// GitHubApp is the GitHub App configured for one API host: public facts
+// only, the credentials stay in the secret store (ADR 0041).
+type GitHubApp struct {
+	Host      string
+	AppID     string
+	Slug      string
+	Owner     string
+	HTMLURL   string
+	UpdatedAt time.Time
+}
+
+const ghAppCols = `host, app_id, slug, owner, html_url, updated_at`
+
+// PutGitHubApp records the App for its host, replacing what was there.
+func (s *Store) PutGitHubApp(ctx context.Context, a *GitHubApp) error {
+	_, err := s.exec(ctx, `INSERT INTO github_apps (`+ghAppCols+`) VALUES (?,?,?,?,?,?)
+		ON CONFLICT (host) DO UPDATE SET app_id = excluded.app_id, slug = excluded.slug,
+		owner = excluded.owner, html_url = excluded.html_url, updated_at = excluded.updated_at`,
+		a.Host, a.AppID, a.Slug, a.Owner, a.HTMLURL, ts(Now()))
+	return err
+}
+
+// GetGitHubApp returns the App recorded for host, or ErrNotFound.
+func (s *Store) GetGitHubApp(ctx context.Context, host string) (*GitHubApp, error) {
+	row := s.queryRow(ctx, `SELECT `+ghAppCols+` FROM github_apps WHERE host = ?`, host)
+	var a GitHubApp
+	var updated string
+	if err := row.Scan(&a.Host, &a.AppID, &a.Slug, &a.Owner, &a.HTMLURL, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	a.UpdatedAt = parseTS(updated)
+	return &a, nil
 }

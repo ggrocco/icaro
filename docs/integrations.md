@@ -81,12 +81,29 @@ The binding defaults to the manifest's `hosts` plus the host of a `base_url` you
 
 ### GitHub App
 
-The `github` actions can act as a GitHub App instead of your personal token ([ADR 0041](../blueprint/docs/adr/0041-github-app-mode.md)). Create the App on GitHub, install it on the repositories you want, and store its id and private key:
+The `github` actions can act as a GitHub App instead of your personal token ([ADR 0041](../blueprint/docs/adr/0041-github-app-mode.md)). The quickest way to get one is to let Ícaro create it with GitHub's App Manifest flow:
+
+```sh
+icaro integration github-app create                 # an App on your account
+icaro integration github-app create --org acme      # or in an organisation
+```
+
+The command opens a page served by the daemon that sends GitHub a manifest with exactly the permissions the `github` actions need (`checks`, `issues` and `statuses: write`; `contents`, `pull_requests` and `metadata: read`) and the events its triggers use. Confirm the App on GitHub; GitHub redirects back to the daemon, which exchanges the one-time code for the App's id, private key and webhook secret, stores them as `github.app_id`, `github.app_private_key` and `github.webhook_secret`, bound to the GitHub host, and prints the link that installs the App on your repositories. The App's OAuth client secret is discarded. The link is valid for ten minutes and works once. The redirect goes to `daemon.public_url` when it is set, and otherwise to the UI listener (`icaro ui` starts it), so the browser must reach that address. Without `daemon.public_url` GitHub could not deliver webhooks, so the App is created with its webhook **inactive**: actions and check runs work, triggers do not until you set the webhook URL to `<public_url>/hooks/github` on the App's settings page. The integration's page in the web UI offers the same flow under **GitHub App**.
+
+An App you made by hand works too. `use` checks the id and key with GitHub (`GET /app`) before storing them:
+
+```sh
+icaro integration github-app use --app-id 123456 --key-file ./my-app.private-key.pem
+```
+
+or, without the check, as plain credentials:
 
 ```sh
 printf %s "$APP_ID" | icaro credential add github app_id
 icaro credential add github app_private_key --file ./my-app.private-key.pem
 ```
+
+`icaro integration status github` shows which auth the actions use (App, token or none), the App, its install link, the last token error and the installations the daemon recorded; `icaro doctor` reports a half-configured App, a key GitHub refuses, a webhook URL that differs from `daemon.public_url`, and suspended installations.
 
 The daemon checks that `app_id` is a number and that the key is an RSA private key (the PEM GitHub downloads), and binds both to `api.github.com`, or to your GitHub Enterprise host when `integrations.github.base_url` is set. The key never leaves the daemon: for each action it signs a short-lived JWT and mints an installation token for **one repository** with only the permissions that action declares (`create-issue-comment` and `create-issue` get `issues: write`, `create-commit-status` gets `statuses: write`, `create-check-run` and `update-check-run` get `checks: write`). Tokens are cached in memory until five minutes before they expire; a `401` re-mints once. A run started by an App delivery uses the delivery's `trigger.installation_id`; a manual run looks the installation up once per hour.
 

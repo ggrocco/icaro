@@ -61,18 +61,18 @@ Run before Part C, with a test App installed on a scratch repository and a step 
 
 ### Part B — setup
 
-- [ ] **App Manifest flow.**
+- [x] **App Manifest flow.**
   - `icaro integration github-app create [--org ORG] [--name NAME]` builds the App manifest the ADR describes, from the bundled actions' permissions, the manifest's events and `daemon.public_url` (webhook inactive without it).
-  - It opens the browser on GitHub's "new App" page. The daemon serves the redirect at an authenticated route with a one-time `state` that expires after 10 minutes.
+  - It opens the browser on GitHub's "new App" page. The daemon serves the redirect at a route whose only credential is a one-time `state` that expires after 10 minutes (the UI cookie is not sent on GitHub's cross-site redirect; see ADR 0041).
   - It exchanges the code, stores the three credentials with their binding, discards the client secret, and prints the install link.
   - On GHES the flow uses the configured host.
   - `go run ./hack/gendocs` regenerates `docs/cli.md`.
-- [ ] **Web UI.** On the GitHub integration page:
+- [x] **Web UI.** On the GitHub integration page:
   - **Create GitHub App** and **Use an existing App**;
   - the App's slug and the auth in use (App or token);
   - the installations, with their accounts and suspended state;
   - the install link.
-- [ ] **Status and doctor.**
+- [x] **Status and doctor.**
   - `icaro integration status github` shows the mode, the App id, the installations and the last token error.
   - Doctor checks: the App's credentials are present and bound; the key parses; a JWT is accepted (`GET /app`); no installation is suspended; the webhook is active when `daemon.public_url` is set.
 
@@ -118,14 +118,14 @@ Part A:
 - [ ] No minted token, JWT or private key appears in a log, SQL row, API response or delivery record.
 
 Part B:
-- [ ] `icaro integration github-app create` against a fake GitHub completes the flow:
+- [x] `icaro integration github-app create` against a fake GitHub completes the flow:
   - it rejects a wrong or reused `state`;
   - it stores the three credentials, bound;
   - it discards the client secret;
   - it prints the install link.
 
   Without `daemon.public_url`, the manifest's webhook is inactive.
-- [ ] An `installation.deleted` delivery marks the installation removed, and `icaro doctor` reports a suspended installation.
+- [x] An `installation.deleted` delivery marks the installation removed, and `icaro doctor` reports a suspended installation.
 
 Part C:
 - [ ] A step with `github: {repositories: [the repo], permissions: {contents: write}}` clones, commits and pushes through the relay, with no installation token visible in its environment, files, process list or received data.

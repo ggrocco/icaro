@@ -37,6 +37,9 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"Bot home fell back to a copy":           "bot homes",
 	"An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses": "egress private hosts",
 	"Commit check reports failing for over an hour":                                                       "check reports",
+	"GitHub App unusable": "github app",
+	"GitHub App webhook URL differs from `<daemon.public_url>/hooks/github`, or cannot be read": "github app",
+	"A GitHub App installation suspended":                                                       "github app installations",
 }
 
 func TestDoctorCoversSecurityTable(t *testing.T) {

@@ -110,6 +110,9 @@
 | Vault entry with no grant (no session can read it) | warning | `icaro vault grant NAME --profile P`, or remove it ([ADR 0049](adr/0049-vault.md)) |
 | An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses | warning | write it as `private:<entry>` (keeping any `:port`) if the profile should reach it, or remove it ([ADR 0057](adr/0057-egress-address-guard.md), [ADR 0058](adr/0058-egress-allowlist-ports.md)) |
 | Commit check reports failing for over an hour | warning | check the integration's credentials and permissions on the target repository; the reporter keeps retrying, and the run page shows the last error ([ADR 0061](adr/0061-commit-checks.md)) |
+| GitHub App unusable (half its credentials stored, `github.app_id`/`github.app_private_key` not bound to the GitHub host, a key that does not parse, a JWT GitHub refuses on `GET /app`, an id that names another App) | error | `icaro integration github-app use --app-id ID --key-file FILE`, or `icaro integration github-app create` ([ADR 0041](adr/0041-github-app-mode.md)) |
+| GitHub App webhook URL differs from `<daemon.public_url>/hooks/github`, or cannot be read | warning | fix the URL on the App's settings page ([ADR 0041](adr/0041-github-app-mode.md)) |
+| A GitHub App installation suspended | warning | unsuspend it on the account's installed-apps settings; its repositories get no tokens until then ([ADR 0041](adr/0041-github-app-mode.md)) |
 | Insecure permissions on `~/.icaro` | error | fixes to 0700/0600 |
 | Pending or failed migrations | error | runs or reports the migration |
 | Unverified image | error | re-pull by known digest |

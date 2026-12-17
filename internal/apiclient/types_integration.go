@@ -1,5 +1,7 @@
 package apiclient
 
+import "time"
+
 // CredentialInfo is a stored integration credential, never its value.
 // It mirrors the JSON of integration.CredentialInfo.
 type CredentialInfo struct {
@@ -155,4 +157,61 @@ type ManifestIssue struct {
 	Path    string `json:"path"`
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
+}
+
+// GitHubAppFlow is a GitHub App Manifest flow (ADR 0041).
+type GitHubAppFlow struct {
+	ID            string         `json:"id"`
+	Integration   string         `json:"integration"`
+	StartURL      string         `json:"start_url"`
+	ExpiresAt     time.Time      `json:"expires_at"`
+	Status        string         `json:"status"`
+	Error         string         `json:"error,omitempty"`
+	WebhookActive bool           `json:"webhook_active"`
+	App           *GitHubAppInfo `json:"app,omitempty"`
+}
+
+// GitHubAppInfo is a configured GitHub App's public facts.
+type GitHubAppInfo struct {
+	AppID      string `json:"app_id"`
+	Slug       string `json:"slug,omitempty"`
+	Owner      string `json:"owner,omitempty"`
+	HTMLURL    string `json:"html_url,omitempty"`
+	InstallURL string `json:"install_url,omitempty"`
+}
+
+// GitHubAppBegin starts a GitHub App Manifest flow.
+type GitHubAppBegin struct {
+	Integration string `json:"integration"`
+	Org         string `json:"org"`
+	Name        string `json:"name"`
+}
+
+// GitHubInstallation is a recorded GitHub App installation.
+type GitHubInstallation struct {
+	ID                  int64  `json:"id"`
+	Account             string `json:"account"`
+	TargetType          string `json:"target_type,omitempty"`
+	RepositorySelection string `json:"repository_selection,omitempty"`
+	Suspended           bool   `json:"suspended"`
+	Removed             bool   `json:"removed"`
+}
+
+// GitHubTokenError is the GitHub App provider's last token failure.
+type GitHubTokenError struct {
+	Error string    `json:"error"`
+	At    time.Time `json:"at"`
+}
+
+// GitHubAppStatus is the GitHub App side of an integration: the auth its
+// actions use (app, token or none), the App and its installations.
+type GitHubAppStatus struct {
+	Integration    string               `json:"integration"`
+	Mode           string               `json:"mode"`
+	Host           string               `json:"host"`
+	AppID          string               `json:"app_id,omitempty"`
+	App            *GitHubAppInfo       `json:"app,omitempty"`
+	Installations  []GitHubInstallation `json:"installations"`
+	LastTokenError *GitHubTokenError    `json:"last_token_error,omitempty"`
+	WebBase        string               `json:"web_base"`
 }
