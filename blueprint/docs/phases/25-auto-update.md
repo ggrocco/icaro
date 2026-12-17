@@ -84,7 +84,7 @@
 
 - [x] **Docs.** `docs/upgrading.md` covers the policy, quiet moments, snapshots and rollback; also update `docs/desktop.md`, `docs/ui.md` and `README.md`. Refresh the screenshots that show the banner.
 
-  *No README screenshot showed a banner. `docs/images/web-update.png` is new: the banner and Settings of a real daemon offered a signed release from a local mirror. `web-run.png` still lacks the new **Settings** entry in the sidebar; it needs a Docker run of `hello` to refresh.*
+  *No README screenshot showed a banner. `docs/images/web-update.png` is new: the banner and Settings of a real daemon offered a signed release from a local mirror. `web-run.png` was refreshed from a real `hello` run, so its sidebar shows the new **Settings** entry.*
 
 ## Acceptance criteria
 
