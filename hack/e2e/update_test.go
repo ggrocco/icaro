@@ -7,18 +7,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -34,61 +26,16 @@ func TestUpdateReattachesRunningSession(t *testing.T) {
 	ctx := context.Background()
 
 	// Run an installed copy, so the update swaps it and not bin/icaro.
-	installed := filepath.Join(h.home, "bin", "icaro")
-	data, err := os.ReadFile(h.bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, installed, string(data))
-	if err := os.Chmod(installed, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h.bin = installed
+	installed := installAt(t, h, filepath.Join(h.home, "bin"))
 
 	// A signed release mirror whose next version is this source tree,
 	// stamped with the next version as GoReleaser stamps the tag: the
 	// handoff watcher only accepts a daemon that reports that version.
 	const next = "v99.0.0"
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	key, err := update.PublicKeyPEM(pub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive := tarGz(t, "icaro", buildVersion(t, next))
-	name := update.ArchiveName(next, runtime.GOOS, runtime.GOARCH)
-	// release.json as GoReleaser publishes it (hack/releasemanifest),
-	// listed in the signed checksums.
-	manifest := []byte(`{"version": "` + next + `", "requires_manual": false}` + "\n")
-	sum, msum := sha256.Sum256(archive), sha256.Sum256(manifest)
-	sums := []byte(hex.EncodeToString(sum[:]) + "  " + name + "\n" + hex.EncodeToString(msum[:]) + "  " + update.ManifestFile + "\n")
-	files := map[string][]byte{
-		"/latest":                              []byte(next + "\n"),
-		"/" + next + "/" + name:                archive,
-		"/" + next + "/" + update.ManifestFile: manifest,
-		"/" + next + "/checksums.txt":          sums,
-		"/" + next + "/checksums.txt.sig":      ed25519.Sign(priv, sums),
-	}
-	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, ok := files[r.URL.Path]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write(b)
-	}))
-	t.Cleanup(mirror.Close)
-	cfg := filepath.Join(h.home, "config", "icaro.yaml")
-	conf, err := os.ReadFile(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, cfg, string(conf)+fmt.Sprintf("update:\n  base_url: %s\n  public_key: |\n    %s\n",
-		mirror.URL, strings.ReplaceAll(strings.TrimSpace(key), "\n", "\n    ")))
-
-	writeFile(t, filepath.Join(h.repo, "README.md"), "update e2e\n")
-	git(t, h.repo, "init", "-q", "-b", "main")
-	git(t, h.repo, "add", "-A")
-	git(t, h.repo, "-c", "user.email=e2e@icaro", "-c", "user.name=e2e", "commit", "-qm", "init")
+	mirror := newReleaseMirror(t)
+	mirror.publish(t, next, buildVersion(t, next), flawNone)
+	mirror.configure(t, h)
+	initRepo(t, h)
 
 	h.icaro(ctx, "init")
 	h.icaro(ctx, "serve", "--background")

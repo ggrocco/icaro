@@ -88,10 +88,19 @@
 
 ## Acceptance criteria
 
-- [ ] With `notify`, a new signed release on a local mirror reaches the web UI banner, the desktop tray and the CLI hint within one check interval. Nothing is installed.
-- [ ] With `install`, the daemon stages the release, waits while an assistant turn and an attached `icaro sh` are in flight, then installs once both end. A running session re-attaches to its container, as in Phase 8's `hack/e2e` run.
-- [ ] A release whose signature or checksum is wrong is never staged, under every policy, and the error names the reason.
-- [ ] A staged binary that fails to start, or reports the wrong version, is rolled back by the watcher within 60 seconds. The old daemon comes back on the old database (SQLite snapshot restored after a migration), and the version is not offered again.
-- [ ] A Homebrew, deb or rpm install, and an unwritable binary, are never replaced. They show the right package manager command, or the reason.
-- [ ] `update.check: false` makes no request to the release source (checked with a recording HTTP fake).
-- [ ] The checker, the policy, the quiet-moment predicate and the watcher meet the 95% coverage gate. The handoff and rollback run end to end in `hack/e2e` against a signed local mirror, with a deliberately broken release.
+- [x] With `notify`, a new signed release on a local mirror reaches the web UI banner, the desktop tray and the CLI hint within one check interval. Nothing is installed.
+- [x] With `install`, the daemon stages the release, waits while an assistant turn and an attached `icaro sh` are in flight, then installs once both end. A running session re-attaches to its container, as in Phase 8's `hack/e2e` run.
+- [x] A release whose signature or checksum is wrong is never staged, under every policy, and the error names the reason.
+- [x] A staged binary that fails to start, or reports the wrong version, is rolled back by the watcher within 60 seconds. The old daemon comes back on the old database (SQLite snapshot restored after a migration), and the version is not offered again.
+- [x] A Homebrew, deb or rpm install, and an unwritable binary, are never replaced. They show the right package manager command, or the reason.
+- [x] `update.check: false` makes no request to the release source (checked with a recording HTTP fake).
+- [x] The checker, the policy, the quiet-moment predicate and the watcher meet the 95% coverage gate. The handoff and rollback run end to end in `hack/e2e` against a signed local mirror, with a deliberately broken release.
+
+*The runs are in `hack/e2e/update_accept_test.go` (`TestUpdate*`), each a real daemon against a signed release mirror (`releaseMirror` in `update_mirror_test.go`), in parallel:*
+
+- *`TestUpdateNotifyReachesEveryClient` waits for the first automatic check (two minutes after start), then reads the release from the web UI's event stream, the desktop app's notification and tray item (`internal/desktop` against the real daemon), and the CLI hint on a pseudo-terminal. The mirror never serves the archive.*
+- *`TestUpdateInstallWaitsForQuietMoment` holds the staged release behind a one-minute assistant turn of the fake agent CLI and a 30-second `icaro sh`, checks that `waiting` names both and then only the turn, and that the daemon installs once the turn ends. The session re-attaches to its container.*
+- *`TestUpdateRefusesBadReleases` publishes a release signed by another key, then one whose archive does not match its checksum. The install policy, Install now and `icaro update --yes` each refuse them, and the error names the signature or the checksum.*
+- *`TestUpdateRollsBackReleaseThatDoesNotStart` and `TestUpdateRollsBackReleaseWithWrongVersion` hand off to a deliberately broken release: a shell script that passes the smoke test, but whose `serve` either overwrites the database and exits (rolled back at once, the snapshot restored, the session still listed) or runs the old binary (rolled back after the watcher's 60 seconds). Afterwards the version is not offered again.*
+- *`TestUpdateLeavesPackageManagerBinaries` runs the binary from a `Cellar` path: every client shows `brew upgrade --cask icaro`, Install now answers 409, and nothing is downloaded. `TestUpdateLeavesUnwritableBinaries` does the same for a read-only directory; it skips as root, who can write any directory. Deb and rpm detection is covered by `internal/update`'s unit tests, which fake the package database.*
+- *`TestUpdateCheckOffMakesNoRequest` waits past the first check's time with `update.check: false` and finds no request in the mirror's record.*
