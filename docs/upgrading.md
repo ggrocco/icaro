@@ -72,9 +72,10 @@ With `update.auto: install`, the daemon downloads, verifies and stages each rele
 - a bot turn;
 - an agent step;
 - any other workflow step in its first 30 seconds;
-- a session desktop viewer.
+- a session desktop viewer;
+- a terminal attached with `icaro sh`, `icaro claude`, `icaro codex`, `icaro gemini` or `icaro session attach`.
 
-Parked runs (approval, wait, call, bot) and running containers do not block: they re-attach after the restart. Terminals attached with `icaro sh` or `icaro claude` are not yet seen by the daemon, so set `update.window` to a time you are not at the keyboard. With `update.window` set, the install also waits for the window. `icaro update --check` and `icaro doctor` show what the staged release is waiting for.
+Parked runs (approval, wait, call, bot) and running containers do not block: they re-attach after the restart. An attached terminal holds a lease on the daemon while it is open, and lets go when it closes, however it exits. A terminal still open when you run `icaro update --yes`, or when the install is started from the web UI, keeps working: the lease is taken again from the new daemon. A terminal opened by an older `icaro`, or a `docker exec` run by hand, is not seen. With `update.window` set, the install also waits for the window. `icaro update --check` and `icaro doctor` show what the staged release is waiting for.
 
 At the quiet moment the daemon writes the SQLite snapshot, swaps the binary, starts the handoff watcher from `icaro.prev`, and exits. The watcher runs as `icaro update --watch-handoff` (as a transient systemd unit when systemd runs the daemon) and logs to `~/.icaro/logs/update-watch.log`. It is the same watcher as `icaro update --yes`: it starts the new daemon, and rolls back if that daemon does not answer with the new version within 60 seconds.
 

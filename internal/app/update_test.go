@@ -114,18 +114,19 @@ func TestUpdateQuiet(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	var since time.Time
 	b := store.UpdateBusy{}
-	viewers := 0
-	q := updateQuiet(busyFunc(func(s time.Time) (store.UpdateBusy, error) { since = s; return b, nil }), func() int { return viewers }, func() time.Time { return now })
+	viewers, terminals := 0, 0
+	q := updateQuiet(busyFunc(func(s time.Time) (store.UpdateBusy, error) { since = s; return b, nil }),
+		func() int { return viewers }, func() int { return terminals }, func() time.Time { return now })
 	if busy, err := q(context.Background()); err != nil || len(busy) != 0 || !since.Equal(now.Add(-youngStep)) {
 		t.Fatalf("quiet: %v %v %v", busy, err, since)
 	}
 	b = store.UpdateBusy{ChatTurns: 1, BotTurns: 2, AgentSteps: 1, YoungSteps: 3}
-	viewers = 1
+	viewers, terminals = 1, 2
 	busy, err := q(context.Background())
-	if want := "1 assistant turn, 2 bot turns, 1 agent step, 3 steps that just started, 1 desktop viewer"; err != nil || strings.Join(busy, ", ") != want {
+	if want := "1 assistant turn, 2 bot turns, 1 agent step, 3 steps that just started, 1 desktop viewer, 2 attached terminals"; err != nil || strings.Join(busy, ", ") != want {
 		t.Fatalf("busy: %q %v", strings.Join(busy, ", "), err)
 	}
-	fail := updateQuiet(busyFunc(func(time.Time) (store.UpdateBusy, error) { return b, errors.New("db") }), func() int { return 0 }, time.Now)
+	fail := updateQuiet(busyFunc(func(time.Time) (store.UpdateBusy, error) { return b, errors.New("db") }), func() int { return 0 }, func() int { return 0 }, time.Now)
 	if _, err := fail(context.Background()); err == nil {
 		t.Fatal("a store error is returned")
 	}

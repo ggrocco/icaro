@@ -43,7 +43,7 @@
 
   `update.window` and `update.max_defer` apply on top.
 
-  *Built for assistant, bot and agent-step turns, steps in their first 30 seconds, and desktop viewers. The turns and steps are counted in the store (`UpdateBusy`, read-only queries) and the viewers by `desktopsvc`. Not yet covered: attached terminals, because `icaro sh` and `icaro claude` run `docker exec` themselves and the daemon cannot see them, so they need a lease; and takeover leases, which do not exist yet.*
+  *Built for assistant, bot and agent-step turns, steps in their first 30 seconds, desktop viewers and attached terminals. The turns and steps are counted in the store (`UpdateBusy`, read-only queries), the viewers by `desktopsvc`, and the terminals by `sessionsvc`. `icaro sh`, `icaro claude` and `icaro session attach` run `docker exec` themselves, so they hold a lease while it runs: `POST /api/v1/sessions/{id}/terminal`, held as long as the request is open, so a client that dies lets go with its connection. The client takes it again after a daemon restart. Not yet covered: takeover leases, which do not exist yet.*
 - [x] **Background install.** Download, verify, stage and smoke-test through the existing Phase 8 code. Then:
   - on SQLite, a `VACUUM INTO` snapshot under `~/.icaro/backups/`, keeping the last 2;
   - the swap;

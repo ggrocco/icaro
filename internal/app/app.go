@@ -30,6 +30,7 @@ import (
 	"icaro/internal/secrets"
 	"icaro/internal/service"
 	"icaro/internal/service/desktopsvc"
+	"icaro/internal/service/sessionsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/vault"
@@ -73,6 +74,9 @@ type App struct {
 	BotTools *bots.Tools     // bot sessions' MCP server: memory and bot tools (ADR 0052)
 	// Desktop is the session desktop viewer; nil without sessions.
 	Desktop *desktopsvc.Service
+	// SessionSvc serves the session routes and counts the attached
+	// terminals an automatic update waits for; nil without sessions.
+	SessionSvc *sessionsvc.Service
 	// ui is the loopback UI listener, which an update handoff asks to
 	// open again in the next daemon.
 	ui *uiListener

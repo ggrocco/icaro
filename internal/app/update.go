@@ -87,9 +87,12 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 	if start, end, err := config.ParseWindow(u.Window); u.Window != "" && err == nil {
 		window = update.Window(start, end)
 	}
-	viewers := func() int { return 0 }
+	viewers, terminals := func() int { return 0 }, func() int { return 0 }
 	if a.Desktop != nil {
 		viewers = a.Desktop.Viewers
+	}
+	if a.SessionSvc != nil {
+		terminals = a.SessionSvc.Terminals
 	}
 	service := serviceManaged(runtime.GOOS, os.Getenv)
 	return update.InstallerConfig{
@@ -98,7 +101,7 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 		Install:  install,
 		Stager:   up,
 		Release:  src.At,
-		Quiet:    updateQuiet(a.Store, viewers, time.Now),
+		Quiet:    updateQuiet(a.Store, viewers, terminals, time.Now),
 		InWindow: window,
 		MaxDefer: u.MaxDefer,
 		Poll:     updatePoll,
@@ -179,7 +182,7 @@ type busyStore interface {
 // updateQuiet is the quiet-moment predicate (ADR 0060): it names the
 // work a restart would cut. Parked runs and detached containers re-attach,
 // so they do not count.
-func updateQuiet(st busyStore, viewers func() int, now func() time.Time) func(context.Context) ([]string, error) {
+func updateQuiet(st busyStore, viewers, terminals func() int, now func() time.Time) func(context.Context) ([]string, error) {
 	return func(ctx context.Context) ([]string, error) {
 		b, err := st.UpdateBusy(ctx, now().Add(-youngStep))
 		if err != nil {
@@ -195,6 +198,7 @@ func updateQuiet(st busyStore, viewers func() int, now func() time.Time) func(co
 			{b.AgentSteps, "agent step", "agent steps"},
 			{b.YoungSteps, "step that just started", "steps that just started"},
 			{viewers(), "desktop viewer", "desktop viewers"},
+			{terminals(), "attached terminal", "attached terminals"},
 		} {
 			switch {
 			case c.n == 1:
