@@ -140,3 +140,11 @@ BROWSER_IMAGE ?= ghcr.io/ggrocco/icaro-agent-browser:$(VERSION)
 .PHONY: image-browser
 image-browser:
 	docker build -f images/agent-browser/Dockerfile --build-arg BASE_IMAGE=$(AGENT_IMAGE) -t $(BROWSER_IMAGE) .
+
+COMPUTER_IMAGE ?= ghcr.io/ggrocco/icaro-computer:$(VERSION)
+
+# The computer image (ADR 0053) embeds a static Linux icaro, the supervisor.
+.PHONY: image-computer
+image-computer:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(AGENT_ARCH) go build -ldflags '$(LDFLAGS)' -o bin/icaro-linux ./cmd/icaro
+	docker build -f images/computer/Dockerfile -t $(COMPUTER_IMAGE) .

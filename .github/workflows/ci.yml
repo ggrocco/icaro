@@ -102,6 +102,8 @@ jobs:
           - { pkg: ./internal/memory, fuzz: FuzzFindSecret }
           - { pkg: ./internal/netguard, fuzz: FuzzParseRule }
           - { pkg: ./internal/origin, fuzz: FuzzWrap }
+          - { pkg: ./internal/computer/cdp, fuzz: FuzzDecode }
+          - { pkg: ./internal/service/desktopsvc, fuzz: FuzzRFBClient }
           - { pkg: ./internal/checks, fuzz: FuzzDecodeAnnotations }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -467,3 +469,25 @@ jobs:
       - run: make image-agent AGENT_IMAGE=icaro-agent:ci
       - name: smoke test
         run: docker run --rm icaro-agent:ci bash -c 'asdf version && node --version && npm ls -g --depth=0 && claude --version && codex --version && icaro version'
+
+  computer-image:
+    # The computer image (ADR 0053), built here (amd64, not pushed) and
+    # driven through its supervisor: the DevTools pipe under the policy
+    # file, the blocked schemes, and no listening socket but x11vnc's.
+    # Then a bot's computer through the manager and the Docker adapter:
+    # its network and proxy, the bridge, a restart, stop and reset.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make image-computer COMPUTER_IMAGE=icaro-computer:ci
+      - name: the computer under the baseline
+        env:
+          ICARO_TEST_COMPUTER_IMAGE: icaro-computer:ci
+        run: go test -count=1 -tags integration -run TestComputerImage ./internal/computer/host
+      - name: a bot's computer
+        env:
+          ICARO_TEST_COMPUTER_IMAGE: icaro-computer:ci
+        run: go test -count=1 -tags integration -run TestComputerLifecycleDocker ./internal/computer

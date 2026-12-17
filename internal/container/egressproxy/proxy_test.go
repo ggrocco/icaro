@@ -54,6 +54,44 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// TestNewComputer checks a computer's proxy (ADR 0053): "*" reaches any
+// public host on the default ports, still through the address guard, and
+// stays refused in an agent profile's proxy.
+func TestNewComputer(t *testing.T) {
+	if _, err := New([]string{"*"}, nil); err == nil {
+		t.Fatal("an agent profile's proxy refuses *")
+	}
+	if _, err := NewComputer([]string{"*:8443"}, nil); err == nil || !strings.Contains(err.Error(), "stands alone") {
+		t.Fatalf("* takes no port: %v", err)
+	}
+	p, err := NewComputer([]string{"*", "private:portal.lan:8443"}, nil)
+	if err != nil || p.Allow.String() != "*,private:portal.lan:8443" {
+		t.Fatalf("NewComputer: %v %v", p, err)
+	}
+	p.Resolver = testResolver{"meta.test": {"169.254.169.254"}, "portal.lan": {"10.0.0.7"}}
+	dialed := recordDials(p)
+	for _, c := range []struct {
+		method, target string
+		code           int
+		body           string
+	}{
+		{http.MethodConnect, "denied.test:443", http.StatusBadGateway, "upstream closed"},
+		{http.MethodGet, "http://allowed.test/", http.StatusBadGateway, "upstream closed"},
+		{http.MethodConnect, "portal.lan:8443", http.StatusBadGateway, "upstream closed"},
+		// * keeps the default ports and the address guard.
+		{http.MethodConnect, "denied.test:22", http.StatusForbidden, "port 22"},
+		{http.MethodConnect, "meta.test:443", http.StatusForbidden, "private:meta.test"},
+		{http.MethodConnect, "127.0.0.1:443", http.StatusForbidden, "private:127.0.0.1"},
+	} {
+		if w := serve(p, c.method, c.target); w.Code != c.code || !strings.Contains(w.Body.String(), c.body) {
+			t.Fatalf("%s %s: %d %q", c.method, c.target, w.Code, w.Body.String())
+		}
+	}
+	if want := []string{"93.184.216.35:443", "93.184.216.34:80", "10.0.0.7:8443"}; strings.Join(*dialed, " ") != strings.Join(want, " ") {
+		t.Fatalf("dialed %v, want %v", *dialed, want)
+	}
+}
+
 // serve sends one request straight to p: CONNECT target, or method on
 // the absolute URL target.
 func serve(p *Proxy, method, target string) *hijackRecorder {
@@ -450,5 +488,49 @@ func TestAddressGuard(t *testing.T) {
 		if len(dialed) != 1 || dialed[0] != want || w.Code != http.StatusBadGateway {
 			t.Fatalf("%s: dialed %v, %d %q", target, dialed, w.Code, w.Body.String())
 		}
+	}
+}
+
+// TestRoute checks a computer's preview route (ADR 0053, settled question
+// 2): the preview's address, plain HTTP or CONNECT, is dialed to the one
+// service the route names, at its private address; nothing else of the
+// preview network is, and the route needs no allowlist entry.
+func TestRoute(t *testing.T) {
+	p, err := NewComputer(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"app.localhost:8780", "app.localhost=svc:3000", "app.localhost:8780=svc", "app.localhost:0=svc:3000",
+		"app.localhost:8780=svc:65536", "App_X:8780=svc:3000", "app.localhost:8780=svc:03000", "app.localhost:8780=*.svc:3000"} {
+		if err := p.SetRoute(bad); err == nil {
+			t.Errorf("route %q was accepted", bad)
+		}
+	}
+	if err := p.SetRoute(" App.Localhost:8780 = icaro-app-1a2b3c4d-web:3000 "); err != nil {
+		t.Fatal(err)
+	}
+	p.Resolver = testResolver{"icaro-app-1a2b3c4d-web": {"172.20.0.5"}, "icaro-other-9f9f9f9f-web": {"172.20.0.6"}}
+	dialed := recordDials(p)
+	for _, c := range []struct {
+		method, target string
+		code           int
+		body           string
+	}{
+		{http.MethodGet, "http://app.localhost:8780/login", http.StatusBadGateway, "upstream closed"},
+		{http.MethodGet, "http://APP.localhost.:8780/", http.StatusBadGateway, "upstream closed"},
+		{http.MethodConnect, "app.localhost:8780", http.StatusBadGateway, "upstream closed"},
+		// Only the routed address: another port, another preview's name
+		// or the service's own name are refused like any unlisted host.
+		{http.MethodGet, "http://app.localhost:3000/", http.StatusForbidden, "not in this profile's egress allowlist"},
+		{http.MethodGet, "http://other.localhost:8780/", http.StatusForbidden, "not in this profile's egress allowlist"},
+		{http.MethodConnect, "icaro-other-9f9f9f9f-web:3000", http.StatusForbidden, "not in this profile's egress allowlist"},
+		{http.MethodGet, "http://icaro-app-1a2b3c4d-web:3000/", http.StatusForbidden, "not in this profile's egress allowlist"},
+	} {
+		if w := serve(p, c.method, c.target); w.Code != c.code || !strings.Contains(w.Body.String(), c.body) {
+			t.Errorf("%s %s: %d %q", c.method, c.target, w.Code, w.Body.String())
+		}
+	}
+	if want := []string{"172.20.0.5:3000", "172.20.0.5:3000", "172.20.0.5:3000"}; strings.Join(*dialed, " ") != strings.Join(want, " ") {
+		t.Fatalf("dialed %v, want %v", *dialed, want)
 	}
 }

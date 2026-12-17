@@ -63,9 +63,9 @@ func (in *Inbox) PostStep(ctx context.Context, p workflow.BotStepPost) (string, 
 	return post.Delivery.ID, nil
 }
 
-// CancelStep cancels a bot step's delivery with reason: a queued one at
-// once, and a running one by stopping its turn, which records it
-// cancelled. One that ended, or is gone with its bot, is left as it is.
+// CancelStep cancels a bot step's delivery with reason: a queued one, or
+// one waiting for a person, at once, and a running one by stopping its
+// turn, which records it cancelled. One that ended, or is gone with its bot, is left as it is.
 func (in *Inbox) CancelStep(ctx context.Context, deliveryID, reason string) error {
 	d, err := in.o.Store.GetBotDelivery(ctx, deliveryID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -74,7 +74,8 @@ func (in *Inbox) CancelStep(ctx context.Context, deliveryID, reason string) erro
 	if err != nil {
 		return err
 	}
-	if _, err := in.cancel(ctx, d, reason); err != nil && !errors.Is(err, ErrConflict) {
+	// A handoff nobody answered expires with its step's deadline (ADR 0056).
+	if _, err := in.cancel(ctx, d, reason, store.TakeoverExpired); err != nil && !errors.Is(err, ErrConflict) {
 		return err
 	}
 	return nil

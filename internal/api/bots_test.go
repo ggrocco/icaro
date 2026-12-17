@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"icaro/internal/bots"
+	"icaro/internal/computer"
 	"icaro/internal/config"
 	"icaro/internal/crypto"
 	"icaro/internal/service"
@@ -37,7 +38,10 @@ func newBotFixture(t *testing.T) (*vaultFixture, *store.Store) {
 	m := bots.New(st, []string{"claude", "codex"})
 	in := bots.NewInbox(bots.InboxOptions{Store: st, Config: &config.Config{}}) // not run: messages stay queued
 	m.SetInbox(in)
-	RegisterBots(s, botsvc.New(m, in))
+	m.SetComputers(botComputers{}, []string{"web"})
+	svc := botsvc.New(m, in)
+	svc.SetComputers(botComputers{})
+	RegisterBots(s, svc)
 	f := &vaultFixture{t: t, st: st}
 	f.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(f.srv.Close)
@@ -54,6 +58,25 @@ func newBotFixture(t *testing.T) (*vaultFixture, *store.Store) {
 	return f, st
 }
 
+// botComputers stands in for computer.Manager.
+type botComputers struct{}
+
+func (botComputers) Get(_ context.Context, o computer.Owner) (*computer.Computer, error) {
+	return &computer.Computer{OwnerKind: o.Kind, OwnerID: o.ID, Profile: "web", Status: store.ComputerStopped}, nil
+}
+func (botComputers) Stop(context.Context, computer.Owner) error { return nil }
+func (botComputers) StopBot(context.Context, string) error      { return nil }
+func (botComputers) ResetBot(context.Context, string) error     { return nil }
+func (botComputers) Tabs(context.Context, computer.Owner) ([]computer.Tab, error) {
+	return []computer.Tab{{TabInfo: computer.TabInfo{Tab: "t1", Origin: "https://shop.example", State: "open"}, Thread: "th_1"}}, nil
+}
+func (botComputers) ReadLog(_ computer.Owner, n int, thread string) ([]computer.LogLine, error) {
+	if n == 3 {
+		return nil, nil
+	}
+	return []computer.LogLine{{Tool: computer.ToolBrowserOpen, Thread: thread, Step: n, Outcome: "ok"}}, nil
+}
+
 func TestBotRoutes(t *testing.T) {
 	f, st := newBotFixture(t)
 	steps := []struct {
@@ -61,7 +84,7 @@ func TestBotRoutes(t *testing.T) {
 		code                    int
 		want                    string
 	}{
-		{"GET", "/api/v1/bots", f.read, "", 200, `{"bots":[],"profiles":["claude","codex"]}`},
+		{"GET", "/api/v1/bots", f.read, "", 200, `{"bots":[],"computer_profiles":["web"],"profiles":["claude","codex"]}`},
 		// Only write scope manages bots.
 		{"POST", "/api/v1/bots", f.read, `{"name":"billing","profile":"claude"}`, 403, ""},
 		{"POST", "/api/v1/bots", f.write, `{"name":"billing","display_name":"Billing","profile":"claude","instructions":"Be brief."}`, 201, `"name":"billing"`},
@@ -88,6 +111,28 @@ func TestBotRoutes(t *testing.T) {
 		{"POST", "/api/v1/bots/support/reset-login", f.write, "", 409, "read-only"},
 		{"POST", "/api/v1/bots/nope/reset-login", f.write, "", 404, ""},
 		{"GET", "/api/v1/bots", f.read, "", 200, `"name":"billing"`},
+		// A bot's computer (ADR 0053).
+		{"POST", "/api/v1/bots", f.write, `{"name":"scout","profile":"claude","computer":"lan"}`, 400, "computers.profiles"},
+		{"POST", "/api/v1/bots", f.write, `{"name":"scout","profile":"claude","computer":"web"}`, 201, `"computer":"web"`},
+		{"GET", "/api/v1/bots/scout/computer", f.read, "", 200, `"status":"stopped"`},
+		{"GET", "/api/v1/bots/billing/computer", f.read, "", 400, "has no computer"},
+		{"POST", "/api/v1/bots/scout/computer/stop", f.read, "", 403, ""},
+		{"POST", "/api/v1/bots/scout/computer/stop", f.write, "", 204, ""},
+		{"POST", "/api/v1/bots/scout/computer/reset", f.read, "", 403, ""},
+		{"POST", "/api/v1/bots/scout/computer/reset", f.write, "", 204, ""},
+		{"POST", "/api/v1/bots/billing/computer/reset", f.write, "", 400, "has no computer"},
+		{"POST", "/api/v1/bots/scout/computer/explode", f.write, "", 404, ""},
+		// Its panel: every thread's tabs and the browser log.
+		{"GET", "/api/v1/bots/scout/computer/tabs", f.read, "", 200, `{"tabs":[{"tab":"t1","origin":"https://shop.example","state":"open","thread":"th_1",`},
+		{"GET", "/api/v1/bots/billing/computer/tabs", f.read, "", 400, "has no computer"},
+		{"GET", "/api/v1/bots/scout/computer/log", f.read, "", 200, `{"lines":[{"time":"0001-01-01T00:00:00Z","tool":"browser_open","step":100,"outcome":"ok"}]}`},
+		{"GET", "/api/v1/bots/scout/computer/log?limit=7&thread=th_1", f.read, "", 200, `"thread":"th_1","tool":"browser_open","step":7`},
+		{"GET", "/api/v1/bots/scout/computer/log?limit=3", f.read, "", 200, `{"lines":[]}`},
+		{"GET", "/api/v1/bots/scout/computer/log?limit=-1", f.read, "", 400, "negative"},
+		{"GET", "/api/v1/bots/billing/computer/log", f.read, "", 400, "has no computer"},
+		{"PATCH", "/api/v1/bots/scout", f.write, `{"computer":""}`, 200, `"name":"scout"`},
+		{"GET", "/api/v1/bots/scout/computer", f.read, "", 400, "has no computer"},
+		{"DELETE", "/api/v1/bots/scout", f.write, "", 204, ""},
 		{"DELETE", "/api/v1/bots/billing", f.read, "", 403, ""},
 		{"DELETE", "/api/v1/bots/billing", f.write, "", 204, ""},
 		{"DELETE", "/api/v1/bots/billing", f.write, "", 404, ""},

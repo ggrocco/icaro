@@ -16,6 +16,7 @@ import (
 	"icaro/internal/assist"
 	astream "icaro/internal/assist/stream"
 	"icaro/internal/bots"
+	"icaro/internal/computer"
 	"icaro/internal/container"
 	"icaro/internal/hosts"
 	"icaro/internal/integration"
@@ -65,6 +66,10 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.CreateBotRequest{}, bots.CreateRequest{}},
 		{apiclient.UpdateBotRequest{}, bots.UpdateRequest{}},
 		{apiclient.BotLoginReset{}, bots.LoginReset{}},
+		{apiclient.BotComputer{}, computer.Computer{}},
+		{apiclient.Takeover{}, computer.Takeover{}},
+		{apiclient.BotTab{}, computer.Tab{}},
+		{apiclient.BrowserLogLine{}, computer.LogLine{}},
 		{apiclient.BotThread{}, bots.Thread{}},
 		{apiclient.BotMessage{}, bots.Message{}},
 		{apiclient.BotDelivery{}, bots.Delivery{}},
@@ -287,6 +292,15 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		{"BotActive", apiclient.BotActive, bots.StatusActive},
 		{"BotPaused", apiclient.BotPaused, bots.StatusPaused},
 		{"BotArchived", apiclient.BotArchived, bots.StatusArchived},
+		{"ComputerStopped", apiclient.ComputerStopped, store.ComputerStopped},
+		{"ComputerStarting", apiclient.ComputerStarting, store.ComputerStarting},
+		{"ComputerRunning", apiclient.ComputerRunning, store.ComputerRunning},
+		{"TakeoverRequested", apiclient.TakeoverRequested, computer.TakeoverRequested},
+		{"TakeoverActive", apiclient.TakeoverActive, computer.TakeoverActive},
+		{"TakeoverEnded", apiclient.TakeoverEnded, computer.TakeoverEnded},
+		{"TakeoverReturned", apiclient.TakeoverReturned, computer.TakeoverReturned},
+		{"TakeoverCancelled", apiclient.TakeoverCancelled, computer.TakeoverCancelled},
+		{"TakeoverExpired", apiclient.TakeoverExpired, computer.TakeoverExpired},
 		{"BotPause", apiclient.BotPause, botsvc.ActionPause},
 		{"BotResume", apiclient.BotResume, botsvc.ActionResume},
 		{"BotArchive", apiclient.BotArchive, botsvc.ActionArchive},

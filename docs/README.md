@@ -10,7 +10,7 @@ These pages describe how to use what is built. The design (architecture, decisio
 ## Use
 
 - [Sessions and agents](sessions.md): worktrees, profiles, profile homes and `icaro login`, the egress allowlist, mounts, isolation levels (gVisor, Kata microVMs), the concurrency cap
-- [Browser sessions](browser.md): a desktop with Chrome for agents, watching and taking over, microVM isolation
+- [Browser sessions](browser.md): a desktop with Chrome for agents, on a computer apart from their container, watching and taking over
 - [Vault](vault.md): logins and tokens agents may read, grants, and the audit trail
 - [Bots](bots.md): persistent agents with their own instructions and profile (in progress)
 - [Workflows](workflows.md): the v1 format, steps, outputs, expressions, secrets, runs, concurrency, cron

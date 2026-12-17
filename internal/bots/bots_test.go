@@ -361,3 +361,123 @@ func TestBotSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// recComputers records what the manager asks of computers.
+type recComputers struct {
+	calls []string
+	err   error
+}
+
+func (r *recComputers) StopBot(_ context.Context, id string) error {
+	r.calls = append(r.calls, "stop "+id)
+	return r.err
+}
+
+func (r *recComputers) ResetBot(_ context.Context, id string) error {
+	r.calls = append(r.calls, "reset "+id)
+	return r.err
+}
+
+// TestBotComputer checks a bot's computer field (ADR 0053): it names a
+// listed computer profile, and the computer stops when the bot pauses,
+// archives, is removed or moves to another computer profile.
+func TestBotComputer(t *testing.T) {
+	ctx := context.Background()
+	m, _ := newManager(t, "claude")
+	if _, err := m.Create(ctx, "", CreateRequest{Name: "early", Profile: "claude", Computer: "web"}); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "no computer profiles are configured") {
+		t.Fatalf("no computer profiles: %v", err)
+	}
+	rec := &recComputers{}
+	m.SetComputers(rec, []string{"web", "portal"})
+	if got := m.ComputerProfiles(); strings.Join(got, ",") != "portal,web" {
+		t.Fatalf("computer profiles %v", got)
+	}
+	if _, err := m.Create(ctx, "", CreateRequest{Name: "ops", Profile: "claude", Computer: "lan"}); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), `"lan" is not in computers.profiles (portal, web)`) {
+		t.Fatalf("unlisted computer profile: %v", err)
+	}
+	b, err := m.Create(ctx, "", CreateRequest{Name: "scout", Profile: "claude", Computer: "web"})
+	if err != nil || b.Computer != "web" {
+		t.Fatalf("create %+v %v", b, err)
+	}
+	if err := m.ResetComputer(ctx, "scout"); err != nil {
+		t.Fatal(err)
+	}
+	// An unchanged computer keeps running; a new one is a new boundary.
+	same := "web"
+	if _, err := m.Update(ctx, "scout", UpdateRequest{Computer: &same}); err != nil {
+		t.Fatal(err)
+	}
+	portal := "portal"
+	if b, err = m.Update(ctx, "scout", UpdateRequest{Computer: &portal}); err != nil || b.Computer != "portal" {
+		t.Fatalf("update %+v %v", b, err)
+	}
+	if _, err := m.Pause(ctx, "scout"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Archive(ctx, "scout"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResetComputer(ctx, "scout"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("reset an archived bot: %v", err)
+	}
+	if err := m.Remove(ctx, "scout"); err != nil {
+		t.Fatal(err)
+	}
+	id := b.ID
+	want := []string{"reset " + id, "stop " + id, "stop " + id, "stop " + id, "stop " + id}
+	if strings.Join(rec.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls %v, want %v", rec.calls, want)
+	}
+
+	// Removing the computer leaves a bot without one.
+	plain, err := m.Create(ctx, "", CreateRequest{Name: "plain", Profile: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResetComputer(ctx, "plain"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "has no computer") {
+		t.Fatalf("reset without a computer: %v", err)
+	}
+	if err := m.ResetComputer(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reset a missing bot: %v", err)
+	}
+
+	// A computer that cannot stop fails the change, which can be retried.
+	rec.err = errors.New("docker down")
+	if _, err := m.Create(ctx, "", CreateRequest{Name: "busy", Profile: "claude", Computer: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(ctx, "", CreateRequest{Name: "wiped", Profile: "claude", Computer: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	none := ""
+	for _, c := range []struct {
+		name string
+		op   func() error
+	}{
+		{"update", func() error { _, err := m.Update(ctx, "busy", UpdateRequest{Computer: &none}); return err }},
+		{"reset", func() error { return m.ResetComputer(ctx, "wiped") }},
+		{"pause", func() error { _, err := m.Pause(ctx, "plain"); return err }},
+		{"archive", func() error { _, err := m.Archive(ctx, "plain"); return err }},
+		{"remove", func() error { return m.Remove(ctx, "busy") }},
+	} {
+		if err := c.op(); err == nil || !strings.Contains(err.Error(), "docker down") {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+	}
+	if _, err := m.Get(ctx, plain.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without computers attached, a bot with a computer profile still
+	// resets to nothing.
+	m2, _ := newManager(t, "claude")
+	m2.computerProfiles = []string{"web"}
+	if _, err := m2.Create(ctx, "", CreateRequest{Name: "solo", Profile: "claude", Computer: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.ResetComputer(ctx, "solo"); err != nil {
+		t.Fatal(err)
+	}
+}
