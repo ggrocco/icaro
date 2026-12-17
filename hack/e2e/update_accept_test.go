@@ -25,8 +25,9 @@ import (
 	"icaro/internal/update"
 )
 
-// Phase 25's acceptance runs (ADR 0060): each starts a real daemon
-// against a signed local release mirror. The daemon checks the mirror
+// Phase 25's acceptance runs (ADR 0060): each starts a real daemon, this
+// tree stamped as a release (installRelease), against a signed local
+// release mirror. The daemon checks the mirror
 // two minutes after it starts; the runs that need an answer sooner ask
 // for a check, as Settings' "Check now" does. They run in parallel, each
 // with its own state root.
@@ -39,7 +40,7 @@ func TestUpdateNotifyReachesEveryClient(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
-	installed := installAt(t, h, filepath.Join(h.home, "bin"))
+	installed := installRelease(t, h, filepath.Join(h.home, "bin"))
 	original, err := os.ReadFile(installed) //nolint:gosec // our copy
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +148,7 @@ func TestUpdateInstallWaitsForQuietMoment(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	buildFakeAgent(t, h.bin)
-	installed := installAt(t, h, filepath.Join(h.home, "bin"))
+	installed := installRelease(t, h, filepath.Join(h.home, "bin"))
 	// The assistant's fake agent CLI, as in TestAssistant, which keeps
 	// the default runtime under gVisor too.
 	writeFile(t, filepath.Join(h.home, "config", "icaro.yaml"), `version: 1
@@ -281,7 +282,7 @@ func TestUpdateRefusesBadReleases(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
-	installed := installAt(t, h, filepath.Join(h.home, "bin"))
+	installed := installRelease(t, h, filepath.Join(h.home, "bin"))
 	original, err := os.ReadFile(installed) //nolint:gosec // our copy
 	if err != nil {
 		t.Fatal(err)
@@ -381,7 +382,7 @@ func TestUpdateRollsBackReleaseThatDoesNotStart(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
-	installed := installAt(t, h, filepath.Join(h.home, "bin"))
+	installed := installRelease(t, h, filepath.Join(h.home, "bin"))
 	original, err := os.ReadFile(installed) //nolint:gosec // our copy
 	if err != nil {
 		t.Fatal(err)
@@ -419,7 +420,7 @@ func TestUpdateRollsBackReleaseWithWrongVersion(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
-	installed := installAt(t, h, filepath.Join(h.home, "bin"))
+	installed := installRelease(t, h, filepath.Join(h.home, "bin"))
 	original, err := os.ReadFile(installed) //nolint:gosec // our copy
 	if err != nil {
 		t.Fatal(err)
@@ -458,7 +459,7 @@ func TestUpdateLeavesPackageManagerBinaries(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
-	installed := installAt(t, h, filepath.Join(h.home, "homebrew", "Cellar", "icaro", "1.0", "bin"))
+	installed := installRelease(t, h, filepath.Join(h.home, "homebrew", "Cellar", "icaro", "1.0", "bin"))
 	original, err := os.ReadFile(installed) //nolint:gosec // our copy
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +508,7 @@ func TestUpdateLeavesUnwritableBinaries(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	dir := filepath.Join(h.home, "readonly")
-	installed := installAt(t, h, dir)
+	installed := installRelease(t, h, dir)
 	original, err := os.ReadFile(installed) //nolint:gosec // our copy
 	if err != nil {
 		t.Fatal(err)

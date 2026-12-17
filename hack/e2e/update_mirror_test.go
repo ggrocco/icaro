@@ -153,6 +153,34 @@ func installAt(t *testing.T, h *harness, dir string) string {
 	return installed
 }
 
+// runningRelease is the version installRelease stamps: the daemon offers
+// releases only to a release build, never to a development build named
+// by a git hash, which is what bin/icaro is when CI checks out a commit
+// with no tag in reach.
+const runningRelease = "v1.0.0"
+
+var releaseBuild struct {
+	once sync.Once
+	bin  []byte
+}
+
+// installRelease installs this tree, stamped runningRelease, in dir and
+// runs that copy from then on. It returns the copy.
+func installRelease(t *testing.T, h *harness, dir string) string {
+	t.Helper()
+	releaseBuild.once.Do(func() { releaseBuild.bin = buildVersion(t, runningRelease) })
+	if releaseBuild.bin == nil {
+		t.Fatal("the " + runningRelease + " build failed in another test")
+	}
+	installed := filepath.Join(dir, "icaro")
+	writeFile(t, installed, string(releaseBuild.bin))
+	if err := os.Chmod(installed, 0o755); err != nil { //nolint:gosec // an executable
+		t.Fatal(err)
+	}
+	h.bin = installed
+	return installed
+}
+
 // sameFile fails the test unless the file at p holds want.
 func sameFile(t *testing.T, p string, want []byte) {
 	t.Helper()
