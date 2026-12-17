@@ -58,6 +58,11 @@ type Manager struct {
 	cmds    chan func(*actorState)
 	proxy   chan proxyReq
 	stopped chan struct{} // closed when Run returns
+	// drain holds the done channels of the workers Run left finishing
+	// their queued jobs when it returned. It is written before stopped
+	// closes and read only after, so tests can wait for every write a
+	// sync makes before they remove its directories.
+	drain []<-chan struct{}
 }
 
 // ErrStopped is returned by calls made after the manager stopped.
@@ -135,6 +140,10 @@ func (m *Manager) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			for _, w := range st.workers {
 				close(w.jobs)
+				m.drain = append(m.drain, w.done)
+			}
+			for _, w := range st.retiring {
+				m.drain = append(m.drain, w.done)
 			}
 			return nil
 		case fn := <-m.cmds:
