@@ -37,6 +37,8 @@ Most dev servers need the label: Vite (5173), Next.js or Rails (3000), Django (8
 
 URLs look like `http://<slug>.localhost:8780`. `*.localhost` resolves to loopback without any DNS setup. The slug comes from the worktree's directory name; when two worktrees share a name, the second becomes `<slug>-<hash>`, so they never collide ([ADR 0018](../blueprint/docs/adr/0018-preview-naming-and-lint-overrides.md)). Every preview also prints a form that always works, `curl -H 'Host: <host>' http://127.0.0.1:8780/`. `previews.domain: test` switches to `.test` names, which need a local resolver you configure yourself; `icaro doctor` warns when it isn't set up. TLS for a custom domain is not built yet.
 
+A session with a [computer](sessions.md#a-sessions-computer) opens its own preview at the same address from the computer's browser, and no other session's.
+
 ## Hot reload
 
 Code changes reach the dev server through the bind mount, and reloading is the app's job. Ícaro restarts a preview only when its configuration changes: the compose files, `.env`, `Dockerfile` or a known lockfile. It reads those files only if they are regular files of at most 64 MiB inside the worktree. A symlink that leads out of the worktree, a FIFO or a device is refused: the watcher leaves that worktree out, and `icaro preview add` fails with the file's name. Symlinks that stay inside the worktree are fine. On macOS, Docker Desktop does not deliver file events into containers reliably, so Ícaro sets `CHOKIDAR_USEPOLLING=true` and `WATCHPACK_POLLING=true` on the routed service. Configure polling in other watchers too, for example Vite's `server.watch.usePolling`.

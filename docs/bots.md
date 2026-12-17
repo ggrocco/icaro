@@ -100,12 +100,15 @@ The web UI's **Bots** page lists your bots, and above them your messages to any 
 - **Threads:** the main thread first, then the open task threads (**Show closed threads** adds the rest), and **New thread**, which opens one with your first message and an optional title.
 - **The conversation** of the chosen thread. Each of your messages shows how its delivery is going, with **Cancel** while it is queued or running and **Retry** once it failed, was interrupted or was cancelled. A message from another bot or a workflow is set apart and marked *untrusted input*. While a delivery is on its way, the page checks the thread every 1.5 seconds; bots have no live stream yet. **Close thread** closes a task thread.
 - **The inbox:** the bot's last 50 deliveries in every thread, newest first, with who sent each one, how it went and the same actions.
+- **The computer**, for a bot that has one: its state, profile and runtime, **Show the screen**, **Stop** and **Reset**, every thread's tabs, and the last 50 lines of its browser log, newest first, each linked to its thread. The page checks it every 4 seconds. See [A bot's computer](#a-bots-computer).
+
+**New bot** and **Edit** pick the bot's computer profile, or none. A bot's request for a person, from `browser_handoff`, shows as a card under the message that asked and in the computer panel; see [Handing over to a person](#handing-over-to-a-person).
 
 A paused bot keeps what you send queued until you resume it. An archived bot's page is read-only.
 
 ### Desktop notifications
 
-The [desktop app](desktop.md#notifications) notifies you when a message you sent to a bot fails or is interrupted, and clicking the notification opens its thread. Messages from other bots and workflows are left out: a delegated failure goes back to the bot that asked, and a `bot` step's failure fails its run, which notifies you as a run.
+The [desktop app](desktop.md#notifications) notifies you when a message you sent to a bot fails or is interrupted, and when a bot asks a person to take over its browser. Clicking the notification opens the thread. Messages from other bots and workflows are left out: a delegated failure goes back to the bot that asked, and a `bot` step's failure fails its run, which notifies you as a run.
 
 ## Bots working together
 
@@ -160,6 +163,103 @@ Two bots share nothing: neither can read the other's home or workspace, even und
 A bot answers in **turns**: one run of the agent CLI in the bot's container, continuing its thread's conversation by the CLI's own id ([Talk to a bot](#talk-to-a-bot)). The CLI runs unattended with all of its tools, in `/workspace`. The container is the sandbox, as for an [agent step](workflows.md#agent-steps). A bot runs at most `bots.max_threads` turns at once, each in its own conversation. A turn that runs longer than `bots.turn_timeout` is stopped. Cancelling a turn stops the CLI and every process it started. Each turn's events are written, with secrets redacted, to `~/.icaro/logs/bots/<id>/`.
 
 When the daemon restarts, it re-attaches to each running bot container and stops one it cannot use, keeping its home and workspace. A bot container that dies is stopped in the same way and starts again with the bot's next turn.
+
+## A bot's computer
+
+A bot can have its own **computer**: a desktop and browser in a container of its own, apart from its agent's container ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). The bot drives it with browser tools ([ADR 0054](../blueprint/docs/adr/0054-browser-tools.md)). Give a bot a computer by naming a computer profile:
+
+```yaml
+computers:
+  max_active: 2       # computers running at once
+  idle_timeout: 15m   # stop after this long unused; the browser profile stays
+  max_file_mb: 512    # the largest file a download or an upload may be
+  profiles:
+    web:
+      egress: ["*"]   # any public host; an empty list reaches no website
+      resolution: 1280x800
+      limits: {memory_mb: 3072}
+```
+
+```sh
+icaro bot create scout --profile claude --computer web
+icaro bot edit billing --computer web    # --computer "" removes it
+icaro bot computer show billing
+icaro bot computer stop billing          # the browser profile stays
+icaro bot computer reset billing --yes   # also wipes its cookies, storage and sign-ins
+icaro bot computer tabs billing          # every thread's tabs
+icaro bot computer log billing --limit 20   # the browser log's last lines; --thread ID for one thread
+```
+
+- **Network.** Each computer has its own internal network and egress proxy, and reaches nothing else: not its bot's agent container, other computers, previews, the daemon, loopback, the LAN or the cloud metadata address. The proxy allows the hosts in the profile's `egress` list on ports 443 and 80, or on the port an entry names. `*` allows any public host and is never implied. A LAN host needs its own `private:host[:port]` entry. A name that resolves to both public and blocked addresses is dialed only at its public ones.
+- **Runtime.** A profile's `runtime` is used as set. Unset, it is Kata Containers where `/dev/kvm` and `kata-runtime check` work, else gVisor (`runsc`) where Docker has it, else, on macOS, plain `runc` inside Docker Desktop's VM. On any other host a computer does not start until its profile names a runtime; `runtime: runc` accepts the weaker boundary of a plain container.
+- **Lifecycle.** A computer starts on first use and stops after `computers.idle_timeout` unused. At most `computers.max_active` run at once; a start over the cap waits up to a minute for one to stop, then fails. On its first start a computer pins the image `computers.image` resolves to, and keeps it until a reset. Pausing, archiving or deleting the bot, or changing its computer profile, stops its computer. After a daemon restart, a computer still running under its bot's current profile is kept; any other is stopped.
+- **Files.** The browser profile, with the sites the bot is signed in to, is kept in `~/.icaro/bots/<id>/browser`. Two bots share no cookies or sign-ins. The agent's container and the computer share no directory: the daemon copies each finished download into the bot's `/workspace/downloads`, and stages each upload from `/workspace` into `~/.icaro/bots/<id>/uploads`, which the computer can read but not change. Either copy takes regular files only, never through a link, and at most `computers.max_file_mb` (512 MiB unless set) each.
+
+The API is `GET /api/v1/bots/{name}/computer`, `/computer/tabs` and `/computer/log?limit=N&thread=ID` (`read` scope), and `POST /api/v1/bots/{name}/computer/stop` and `/computer/reset` (`write`). Listing the bots also returns the computer profiles they may name.
+
+### Browser tools
+
+A bot with a computer is served browser tools on its MCP server; a bot without one does not see them. The first call starts the computer.
+
+| Tool | Does |
+|---|---|
+| `browser_tabs` | Lists the tabs of this conversation: id, title, origin and state (`open`, `closed` or `fenced`). |
+| `browser_open {url}` | Opens a tab at an `http`, `https` or `about:blank` URL and waits for the page to settle. |
+| `browser_navigate {tab, url \| back \| forward \| reload}` | Moves a tab. A closed or fenced tab reopens at the URL given or its last one. |
+| `browser_snapshot {tab, image?}` | The page as text: one line per element, each with a reference such as `@3:0:51`, those in view first. With `image`, also a PNG of the viewport at most 1280 pixels wide. |
+| `browser_screenshot {tab, ref?}` | A PNG of the viewport, or of one element. |
+| `browser_wait {tab, text \| ref \| url, timeout?}` | Waits for text, an element or a URL: 10 seconds unless `timeout` says otherwise, at most 30. |
+| `browser_close {tab}` | Closes a tab. |
+| `browser_click {tab, ref, button?, count?}` | Clicks an element: left, right or middle, once, twice or three times. |
+| `browser_hover {tab, ref}` | Moves the pointer over an element, as for a menu that opens on hover. |
+| `browser_type {tab, ref, text, submit?}` | Replaces a field's text (empty text clears it); `submit` presses Enter after it. |
+| `browser_select {tab, ref, option}` | Picks an option of a list box by its value or its label. |
+| `browser_check {tab, ref, checked}` | Checks or unchecks a checkbox, radio button or switch; one already in that state is left alone. |
+| `browser_press {tab, key}` | Presses a key in the focused element: Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp, PageDown, or a chord such as `Control+A` or `Shift+Tab`. |
+| `browser_scroll {tab, ref?, direction?}` | Scrolls an element into view, or the page or an element by most of the viewport. |
+| `browser_dialog {tab, accept \| dismiss, text?}` | Answers the alert, confirm or prompt open on a tab. |
+| `browser_steps {tab, steps}` | Runs up to 20 of the acting tools and `browser_wait` on one tab, in order, and returns each step's outcome and one snapshot. |
+| `browser_upload {tab, ref?, paths}` | Gives up to 10 files from `/workspace` to a file input, or, with no `ref`, to the file chooser a click opened. |
+| `browser_downloads` | Lists this conversation's downloads, newest first: name, state, size, and once saved, the path in `/workspace/downloads`. |
+| `browser_handoff {tab, message}` | Asks a person to take over: brings the tab to the front and leaves a request with `message` (at most 500 characters, redacted). The bot then ends its turn. |
+
+What they return:
+
+- **Threads.** Each conversation (thread) sees and drives only its own tabs, and a page a tab opens joins that tab's thread.
+- **References.** A reference is `revision:frame:node`. The revision moves when a tab loads a new document, so a reference from an older page fails as stale rather than reaching another element; a move within the page keeps it.
+- **Snapshots.** At most 200 elements and 20,000 characters. A snapshot that repeats the last one is `(page unchanged)`. Password, one-time-code and card fields show no value. `challenge: needs-person` marks a CAPTCHA or similar, which the bot must not try to solve.
+- **Untrusted.** Everything a page says reaches the agent inside the untrusted-data envelope, with the daemon's secret values and secret-looking URL parameters (`token`, `code`, `sig` and the like) redacted.
+- **Fencing.** If the browser exits or contact with the computer is lost while an action is in flight, the action is reported as `uncertain` and its tab is **fenced**. A fenced tab takes no action until it is navigated, so nothing is repeated by accident.
+- **Acting.** An action finds its element by reference, scrolls it into view, and needs it shown and enabled. A click, hover or check also needs the element on top at its centre: one under an overlay, a cookie banner or another frame fails as `covered` and is never clicked. The action then waits for the page to settle and reports its URL, whether a new page loaded, and any dialog it opened. While a dialog is open, the page does nothing else, so every action but `browser_dialog` is refused.
+- **Typing.** `browser_type` refuses password, one-time-code and payment card fields: secrets reach a page only through a person, or `sign_in` once the vault serves it. `browser_press` takes letters and digits only in a chord with Control, Alt or Meta, and refuses paste.
+- **Downloads.** An action that starts a download names it in `downloads_started`. The browser saves it under an id, never a name the page chose. Once it is complete, the daemon copies it to `/workspace/downloads` under the page's name, made safe and with secrets redacted, as `name (2).ext` when that is taken, and `browser_downloads` shows the path. A download over `computers.max_file_mb` is cancelled and listed as failed.
+- **Uploads.** No file chooser opens on the computer's screen. A click that opens one reports `file_chooser`, as does the snapshot, and `browser_upload` without a `ref` answers it. A file input can also take files by its reference, even when the page hides it. More than one file needs an input that takes several. The page receives each file under its own name. The files of the last 8 uploads stay staged, since a page reads a file when its form is sent; a computer's start clears them.
+- **Steps.** `browser_steps` stops at the first step that fails, and the steps after it do not run. Its references come from the snapshot taken before the call, so after a step loads a new page, later references fail as stale; a `wait` step can wait for the new page first. Each step is checked, refused and logged as the tool it names.
+- **Holds.** While a person has control of the computer, every browser tool is refused with `person_has_control`.
+- **Time.** A call ends after 60 seconds, a wait after its timeout plus 10.
+
+Each call is one line in `~/.icaro/bots/<id>/browser.log`: the time, the delivery, the thread, the tool, the tab, the origin, the element acted on (its role and name) and the outcome, redacted as it is written; a step of `browser_steps` is a line of its own. Text typed is logged, cut at 200 characters, only once the field was found not to be secret; an upload logs the files it gave. Screenshots and snapshot images are not logged, only that one was taken. The bot's page shows the last 50 lines, and `icaro bot computer log` up to 500, oldest first, by thread with `--thread`.
+
+### Handing over to a person
+
+A CAPTCHA, a second factor or a choice only you can make stops a bot. It calls `browser_handoff`, says what it needs, and ends its turn. The delivery then **waits**, like an approval: nobody is answered and a workflow's `bot` step stays parked, with no time limit but the step's own.
+
+The request shows on the bot's page in the web UI, under the message that asked and in the computer panel, with the bot's message; the [desktop app](desktop.md#notifications) notifies you of it. **Show the screen** opens the computer's screen, view-only. **Take control** there passes your keyboard and mouse on, and the bot's tools are refused while you hold it. Then:
+
+- **Return** it with **Hand back**. The delivery is queued again, and the bot's next turn starts from a fixed message saying that you handed control back and that it should take a fresh snapshot. The references it held before are stale, since you may have changed the page.
+- **Cancel** it with **Cancel request**. The delivery is cancelled with the reason `a person cancelled the handoff`, and whoever asked the bot is answered with that.
+
+```sh
+icaro bot computer takeover billing        # the request, or who has control
+icaro bot computer return billing          # hand it back without driving
+icaro bot computer cancel billing --yes    # cancel the delivery that asked
+```
+
+You can also take control when the bot did not ask, to look at a page with it or set something up: its browser tools wait until you hand the computer back or **End takeover**.
+
+Only one window holds control at a time, and only one person: another person who asks is refused. Closing or losing the window, or `computers.handoff_timeout` (30 minutes by default) without input, ends your control without deciding, and the bot's request waits again. A daemon restart does the same. Cancelling the delivery another way (`icaro bot cancel`, the asking bot's `interrupt`, closing the thread, archiving the bot) ends the request; a workflow step's deadline ends it as `expired`. Each start and end of control is in the vault's audit trail as `desktop_control` and `desktop_control_end`.
+
+The API is `GET /api/v1/bots/{name}/computer/takeover` (`read` scope) and, with `write` scope, `GET /api/v1/bots/{name}/computer/desktop?viewer=ID` (the viewer's WebSocket; opening it starts the computer), `POST /api/v1/bots/{name}/computer/takeover` with `{"viewer": ID}` to take control from that window, and `POST .../takeover/return` and `.../takeover/cancel`. `ID` is 16 to 64 letters, digits, `-` or `_`, drawn at random for each window.
 
 ## Logins
 

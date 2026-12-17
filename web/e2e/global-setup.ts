@@ -31,9 +31,15 @@ export default async function globalSetup() {
       "    agent: claude",
       "    image: icaro-e2e-fake-agent:dev",
       "    egress: []",
-      // Bots (ADR 0051) may run under the same profile.
+      // Bots (ADR 0051) may run under the same profile, and may have a
+      // computer (ADR 0053); the tests never start one.
       "bots:",
       "  profiles: [assistant-e2e]",
+      "computers:",
+      "  profiles:",
+      "    web:",
+      "      egress: []",
+      "      runtime: runc",
       "",
     ].join("\n"),
   );

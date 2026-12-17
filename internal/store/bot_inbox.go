@@ -82,10 +82,13 @@ type BotDelivery struct {
 	ParentDeliveryID string
 	RootDeliveryID   string
 	Depth            int
-	CreatedAt        time.Time
-	ClaimedAt        *time.Time
-	StartedAt        *time.Time
-	FinishedAt       *time.Time
+	// ResumeMessageID is the resume message a person's hand-back queued
+	// it with (ADR 0056); its turn reads that message instead.
+	ResumeMessageID string
+	CreatedAt       time.Time
+	ClaimedAt       *time.Time
+	StartedAt       *time.Time
+	FinishedAt      *time.Time
 }
 
 // DeliveryActive reports whether a delivery holds its thread: claimed for
@@ -97,7 +100,10 @@ func DeliveryActive(status string) bool {
 const (
 	botThreadCols   = `id, bot_id, kind, title, thread_key, opened_by_kind, opened_by_ref, conversation_id, status, created_at, last_activity_at`
 	botMessageCols  = `id, bot_id, thread_id, role, body, attachments_json, reply_to, origin_kind, origin_ref, actor, created_at`
-	botDeliveryCols = `id, message_id, bot_id, thread_id, status, error, reply_message_id, turn_id, parent_delivery_id, root_delivery_id, depth, created_at, claimed_at, started_at, finished_at`
+	botDeliveryCols = `id, message_id, bot_id, thread_id, status, error, reply_message_id, turn_id, parent_delivery_id, root_delivery_id, depth, created_at, claimed_at, started_at, finished_at, resume_message_id`
+	// promptMessage is the message a delivery's turn reads: its resume
+	// message once a person handed it back, else the one it delivers.
+	promptMessage = `CASE WHEN d.resume_message_id <> '' THEN d.resume_message_id ELSE d.message_id END`
 )
 
 // scanRows scans every row of a query with scan, closing the rows.
@@ -418,7 +424,8 @@ type BotClaimLimits struct {
 
 // BotTurnClaim is a turn claimed for a thread: its deliveries, oldest
 // first, with their messages, now starting under one turn id (the first
-// delivery's id).
+// delivery's id). A delivery a person handed back brings its resume
+// message instead of the one it first delivered.
 type BotTurnClaim struct {
 	TurnID     string
 	Thread     *BotThread
@@ -448,7 +455,7 @@ func (s *Store) ClaimBotTurn(ctx context.Context, botID string, lim BotClaimLimi
 		var t BotThread
 		var created, active, originKind, originRef string
 		switch err := tx.QueryRowContext(ctx, s.rebind(`SELECT `+prefixed("t", botThreadCols)+`, m.origin_kind, m.origin_ref
-			FROM bot_deliveries d JOIN bot_messages m ON m.id = d.message_id JOIN bot_threads t ON t.id = d.thread_id JOIN bots b ON b.id = d.bot_id
+			FROM bot_deliveries d JOIN bot_messages m ON m.id = `+promptMessage+` JOIN bot_threads t ON t.id = d.thread_id JOIN bots b ON b.id = d.bot_id
 			WHERE d.bot_id = ? AND d.status = ? AND t.status = ? AND b.status = ?
 			  AND NOT EXISTS (SELECT 1 FROM bot_deliveries r WHERE r.thread_id = d.thread_id AND r.status IN (?, ?))
 			ORDER BY d.created_at, d.id LIMIT 1`), botID, DeliveryQueued, BotThreadOpen, BotActive, DeliveryStarting, DeliveryRunning).Scan(
@@ -475,7 +482,7 @@ func (s *Store) ClaimBotTurn(ctx context.Context, botID string, lim BotClaimLimi
 // changed since the claim read it.
 func (s *Store) claimMerge(ctx context.Context, tx *sql.Tx, threadID, originKind, originRef string, lim BotClaimLimits) (*BotTurnClaim, error) {
 	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT `+prefixed("d", botDeliveryCols)+`, `+prefixed("m", botMessageCols)+`
-		FROM bot_deliveries d JOIN bot_messages m ON m.id = d.message_id
+		FROM bot_deliveries d JOIN bot_messages m ON m.id = `+promptMessage+`
 		WHERE d.thread_id = ? AND d.status = ? AND m.origin_kind = ? AND m.origin_ref = ?
 		ORDER BY d.created_at, d.id LIMIT ?`), threadID, DeliveryQueued, originKind, originRef, max(lim.MaxMerge, 1))
 	pairs, err := scanRows(rows, err, scanDeliveryMessage)
@@ -483,12 +490,18 @@ func (s *Store) claimMerge(ctx context.Context, tx *sql.Tx, threadID, originKind
 		return nil, err
 	}
 	claim := &BotTurnClaim{}
-	size := 0
+	size, seen := 0, map[string]bool{}
 	for _, p := range pairs {
+		if seen[p.m.ID] {
+			// Deliveries resumed together share their resume message.
+			claim.Deliveries = append(claim.Deliveries, p.d)
+			continue
+		}
 		if len(claim.Deliveries) > 0 && lim.MaxBytes > 0 && size+len(p.m.Body) > lim.MaxBytes {
 			break
 		}
 		size += len(p.m.Body)
+		seen[p.m.ID] = true
 		claim.Deliveries = append(claim.Deliveries, p.d)
 		claim.Messages = append(claim.Messages, p.m)
 	}
@@ -544,14 +557,23 @@ type BotTurnEnd struct {
 // FinishBotTurn records how a turn ended, in one transaction: the reply,
 // the deliveries still starting or running, the thread's conversation and
 // activity, and an answer to each caller of a delegated delivery among
-// them. It returns ErrConflict, storing nothing, when no delivery of the
-// turn was still active.
+// them. A turn that ended with a handoff open (ADR 0056) parks its
+// deliveries as waiting instead, answering nobody; one handed back before
+// it ended is queued again at once with the resume message, and one whose
+// handoff a person cancelled is cancelled. It returns ErrConflict, storing
+// nothing, when no delivery of the turn was still active.
 func (s *Store) FinishBotTurn(ctx context.Context, e BotTurnEnd) error {
 	now := Now()
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		ended, err := s.ending(ctx, tx, `d.turn_id = ? AND d.status IN (?, ?)`, e.TurnID, DeliveryStarting, DeliveryRunning)
-		if err != nil {
-			return err
+		var handoff *TakeoverRow
+		if e.Status == DeliveryCompleted || e.Status == DeliveryFailed {
+			var err error
+			if handoff, err = s.turnHandoff(ctx, tx, e.TurnID); err != nil {
+				return err
+			}
+			if handoff != nil && handoff.Status == TakeoverEnded && handoff.Outcome != TakeoverReturned {
+				e.Status, e.Error, handoff = DeliveryCancelled, handoffEnded(handoff.Outcome), nil
+			}
 		}
 		replyID, answer := "", botAnswer{status: e.Status, err: e.Error}
 		if e.Reply != nil {
@@ -561,6 +583,23 @@ func (s *Store) FinishBotTurn(ctx context.Context, e BotTurnEnd) error {
 			}
 			replyID, answer.reply = e.Reply.ID, e.Reply.Body
 		}
+		if handoff != nil {
+			if err := s.parkTurn(ctx, tx, e.TurnID, replyID); err != nil {
+				return err
+			}
+			if err := s.turnThread(ctx, tx, e, now); err != nil {
+				return err
+			}
+			if handoff.Status == TakeoverEnded { // handed back while the turn ran
+				_, err := s.resumeTurn(ctx, tx, e.TurnID, handoff.Actor, now)
+				return err
+			}
+			return nil
+		}
+		ended, err := s.ending(ctx, tx, `d.turn_id = ? AND d.status IN (?, ?)`, e.TurnID, DeliveryStarting, DeliveryRunning)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, reply_message_id = ?, finished_at = ?
 			WHERE turn_id = ? AND status IN (?, ?)`), e.Status, e.Error, replyID, ts(now), e.TurnID, DeliveryStarting, DeliveryRunning)
 		if err := wrote(res, err); err != nil {
@@ -569,16 +608,26 @@ func (s *Store) FinishBotTurn(ctx context.Context, e BotTurnEnd) error {
 			}
 			return err
 		}
-		q, args := `UPDATE bot_threads SET last_activity_at = ?`, []any{ts(now)}
-		if e.ConversationID != "" {
-			q += `, conversation_id = ?`
-			args = append(args, e.ConversationID)
-		}
-		if _, err := tx.ExecContext(ctx, s.rebind(q+` WHERE id = ?`), append(args, e.ThreadID)...); err != nil {
+		if err := s.turnThread(ctx, tx, e, now); err != nil {
 			return err
 		}
-		return s.answerCallers(ctx, tx, ended, answer, now)
+		if err := s.answerCallers(ctx, tx, ended, answer, now); err != nil {
+			return err
+		}
+		return s.endHandoffs(ctx, tx, TakeoverCancelled, now)
 	})
+}
+
+// turnThread records a turn's end on its thread: the activity, and the
+// CLI conversation when the turn named one.
+func (s *Store) turnThread(ctx context.Context, tx *sql.Tx, e BotTurnEnd, now time.Time) error {
+	q, args := `UPDATE bot_threads SET last_activity_at = ?`, []any{ts(now)}
+	if e.ConversationID != "" {
+		q += `, conversation_id = ?`
+		args = append(args, e.ConversationID)
+	}
+	_, err := tx.ExecContext(ctx, s.rebind(q+` WHERE id = ?`), append(args, e.ThreadID)...)
+	return err
 }
 
 // LastBotTurnEnding returns the last delivery of a thread that a turn
@@ -637,14 +686,17 @@ func (s *Store) InterruptBotDeliveries(ctx context.Context, reason string) (int,
 		if n, err = res.RowsAffected(); err != nil {
 			return err
 		}
-		return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryInterrupted, err: reason}, now)
+		if err := s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryInterrupted, err: reason}, now); err != nil {
+			return err
+		}
+		return s.endHandoffs(ctx, tx, TakeoverCancelled, now)
 	})
 	return int(n), err
 }
 
 // CloseBotThread closes an open task thread and cancels its queued
-// deliveries, answering the callers of delegated ones, in one
-// transaction. The main thread never closes: closing
+// deliveries and those waiting for a person, answering the callers of
+// delegated ones and ending their handoffs, in one transaction. The main thread never closes: closing
 // it, or a closed thread, is ErrConflict.
 func (s *Store) CloseBotThread(ctx context.Context, id, reason string) error {
 	now := Now()
@@ -660,15 +712,18 @@ func (s *Store) CloseBotThread(ctx context.Context, id, reason string) error {
 			}
 			return err
 		}
-		ended, err := s.ending(ctx, tx, `d.thread_id = ? AND d.status = ?`, id, DeliveryQueued)
+		ended, err := s.ending(ctx, tx, `d.thread_id = ? AND d.status IN (?, ?)`, id, DeliveryQueued, DeliveryWaiting)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE thread_id = ? AND status = ?`),
-			DeliveryCancelled, reason, ts(now), id, DeliveryQueued); err != nil {
+		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE bot_deliveries SET status = ?, error = ?, finished_at = ? WHERE thread_id = ? AND status IN (?, ?)`),
+			DeliveryCancelled, reason, ts(now), id, DeliveryQueued, DeliveryWaiting); err != nil {
 			return err
 		}
-		return s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now)
+		if err := s.answerCallers(ctx, tx, ended, botAnswer{status: DeliveryCancelled, err: reason}, now); err != nil {
+			return err
+		}
+		return s.endHandoffs(ctx, tx, TakeoverCancelled, now)
 	})
 }
 
@@ -730,7 +785,7 @@ type deliveryTimes struct {
 
 func botDeliveryDest(d *BotDelivery, t *deliveryTimes) []any {
 	return []any{&d.ID, &d.MessageID, &d.BotID, &d.ThreadID, &d.Status, &d.Error, &d.ReplyMessageID, &d.TurnID,
-		&d.ParentDeliveryID, &d.RootDeliveryID, &d.Depth, &t.created, &t.claimed, &t.started, &t.finished}
+		&d.ParentDeliveryID, &d.RootDeliveryID, &d.Depth, &t.created, &t.claimed, &t.started, &t.finished, &d.ResumeMessageID}
 }
 
 func (t *deliveryTimes) fill(d *BotDelivery) {

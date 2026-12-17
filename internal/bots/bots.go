@@ -52,16 +52,19 @@ var nameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 // Bot is a bot as the API serves it.
 type Bot struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	DisplayName  string    `json:"display_name,omitempty"`
-	Description  string    `json:"description,omitempty"`
-	Profile      string    `json:"profile"`
-	Instructions string    `json:"instructions,omitempty"`
-	Status       string    `json:"status"`
-	CreatedBy    string    `json:"created_by,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	DisplayName  string `json:"display_name,omitempty"`
+	Description  string `json:"description,omitempty"`
+	Profile      string `json:"profile"`
+	Instructions string `json:"instructions,omitempty"`
+	// Computer is the computer profile of the bot's computer (ADR 0053);
+	// empty for a bot without one.
+	Computer  string    `json:"computer,omitempty"`
+	Status    string    `json:"status"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // CreateRequest creates a bot.
@@ -71,6 +74,7 @@ type CreateRequest struct {
 	Description  string `json:"description,omitempty"`
 	Profile      string `json:"profile"`
 	Instructions string `json:"instructions,omitempty"`
+	Computer     string `json:"computer,omitempty"`
 }
 
 // UpdateRequest changes a bot's editable fields; a nil field is left as it
@@ -80,6 +84,8 @@ type UpdateRequest struct {
 	Description  *string `json:"description,omitempty"`
 	Profile      *string `json:"profile,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
+	// Computer names a computer profile; "" removes the bot's computer.
+	Computer *string `json:"computer,omitempty"`
 }
 
 // Store is what the manager needs of the store.
@@ -104,6 +110,16 @@ type Sessions interface {
 	ResetBotLogin(ctx context.Context, botID string) ([]string, error)
 }
 
+// Computers is what the manager needs of computers (ADR 0053): a bot's
+// computer stops when the bot pauses, archives, is removed or moves to
+// another computer profile, and a person can wipe its browser profile.
+type Computers interface {
+	// StopBot stops a bot's computer; its browser profile stays.
+	StopBot(ctx context.Context, botID string) error
+	// ResetBot stops a bot's computer and wipes its browser profile.
+	ResetBot(ctx context.Context, botID string) error
+}
+
 // InboxHooks is what the manager tells the inbox: a resumed bot claims
 // again, and a bot that is archived, moved to another profile or deleted
 // stops its running turns first.
@@ -116,10 +132,13 @@ type InboxHooks interface {
 
 // Manager applies the rules for bots.
 type Manager struct {
-	st       Store
-	profiles []string
-	sessions Sessions
-	inbox    InboxHooks
+	st        Store
+	profiles  []string
+	sessions  Sessions
+	inbox     InboxHooks
+	computers Computers
+	// computerProfiles are the profiles in computers.profiles.
+	computerProfiles []string
 }
 
 // New returns a manager over st. profiles are the profiles bots may run
@@ -135,6 +154,16 @@ func (m *Manager) SetSessions(s Sessions) { m.sessions = s }
 // SetInbox attaches the inbox.
 func (m *Manager) SetInbox(i InboxHooks) { m.inbox = i }
 
+// SetComputers attaches computers and the computer profiles a bot may
+// name (computers.profiles). Without them, no bot can have a computer.
+func (m *Manager) SetComputers(c Computers, profiles []string) {
+	m.computers, m.computerProfiles = c, slices.Clone(profiles)
+	slices.Sort(m.computerProfiles)
+}
+
+// ComputerProfiles returns the computer profiles a bot may name.
+func (m *Manager) ComputerProfiles() []string { return slices.Clone(m.computerProfiles) }
+
 // Profiles returns the profiles bots may run under.
 func (m *Manager) Profiles() []string { return slices.Clone(m.profiles) }
 
@@ -144,7 +173,7 @@ func (m *Manager) Create(ctx context.Context, actor string, req CreateRequest) (
 		return nil, fmt.Errorf("%w: name %q must be lowercase letters, digits and hyphens, start with a letter, and be at most 63 characters", ErrInvalid, req.Name)
 	}
 	row := &store.BotRow{Name: req.Name, DisplayName: strings.TrimSpace(req.DisplayName), Description: strings.TrimSpace(req.Description),
-		Profile: req.Profile, Instructions: req.Instructions, Status: StatusActive, CreatedBy: actor}
+		Profile: req.Profile, Instructions: req.Instructions, Computer: req.Computer, Status: StatusActive, CreatedBy: actor}
 	if err := m.check(row); err != nil {
 		return nil, err
 	}
@@ -201,6 +230,10 @@ func (m *Manager) Update(ctx context.Context, ref string, req UpdateRequest) (*B
 	if req.Instructions != nil {
 		row.Instructions = *req.Instructions
 	}
+	newComputer := req.Computer != nil && *req.Computer != row.Computer
+	if req.Computer != nil {
+		row.Computer = *req.Computer
+	}
 	if err := m.check(row); err != nil {
 		return nil, err
 	}
@@ -215,13 +248,26 @@ func (m *Manager) Update(ctx context.Context, ref string, req UpdateRequest) (*B
 			return nil, err
 		}
 	}
+	// So is a new computer profile: its egress and runtime apply now.
+	if newComputer {
+		if err := m.stopComputer(ctx, row); err != nil {
+			return nil, err
+		}
+	}
 	return toBot(row), nil
 }
 
 // Pause stops a bot claiming work; it keeps its queue. Pausing a paused
 // bot is a no-op.
 func (m *Manager) Pause(ctx context.Context, ref string) (*Bot, error) {
-	return m.move(ctx, ref, StatusPaused, StatusActive)
+	b, err := m.move(ctx, ref, StatusPaused, StatusActive)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.stopComputer(ctx, &store.BotRow{ID: b.ID, Name: b.Name}); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // Resume lets a paused bot claim work again. Resuming an active bot is a
@@ -244,7 +290,11 @@ func (m *Manager) Archive(ctx context.Context, ref string) (*Bot, error) {
 	}
 	m.stopTurns(b.ID, "the bot was archived")
 	m.wake(ctx) // its queue was cancelled, and the bots that asked answered
-	if err := m.stop(ctx, &store.BotRow{ID: b.ID, Name: b.Name}); err != nil {
+	row := &store.BotRow{ID: b.ID, Name: b.Name}
+	if err := m.stop(ctx, row); err != nil {
+		return nil, err
+	}
+	if err := m.stopComputer(ctx, row); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -259,6 +309,10 @@ func (m *Manager) Remove(ctx context.Context, ref string) error {
 		return err
 	}
 	m.stopTurns(row.ID, "the bot was deleted")
+	// The computer stops before its directories go with the bot's.
+	if err := m.stopComputer(ctx, row); err != nil {
+		return err
+	}
 	if m.sessions != nil {
 		if err := m.sessions.RemoveBot(ctx, row.ID); err != nil {
 			return fmt.Errorf("bot %q: remove its files: %w", row.Name, err)
@@ -300,6 +354,39 @@ func (m *Manager) ResetLogin(ctx context.Context, ref string) (*LoginReset, erro
 	}
 	out.Changed = append(out.Changed, changed...)
 	return out, nil
+}
+
+// ResetComputer stops a bot's computer and wipes its browser profile:
+// cookies, storage and signed-in sessions (ADR 0053). Its downloads stay.
+// An archived bot is read-only.
+func (m *Manager) ResetComputer(ctx context.Context, ref string) error {
+	row, err := m.get(ctx, ref)
+	if err != nil {
+		return err
+	}
+	switch {
+	case row.Status == StatusArchived:
+		return fmt.Errorf("%w: bot %q is archived and read-only", ErrConflict, row.Name)
+	case row.Computer == "":
+		return fmt.Errorf("%w: bot %q has no computer", ErrInvalid, row.Name)
+	case m.computers == nil:
+		return nil
+	}
+	if err := m.computers.ResetBot(ctx, row.ID); err != nil {
+		return fmt.Errorf("bot %q: reset its computer: %w", row.Name, err)
+	}
+	return nil
+}
+
+// stopComputer stops a bot's computer, if computers are attached.
+func (m *Manager) stopComputer(ctx context.Context, row *store.BotRow) error {
+	if m.computers == nil {
+		return nil
+	}
+	if err := m.computers.StopBot(ctx, row.ID); err != nil {
+		return fmt.Errorf("bot %q: stop its computer: %w", row.Name, err)
+	}
+	return nil
 }
 
 // stopTurns stops a bot's running turns, if the inbox is attached.
@@ -376,6 +463,11 @@ func (m *Manager) check(b *store.BotRow) error {
 		return fmt.Errorf("%w: bots are off; list the profiles bots may run under in bots.profiles", ErrInvalid)
 	case !slices.Contains(m.profiles, b.Profile):
 		return fmt.Errorf("%w: profile %q is not in bots.profiles (%s)", ErrInvalid, b.Profile, strings.Join(m.profiles, ", "))
+	case b.Computer != "" && !slices.Contains(m.computerProfiles, b.Computer):
+		if len(m.computerProfiles) == 0 {
+			return fmt.Errorf("%w: computer profile %q: no computer profiles are configured (computers.profiles)", ErrInvalid, b.Computer)
+		}
+		return fmt.Errorf("%w: computer profile %q is not in computers.profiles (%s)", ErrInvalid, b.Computer, strings.Join(m.computerProfiles, ", "))
 	case utf8.RuneCountInString(b.DisplayName) > MaxDisplayName || !printable(b.DisplayName):
 		return fmt.Errorf("%w: the display name must be one line of at most %d characters", ErrInvalid, MaxDisplayName)
 	case utf8.RuneCountInString(b.Description) > MaxDescription || !printable(b.Description):
@@ -401,5 +493,5 @@ func printable(s string) bool {
 
 func toBot(r *store.BotRow) *Bot {
 	return &Bot{ID: r.ID, Name: r.Name, DisplayName: r.DisplayName, Description: r.Description, Profile: r.Profile,
-		Instructions: r.Instructions, Status: r.Status, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Instructions: r.Instructions, Computer: r.Computer, Status: r.Status, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }

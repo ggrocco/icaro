@@ -229,6 +229,7 @@ func (m *Manager) FinishAgentStep(ctx context.Context, sessionID string) error {
 	if stop := m.mcp.take(row.ID); stop != nil {
 		stop()
 	}
+	m.computerEnded(ctx, row, true)
 	if err := m.o.Homes.Release(ctx, row.Profile, row.ID); err != nil {
 		return err
 	}
