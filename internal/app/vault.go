@@ -34,9 +34,10 @@ func init() {
 		}
 		api.RegisterVault(a.API, vaultsvc.New(a.Vault))
 		if a.Sessions != nil {
-			// The desktop viewer's opens land in the vault's audit trail.
-			a.Desktop = desktopsvc.New(a.Sessions, a.Vault)
-			api.RegisterDesktop(a.API, a.Desktop)
+			// The desktop viewer's opens, and who took control, land in
+			// the vault's audit trail.
+			a.Desktops = desktopsvc.New(a.Sessions, a.Vault)
+			api.RegisterDesktop(a.API, a.Desktops)
 		}
 		a.AddCheck(VaultCheck(a.Vault))
 		a.Add(&vaultPruner{v: a.Vault, retention: a.Cfg.Vault.AuditRetention, log: a.Log.With("component", "vault")})

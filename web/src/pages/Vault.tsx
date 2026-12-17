@@ -76,7 +76,7 @@ export function Vault() {
   );
 }
 
-const actions = ["", "get", "denied", "list", "set", "delete", "grant", "revoke", "desktop_open", "desktop_close"];
+const actions = ["", "get", "denied", "list", "set", "delete", "grant", "revoke", "desktop_open", "desktop_close", "desktop_control", "desktop_control_end"];
 
 function Audit() {
   const [q, setQ] = useState<VaultAuditQuery>({});

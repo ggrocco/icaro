@@ -1,6 +1,6 @@
 # ADR 0056 — Computer takeover: watching and driving a bot's computer, with control enforced by the daemon
 
-**Status:** Proposed.
+**Status:** Accepted. The open questions are settled below. Spike S15 needs a KVM host and Docker Desktop for macOS, so [Phase 23](../phases/23-computers.md) is built and tested on runc, and on runsc in the `gvisor` CI job; S15 must pass before computers are released, and the Kata default waits on spike S14.
 - **Amends [ADR 0050](0050-session-desktop.md).** It reuses the session desktop's viewer and relay for computers, and moves "view-only" from the browser client to the daemon for every desktop.
 - Companion to [ADR 0053](0053-computers.md), [ADR 0054](0054-browser-tools.md) and [ADR 0055](0055-vault-sign-in.md).
 
@@ -54,11 +54,13 @@ This applies to **session desktops too**: ADR 0050's **Take control** becomes a 
 ### Takeover is a lease
 
 Only one person, or the agent, controls a computer at a time. A takeover is a lease in `computer_takeovers`, with these columns:
-- `id`, `bot_id`;
-- `requested_by`: the bot (with its delivery) or the person;
+- `id`, `computer_id` (the lease is the computer's, so a session desktop's works the same way);
+- `requested_by`: the bot, or the person who took control unasked;
+- `delivery_id` and `tab`: the delivery whose `browser_handoff` asked, and the tab it brought to the front;
 - `message`;
 - `actor`;
-- `started_at`, `ended_at`;
+- `status`: `requested` (waiting for a person), `active` or `ended`; at most one is open per computer;
+- `created_at`, `started_at`, `ended_at`;
 - `outcome`: `returned`, `cancelled` or `expired`.
 
 **Taking the lease.** The lease is taken with a compare-and-set, and is bound to the viewer connection that took it. While it is active:
@@ -133,7 +135,14 @@ No takeover can start during an entry, and no entry can start during a takeover.
 - **The README and screenshots change** when this ships.
 - **Implementation is [Phase 23](../phases/23-computers.md)**; the save-login offer comes with [Phase 24](../phases/24-vault-sign-in.md).
 
-## Open questions
+## Settled questions
 
-1. Should watching a bot's computer need only `read`, with taking control needing `write`?
-2. Should a bot-requested takeover that nobody answers fail its delivery after `computers.handoff_timeout`, or wait indefinitely like an approval with no deadline?
+1. **Watching needs `write`, as taking control does.** A computer's screen can show anything its bot is signed in to, which is more than a `read` token sees anywhere else. Every viewer open stays audited.
+2. **An unanswered handoff waits, like an approval.** A takeover request has no timeout of its own. It ends when a person takes it, when a person cancels it, or at its delivery's own deadline (a workflow `bot` step's timeout). While it waits, the computer may idle-stop; opening the viewer starts it again. `computers.handoff_timeout` applies only to an active lease with no input.
+3. **A lease is bound to a viewer connection by an id the client draws.** The viewer's WebSocket URL carries `?viewer=ID`, 16 to 64 random URL-safe characters, new for each connection. A take names that id and must come from the person who opened it. The relay's filter asks that connection, for each key and pointer event, whether it holds the lease now; a connection opened without an id stays view-only. The same person taking control from a second window moves the lease to it.
+4. **A lease lost without a person deciding files the bot's request again.** A viewer that disconnects, a lease that expires without input, and a daemon restart (every lease active at start is released) end the lease as `cancelled` or `expired`, and the bot's request waits again with the same delivery, tab and message. Only an explicit Cancel, or the delivery's own end, ends the request. So an unanswered handoff waits like an approval, as settled question 2 says.
+5. **A resumed delivery is the waiting one, queued again.** See ADR 0052's amendment "waiting and resuming as built": the resume text is a message in the thread, and the delivery keeps its id, step and callers.
+6. **A step's deadline expires the request.** Cancelling a waiting delivery from its workflow step (a timeout, or the run's cancel) ends its takeover as `expired`; a person's cancel ends it as `cancelled`.
+7. **A session desktop's lease lives in the daemon's memory** until session desktops move onto computers: no bot waits on one, so it has no request and no row. Its start and end are audited like a computer's, and its Cancel is a return.
+8. **The filter allows drawing encodings only.** `SetEncodings` is rewritten to keep the encodings that draw the screen (raw, copy-rect, RRE, hextile, the tight, ZRLE and JPEG families) and the pseudo-encodings for the cursor, desktop size and name, quality and compression. Any other pseudo-encoding, such as continuous updates, fences, extended desktop size or QEMU key events, is dropped, so the server never offers the client messages that would need them. The client's shared flag is forced on, so one viewer never disconnects another.
+9. **Ending a lease makes the agent look again.** Every end of a lease a person held bumps the revision of every tab of that computer, so the agent's references from before fail as stale.

@@ -62,18 +62,6 @@ type AgentSpec struct {
 	Limits  sandbox.Limits
 	Runtime string
 	Egress  Attachment
-	// Desktop runs the image's desktop launcher instead of KeepAlive
-	// (ADR 0050); nil for a terminal-only session.
-	Desktop *Desktop
-}
-
-// DesktopCommand is the browser image's launcher (images/agent-browser).
-var DesktopCommand = []string{"icaro-desktop"}
-
-// Desktop is a session's virtual display.
-type Desktop struct {
-	Resolution string // WIDTHxHEIGHT
-	ShmBytes   int64  // size of /dev/shm
 }
 
 // Build returns the container spec and its network.
@@ -129,13 +117,6 @@ func (a AgentSpec) Build() (docker.Spec, docker.NetSpec) {
 	env := append([]string{"HOME=" + HomePath, "TERM=xterm-256color", "LANG=C.UTF-8"}, a.Egress.Env...)
 	if IsMicroVM(a.Runtime) {
 		env = append(env, "ICARO_MICROVM=1")
-	}
-	if d := a.Desktop; d != nil {
-		if len(a.Command) == 0 {
-			cmd = DesktopCommand
-		}
-		hc.ShmSize = d.ShmBytes
-		env = append(env, "ICARO_DESKTOP=1", "ICARO_DESKTOP_RESOLUTION="+d.Resolution, "DISPLAY=:99")
 	}
 	env = append(env, a.Env...)
 	spec := docker.Spec{

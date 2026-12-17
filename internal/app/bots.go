@@ -54,7 +54,8 @@ func init() {
 			a.Sessions.SetBotAttacher(a.BotTools)
 			a.SessionMCP[session.KindBot] = srv
 		}
-		api.RegisterBots(a.API, botsvc.New(a.Bots, inbox))
+		a.BotService = botsvc.New(a.Bots, inbox)
+		api.RegisterBots(a.API, a.BotService)
 		for _, c := range BotChecks(context.Background(), a.Cfg, a.Store, a.Docker) {
 			a.AddCheck(c)
 		}

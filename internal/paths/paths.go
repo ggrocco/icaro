@@ -93,6 +93,30 @@ func (l Layout) Bots() string { return filepath.Join(l.Root, "bots") }
 // and downloads.
 func (l Layout) Bot(id string) string { return filepath.Join(l.Bots(), id) }
 
+// BotBrowser is the Chrome profile of a bot's computer (ADR 0053),
+// mounted only into the computer, never into the agent's container.
+func (l Layout) BotBrowser(id string) string { return filepath.Join(l.Bot(id), "browser") }
+
+// BotDownloads is where a bot's computer saves downloads; the daemon
+// copies finished ones into the bot's workspace.
+func (l Layout) BotDownloads(id string) string { return filepath.Join(l.Bot(id), "downloads") }
+
+// BotUploads is where the daemon stages files from a bot's workspace for
+// its computer's browser to upload; the computer mounts it read-only.
+func (l Layout) BotUploads(id string) string { return filepath.Join(l.Bot(id), "uploads") }
+
+// BotBrowserLog is a bot's browser log: one redacted JSON line per
+// browser tool call (ADR 0054).
+func (l Layout) BotBrowserLog(id string) string { return filepath.Join(l.Bot(id), "browser.log") }
+
+// SessionComputers holds the computers of coding sessions (ADR 0053,
+// settled question 2), one directory per session, removed with it.
+func (l Layout) SessionComputers() string { return filepath.Join(l.Root, "computers") }
+
+// SessionComputer is one session's computer directory: its browser
+// profile, downloads, staged uploads and browser log.
+func (l Layout) SessionComputer(id string) string { return filepath.Join(l.SessionComputers(), id) }
+
 // Models holds local models the memory distiller runs (ADR 0036).
 func (l Layout) Models() string { return filepath.Join(l.Root, "models") }
 
@@ -105,7 +129,7 @@ func (l Layout) Backups() string { return filepath.Join(l.Root, "backups") }
 
 // PrivateDirs are created with 0700.
 func (l Layout) PrivateDirs() []string {
-	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Bots(), l.Models()}
+	return []string{l.Root, l.RunDir(), l.ConfigDir(), l.Logs(), l.Homes(), l.Worktrees(), l.Repos(), l.Runs(), l.Integrations(), l.Secrets(), l.Previews(), l.Assist(), l.Bots(), l.SessionComputers(), l.Models()}
 }
 
 // Ensure creates the private directories and tightens their mode.

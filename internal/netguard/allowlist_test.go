@@ -155,3 +155,59 @@ func TestAllowlistMatch(t *testing.T) {
 		t.Fatal("an empty allowlist allows nothing")
 	}
 }
+
+func TestParseComputerRule(t *testing.T) {
+	for _, in := range []string{"*", " * "} {
+		r, err := ParseComputerRule(in)
+		if err != nil || !r.Any() || r.Private || r.Port != "" || r.String() != AnyPublic || r.Wildcard() {
+			t.Errorf("%q: got %+v (%q), %v", in, r, r.String(), err)
+		}
+	}
+	// Everything else reads as ParseRule reads it.
+	for _, in := range []string{"api.example.com", "private:billing.lan:443", "*.vendor-cdn.com", "[fd00::1]:5000"} {
+		want, _ := ParseRule(in)
+		if got, err := ParseComputerRule(in); err != nil || got != want || got.Any() {
+			t.Errorf("%q: got %+v, %v; want %+v", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"private:*", "*:443", "PRIVATE:*:8443", "*:"} {
+		if _, err := ParseComputerRule(bad); err == nil || !strings.Contains(err.Error(), "stands alone") {
+			t.Errorf("%q: want the stand-alone error, got %v", bad, err)
+		}
+	}
+	for _, bad := range []string{"", "**", "*.", "https://x"} {
+		if _, err := ParseComputerRule(bad); err == nil || !strings.Contains(err.Error(), "hostname") {
+			t.Errorf("%q: want ParseRule's error, got %v", bad, err)
+		}
+	}
+}
+
+func TestAnyPublicMatch(t *testing.T) {
+	a, err := ParseComputerAllowlist([]string{"*", "private:billing.lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		host, port  string
+		ok, private bool
+	}{
+		{"example.com", "443", true, false},
+		{"EXAMPLE.com.", "443", true, false},
+		{"93.184.216.34", "443", true, false},
+		{"example.com", "8443", false, false},
+		{"billing.lan", "443", true, true},
+		{"", "443", false, false},
+		{".", "443", false, false},
+	} {
+		r, ok := a.Match(tc.host, tc.port, "443")
+		if ok != tc.ok || r.Private != tc.private {
+			t.Errorf("%s:%s: got %+v %v, want ok=%v private=%v", tc.host, tc.port, r, ok, tc.ok, tc.private)
+		}
+	}
+	if _, err := ParseComputerAllowlist([]string{"*", "private:*"}); err == nil {
+		t.Error("private:* parsed")
+	}
+	if _, err := ParseAllowlist([]string{"*"}); err == nil {
+		t.Error("an agent allowlist accepted *")
+	}
+}

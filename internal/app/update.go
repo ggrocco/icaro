@@ -88,8 +88,8 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 		window = update.Window(start, end)
 	}
 	viewers, terminals := func() int { return 0 }, func() int { return 0 }
-	if a.Desktop != nil {
-		viewers = a.Desktop.Viewers
+	if a.Desktops != nil {
+		viewers = a.Desktops.Viewers
 	}
 	if a.SessionSvc != nil {
 		terminals = a.SessionSvc.Terminals

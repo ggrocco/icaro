@@ -21,17 +21,19 @@ type Notification struct {
 
 // Watcher turns successive states into notifications: a run that failed
 // since the last poll, a person's message to a bot that failed or was
-// interrupted, and the daemon becoming unreachable (and back).
+// interrupted, a bot that asks a person to take over its browser, and the
+// daemon becoming unreachable (and back).
 type Watcher struct {
 	// Misses is how many failed polls in a row make the daemon count as
 	// unreachable; one slow answer is not an outage. Values below 1 mean 1.
 	Misses int
 
-	runs   diff
-	bots   diff
-	misses int
-	down   bool
-	update updateSeen
+	runs     diff
+	bots     diff
+	handoffs diff
+	misses   int
+	down     bool
+	update   updateSeen
 }
 
 // updateSeen is the update state already told: the release offered, and
@@ -98,6 +100,9 @@ func (w *Watcher) Observe(s State) []Notification {
 	if s.BotErr == "" {
 		out = append(out, w.botFailures(s.BotFailed)...)
 	}
+	if s.HandoffErr == "" {
+		out = append(out, w.handoffRequests(s.Handoffs)...)
+	}
 	if s.Update != nil {
 		out = append(out, w.updates(*s.Update)...)
 	}
@@ -134,6 +139,35 @@ func (w *Watcher) updates(u Update) []Notification {
 		seen.offered = u.Offered
 	}
 	seen.baseline, seen.current, seen.rolledBack = true, u.Current, u.RolledBackAt
+	return out
+}
+
+// handoffRequests notifies of bots that asked a person to take over their
+// browser since the last poll; clicking one opens the bot's thread, where
+// the request waits beside its screen. Unlike failures, a request already
+// open when the app starts is news: the bot is still waiting.
+func (w *Watcher) handoffRequests(hs []Handoff) []Notification {
+	var waiting []Handoff
+	var ids []string
+	for _, h := range hs {
+		if h.Status == apiclient.TakeoverRequested {
+			waiting = append(waiting, h)
+			ids = append(ids, h.ID)
+		}
+	}
+	if !w.handoffs.baseline {
+		w.handoffs.baseline = true // the first poll's requests are news too
+	}
+	var out []Notification
+	for _, i := range w.handoffs.fresh(ids) {
+		h := waiting[i]
+		body := h.Message
+		if body == "" {
+			body = "It waits for a person to take over its browser."
+		}
+		out = append(out, Notification{ID: "bot-handoff-" + h.ID, Title: h.Bot + " needs a person in its browser", Body: clip(body, 200),
+			Action: Action{Kind: ActOpenUI, Arg: "bots/" + url.PathEscape(h.Bot) + "/" + url.PathEscape(h.Thread)}})
+	}
 	return out
 }
 

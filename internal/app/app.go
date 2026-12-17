@@ -17,6 +17,7 @@ import (
 	"icaro/internal/api"
 	"icaro/internal/assist"
 	"icaro/internal/bots"
+	"icaro/internal/computer"
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
@@ -29,6 +30,7 @@ import (
 	"icaro/internal/preview"
 	"icaro/internal/secrets"
 	"icaro/internal/service"
+	"icaro/internal/service/botsvc"
 	"icaro/internal/service/desktopsvc"
 	"icaro/internal/service/sessionsvc"
 	"icaro/internal/session"
@@ -72,8 +74,15 @@ type App struct {
 	BotTurns *bots.Turns     // one headless CLI turn in a bot's container (ADR 0051)
 	BotInbox *bots.Inbox     // bots' threads, messages and deliveries (ADR 0052)
 	BotTools *bots.Tools     // bot sessions' MCP server: memory and bot tools (ADR 0052)
-	// Desktop is the session desktop viewer; nil without sessions.
-	Desktop *desktopsvc.Service
+	// BotService is the bots' service layer, which the computers wirer
+	// hands the computer manager.
+	BotService *botsvc.Service
+	Computers  *computer.Manager  // browser desktops for bots (ADR 0053)
+	Browsers   *computer.Browsers // the browser tools' drivers (ADR 0054)
+	// Desktops is the desktop viewer's service layer: the vault wirer
+	// builds it, and the computers wirer hands it the computers and the
+	// viewers' hub (ADR 0056).
+	Desktops *desktopsvc.Service
 	// SessionSvc serves the session routes and counts the attached
 	// terminals an automatic update waits for; nil without sessions.
 	SessionSvc *sessionsvc.Service

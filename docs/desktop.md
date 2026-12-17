@@ -51,10 +51,11 @@ The app posts a notification when:
 
 - **A run fails.** Failures from before the app started are not repeated. A run that failed while the daemon was down still counts, for example one the daemon marked failed when it restarted. More than three failures at once become a single notification.
 - **A message you sent to a [bot](bots.md) gets no answer**: its delivery failed or was interrupted. As with runs, earlier ones are not repeated, and more than three at once become a single notification. A daemon that runs no bots has none.
+- **A bot asks a person to take over its browser** ([Handing over to a person](bots.md#handing-over-to-a-person)), with the bot's message. Unlike failures, a request already open when the app starts is notified too, since the bot is still waiting.
 - **The daemon stops answering**, after two polls in a row (about 6 seconds). It posts again when the daemon is back.
 - **A newer release is available**, once per version while the app runs, including one already offered when the app starts. It posts again when the daemon comes back on a new version, or when an install was rolled back.
 
-Clicking a run notification opens the run, and clicking a bot notification opens the thread. Clicking an update notification opens **Settings** in the web UI; it never installs anything. Clicking the outage notification starts the daemon. macOS asks for permission the first time; you can change it later in **System Settings → Notifications**.
+Clicking a run notification opens the run, and clicking a bot notification opens the thread, where a request to take over waits beside the bot's screen. Clicking an update notification opens **Settings** in the web UI; it never installs anything. Clicking the outage notification starts the daemon. macOS asks for permission the first time; you can change it later in **System Settings → Notifications**.
 
 ## Launch at login and tray-only mode
 

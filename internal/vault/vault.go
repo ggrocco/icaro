@@ -54,6 +54,12 @@ const (
 	ActionDesktop = "desktop_open"
 	// ActionDesktopClose records the end of that view.
 	ActionDesktopClose = "desktop_close"
+	// ActionDesktopControl records a person taking control of a desktop
+	// (ADR 0056): their keyboard and mouse reach its browser.
+	ActionDesktopControl = "desktop_control"
+	// ActionDesktopControlEnd records that control ending: returned,
+	// cancelled or expired, and why.
+	ActionDesktopControlEnd = "desktop_control_end"
 )
 
 // Outcomes recorded on audit rows.

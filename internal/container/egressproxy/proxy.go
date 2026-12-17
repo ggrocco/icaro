@@ -14,16 +14,23 @@
 //
 // An entry also limits the port (ADR 0058): without one it allows 443 for
 // CONNECT and 80 for plain HTTP; "host:port" allows that port instead.
+//
+// A coding session's computer proxy also holds one route (ADR 0053,
+// settled question 6): the address of the session's own preview, as people
+// open it, mapped to the preview's service, which the proxy dials instead.
 package egressproxy
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,8 +61,60 @@ type Proxy struct {
 	// checked (tests inject one). Every upstream connection goes through
 	// the guard first; nothing dials a host name directly.
 	Dial netguard.DialFunc
+	// Routes map an address a computer's browser opens, "host:port", to
+	// the one service the proxy dials for it instead (SetRoute). A routed
+	// address needs no allowlist entry, and its service may be private.
+	Routes map[string]string
 
 	transport *http.Transport
+}
+
+// hostRe is a DNS name a route may use: lower-case labels of letters,
+// digits and inner hyphens.
+var hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// routeAddr checks one side of a route, a DNS name and a port, and returns
+// it in canonical form.
+func routeAddr(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return "", fmt.Errorf("%q is not host:port", addr)
+	}
+	host = strings.ToLower(host)
+	n, err := strconv.Atoi(port)
+	if !hostRe.MatchString(host) || len(host) > 253 || err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return "", fmt.Errorf("%q is not a DNS name and a port", addr)
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+// SetRoute adds a route, "host:port=service:port": requests for host on
+// port, plain HTTP or CONNECT, are dialed to service on its port, which
+// may resolve to a private address. A computer's proxy holds one, to its
+// session's own preview (ADR 0053, settled question 2).
+func (p *Proxy) SetRoute(route string) error {
+	from, to, ok := strings.Cut(route, "=")
+	if !ok {
+		return fmt.Errorf("route %q is not host:port=service:port", route)
+	}
+	from, err := routeAddr(from)
+	if err != nil {
+		return fmt.Errorf("route %q: %w", route, err)
+	}
+	if to, err = routeAddr(to); err != nil {
+		return fmt.Errorf("route %q: %w", route, err)
+	}
+	if p.Routes == nil {
+		p.Routes = map[string]string{}
+	}
+	p.Routes[from] = to
+	return nil
+}
+
+// routed returns the service a route sends host and port to.
+func (p *Proxy) routed(host, port string) (string, bool) {
+	to, ok := p.Routes[net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), port)]
+	return to, ok
 }
 
 // New returns a proxy for the allowlist entries allow,
@@ -66,6 +125,21 @@ func New(allow []string, log *slog.Logger) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	return build(rules, log), nil
+}
+
+// NewComputer returns the proxy of a computer (ADR 0053): its allowlist
+// may also hold "*", any public host, which the address guard still
+// checks (netguard.ParseComputerAllowlist).
+func NewComputer(allow []string, log *slog.Logger) (*Proxy, error) {
+	rules, err := netguard.ParseComputerAllowlist(allow)
+	if err != nil {
+		return nil, err
+	}
+	return build(rules, log), nil
+}
+
+func build(rules netguard.Allowlist, log *slog.Logger) *Proxy {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -81,7 +155,7 @@ func New(allow []string, log *slog.Logger) (*Proxy, error) {
 		IdleConnTimeout:       60 * time.Second,
 		ResponseHeaderTimeout: 120 * time.Second,
 	}
-	return p, nil
+	return p
 }
 
 // dialUpstream connects to addr if the allowlist allows it, defaultPort
@@ -93,6 +167,11 @@ func (p *Proxy) dialUpstream(ctx context.Context, network, addr, defaultPort str
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
+	}
+	if to, ok := p.routed(host, port); ok {
+		// The preview's service is on the preview network, a private
+		// address; the route names it and nothing else.
+		return netguard.Dial(p.Resolver, p.Dial, func(string) bool { return true })(ctx, network, to)
 	}
 	rule, ok := p.Allow.Match(host, port, defaultPort)
 	if !ok {
@@ -107,6 +186,9 @@ func (p *Proxy) dialUpstream(ctx context.Context, network, addr, defaultPort str
 // are not allowed: a listed host on an unlisted port gets the entry that
 // would allow it.
 func (p *Proxy) permit(w http.ResponseWriter, host, port, defaultPort string) (netguard.Rule, bool) {
+	if _, ok := p.routed(host, port); ok {
+		return netguard.Rule{Host: host, Port: port, Private: true}, true
+	}
 	if rule, ok := p.Allow.Match(host, port, defaultPort); ok {
 		return rule, true
 	}

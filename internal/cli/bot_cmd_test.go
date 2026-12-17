@@ -20,6 +20,7 @@ func TestBotCommands(t *testing.T) {
 		"created bot billing", "under profile claude")
 	failCLI(t, "already exists", "bot", "create", "billing", "--profile", "claude")
 	failCLI(t, "bots.profiles", "bot", "create", "ops", "--profile", "shell")
+	failCLI(t, "no computer profiles are configured", "bot", "create", "ops", "--profile", "claude", "--computer", "web")
 	failCLI(t, "not both", "bot", "create", "ops", "--profile", "claude", "--instructions", "a", "--instructions-file", "b")
 	failCLI(t, "no such file", "bot", "create", "ops", "--profile", "claude", "--instructions-file", filepath.Join(t.TempDir(), "missing.md"))
 
@@ -72,6 +73,121 @@ func TestBotCommands(t *testing.T) {
 	wantCLI(t, []string{"bot", "rm", "billing", "--yes"}, "deleted bot billing")
 	failCLI(t, "not found", "bot", "rm", "billing", "--yes")
 	failCLI(t, "not found", "bot", "pause", "billing")
+}
+
+// TestBotComputerCommands drives a bot's computer on a daemon without
+// Docker, where computers have not started: a stopped computer can still
+// be shown, stopped and reset.
+func TestBotComputerCommands(t *testing.T) {
+	startDaemonWith(t, "version: 1\nbots:\n  profiles: [claude]\ncomputers:\n  profiles:\n    web:\n      egress: ['*']\n      runtime: runc\n")
+
+	failCLI(t, "not in computers.profiles (web)", "bot", "create", "scout", "--profile", "claude", "--computer", "lan")
+	wantCLI(t, []string{"bot", "create", "scout", "--profile", "claude", "--computer", "web"}, "created bot scout")
+	wantCLI(t, []string{"bot", "show", "scout"}, "computer:     web")
+	wantCLI(t, []string{"bot", "computer", "show", "scout"}, "profile:   web", "status:    stopped", "runtime:   -", "last used: -")
+	wantCLI(t, []string{"bot", "computer", "show", "scout", "--json"}, `"profile": "web"`, `"status": "stopped"`)
+	wantCLI(t, []string{"bot", "computer", "stop", "scout"}, "stopped the computer of bot scout")
+	if out, err := runCLI(t, "n\n", "bot", "computer", "reset", "scout"); err != nil || !strings.Contains(out, "wipe its browser profile?") || strings.Contains(out, "reset the computer") {
+		t.Fatalf("reset declined: %v\n%s", err, out)
+	}
+	wantCLI(t, []string{"bot", "computer", "reset", "scout", "--yes"}, "reset the computer of bot scout")
+	failCLI(t, "not found", "bot", "computer", "stop", "nope")
+
+	// A computer that never ran has no tabs and an empty log (ADR 0054).
+	wantCLI(t, []string{"bot", "computer", "tabs", "scout"}, "the computer of bot scout has no tabs")
+	wantCLI(t, []string{"bot", "computer", "tabs", "scout", "--json"}, "[]")
+	wantCLI(t, []string{"bot", "computer", "log", "scout", "--limit", "5", "--thread", "th_1"}, "the browser log of bot scout is empty")
+	wantCLI(t, []string{"bot", "computer", "log", "scout", "--json"}, "[]")
+	failCLI(t, "negative", "bot", "computer", "log", "scout", "--limit", "-1")
+	failCLI(t, "not found", "bot", "computer", "tabs", "nope")
+	failCLI(t, "not found", "bot", "computer", "log", "nope")
+
+	// A computer that never ran has no takeover to answer (ADR 0056).
+	wantCLI(t, []string{"bot", "computer", "takeover", "scout"}, "nobody has control of the computer of bot scout, and it asked for no one")
+	wantCLI(t, []string{"bot", "computer", "takeover", "scout", "--json"}, "null")
+	failCLI(t, "never run", "bot", "computer", "return", "scout")
+	if out, err := runCLI(t, "n\n", "bot", "computer", "cancel", "scout"); err != nil || !strings.Contains(out, "cancel the delivery that asked?") || strings.Contains(out, "cancelled the") {
+		t.Fatalf("cancel declined: %v\n%s", err, out)
+	}
+	failCLI(t, "never run", "bot", "computer", "cancel", "scout", "--yes")
+	failCLI(t, "not found", "bot", "computer", "takeover", "nope")
+
+	// Pausing stops the computer; a paused bot's computer still shows.
+	wantCLI(t, []string{"bot", "pause", "scout"}, "bot scout is paused")
+	wantCLI(t, []string{"bot", "computer", "show", "scout"}, "profile:   web")
+	wantCLI(t, []string{"bot", "resume", "scout"}, "bot scout is active")
+
+	wantCLI(t, []string{"bot", "edit", "scout", "--computer", ""}, "updated bot scout")
+	wantCLI(t, []string{"bot", "show", "scout"}, "computer:     -")
+	failCLI(t, "has no computer", "bot", "computer", "show", "scout")
+	failCLI(t, "has no computer", "bot", "computer", "reset", "scout", "--yes")
+	wantCLI(t, []string{"bot", "edit", "scout", "--computer", "web"}, "updated bot scout")
+	wantCLI(t, []string{"bot", "rm", "scout", "--yes"}, "deleted bot scout")
+}
+
+// TestComputerPanelFormatting prints a computer's tabs and browser log.
+func TestComputerPanelFormatting(t *testing.T) {
+	var out strings.Builder
+	printBotTabs(&out, "scout", []apiclient.BotTab{
+		{Tab: "t_1", Thread: "th_1", State: "open", URL: "https://shop.example/cart", Title: "Cart"},
+		{Tab: "t_2", State: "fenced"},
+	})
+	for _, want := range []string{"TAB", "THREAD", "t_1  th_1", "https://shop.example/cart  Cart", "t_2  -", "fenced"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("tabs: missing %q in\n%s", want, out.String())
+		}
+	}
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	out.Reset()
+	printBrowserLog(&out, "scout", []apiclient.BrowserLogLine{
+		{Time: at, Thread: "th_1", Tool: "browser_type", Tab: "t_1", Origin: "https://shop.example", Target: "textbox Search", Text: "red socks", Outcome: "ok"},
+		{Time: at, Tool: "browser_click", Step: 3, Outcome: "error: covered"},
+	})
+	for _, want := range []string{"TIME", "OUTCOME", at.Local().Format("2006-01-02 15:04:05"), `textbox Search "red socks"`, "browser_click (step 3)", "error: covered", "https://shop.example"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("log: missing %q in\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "(step 0)") {
+		t.Errorf("a call outside browser_steps shows a step:\n%s", out.String())
+	}
+}
+
+// TestTakeoverFormatting prints a bot's request, a person's lease and an
+// ended takeover.
+func TestTakeoverFormatting(t *testing.T) {
+	at := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
+	for _, c := range []struct {
+		t    apiclient.Takeover
+		want []string
+	}{
+		{apiclient.Takeover{Status: apiclient.TakeoverRequested, Delivery: "d_1", Tab: "t_1", Message: "Solve the captcha", CreatedAt: at},
+			[]string{"waiting for a person (since " + at.Local().Format("2006-01-02 15:04") + ")", "delivery: d_1", "tab:      t_1", "message:  Solve the captcha"}},
+		{apiclient.Takeover{Status: apiclient.TakeoverActive, Actor: "token:ana"}, []string{"token:ana has control", "delivery: -", "message:  -"}},
+		{apiclient.Takeover{Status: apiclient.TakeoverEnded, Outcome: apiclient.TakeoverExpired}, []string{"ended (expired by -)"}},
+	} {
+		var out strings.Builder
+		printTakeover(&out, &c.t)
+		for _, want := range c.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q in\n%s", want, out.String())
+			}
+		}
+	}
+}
+
+// TestBotComputerShowFormatting prints a computer that ran and failed.
+func TestBotComputerShowFormatting(t *testing.T) {
+	used := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
+	comp := &apiclient.BotComputer{Profile: "web", Status: apiclient.ComputerStopped, Runtime: "runsc", Image: "icaro-computer@sha256:1",
+		Error: "no space left", LastUsedAt: &used}
+	var out strings.Builder
+	printBotComputer(&out, comp)
+	for _, want := range []string{"runtime:   runsc", "image:     icaro-computer@sha256:1", "last used: " + used.Local().Format("2006-01-02 15:04"), "last start failed: no space left"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in\n%s", want, out.String())
+		}
+	}
 }
 
 // TestBotsOff: with no profile in bots.profiles, creating a bot says how

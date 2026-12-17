@@ -33,9 +33,9 @@ func (r relayEgress) Ensure(_ context.Context, profile string, _ []string) (cont
 // injectEnv starts a manager whose claude profile injects the Anthropic
 // key held in the secret store, as `icaro secret set anthropic-key` and
 // `profiles.claude.inject.anthropic: anthropic-key` would set it up.
-func newInjectEnv(t *testing.T, relay bool) *env {
+func newInjectEnv(t *testing.T, relay bool, mods ...func(*Options)) *env {
 	t.Helper()
-	return newEnv(t, 4, func(o *Options) {
+	return newEnv(t, 4, append([]func(*Options){func(o *Options) {
 		p := o.Config.Profiles["claude"]
 		p.Inject = map[string]string{"anthropic": "anthropic-key"}
 		o.Config.Profiles["claude"] = p
@@ -47,7 +47,7 @@ func newInjectEnv(t *testing.T, relay bool) *env {
 		if err := secrets.New(o.Store, key).Set(context.Background(), "anthropic-key", realAnthropicKey, []string{"api.anthropic.com"}); err != nil {
 			t.Fatal(err)
 		}
-	})
+	}}, mods...)...)
 }
 
 func envValue(env []string, name string) string {

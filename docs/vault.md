@@ -56,7 +56,8 @@ Each row records when, the action, the entry and field, who (a session, or the A
 | `list` | a session listed its entries |
 | `denied` | a read was refused: no grant, another project, a stopped session, an unknown entry or field |
 | `set`, `delete`, `grant`, `revoke` | someone changed the vault |
-| `desktop_open`, `desktop_close` | someone opened or closed a session's [desktop](browser.md#watch-and-take-over) |
+| `desktop_open`, `desktop_close` | someone opened or closed a session's [desktop](browser.md#watch-and-take-control), or a bot's computer |
+| `desktop_control`, `desktop_control_end` | someone took control of a desktop, and how it ended: returned, cancelled or expired |
 
 The write to the audit trail comes first. If it fails, the agent gets an error and no value. The **Vault** page of the [web UI](ui.md) shows the entries, with no values, and a filterable audit table. Audit rows are kept forever unless you set a retention:
 
