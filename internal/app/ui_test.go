@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -178,8 +180,10 @@ func TestUIListenerReopensAfterAHandoff(t *testing.T) {
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	marker := filepath.Join(dir, uiReopenFile)
 
-	// Closed: a handoff asks for nothing.
-	u, stop := startReopenUI(t, "127.0.0.1:0", dir, now)
+	// Closed: a handoff asks for nothing. The listener's port is reused
+	// by the next daemon, so it is outside the ephemeral range, which an
+	// outbound connection of another test could take in between.
+	u, stop := startReopenUI(t, fixedLoopback(t), dir, now)
 	if err := u.KeepOpen(); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +261,23 @@ func TestUIListenerReopenFailures(t *testing.T) {
 	}
 	keepUIOpen(&App{Log: discardLog()})
 	keepUIOpen(&App{Log: discardLog(), ui: idle})
+}
+
+// fixedLoopback returns a free loopback address whose port is below the
+// usual ephemeral range (32768 and up on Linux, 49152 on macOS and
+// Windows): the kernel never hands it to an outbound connection.
+func fixedLoopback(t *testing.T) string {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", 20000+rand.IntN(10000)) //nolint:gosec // a test port
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			_ = ln.Close()
+			return addr
+		}
+	}
+	t.Fatal("no free loopback port between 20000 and 30000")
+	return ""
 }
 
 func waitServing(t *testing.T, url string) {
