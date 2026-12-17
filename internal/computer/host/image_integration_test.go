@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -37,21 +38,19 @@ func TestComputerImage(t *testing.T) {
 	docker(t, ctx, "network", "create", "--internal", name)
 	t.Cleanup(func() { _ = dockerCmd(context.Background(), "network", "rm", name).Run() })
 
+	// The computer runs as the host user, as the daemon runs it
+	// (computer.Manager.User), so what Chrome writes to the profile is the
+	// test's own to remove, whatever its uid.
+	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	dir := t.TempDir()
 	for _, d := range []string{"browser", "downloads"} {
-		p := filepath.Join(dir, d)
-		if err := os.Mkdir(p, 0o777); err != nil { //nolint:gosec // the container user writes here
-			t.Fatal(err)
-		}
-		// The container user writes here; the daemon owns these as the
-		// host user, which the container then runs as.
-		if err := os.Chmod(p, 0o777); err != nil { //nolint:gosec // the container user writes here
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	args := []string{"run", "-d", "--name", name, "--network", name, "--read-only", "--cap-drop", "ALL",
-		"--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
-		"--tmpfs", "/home/computer:rw,nosuid,nodev,uid=1000,gid=1000", "--shm-size", "1g", "--memory", "2g", "--pids-limit", "1024",
+		"--security-opt", "no-new-privileges", "--user", user, "-e", "HOME=/home/computer", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
+		"--tmpfs", "/home/computer:rw,nosuid,nodev,size=256m,mode=1777", "--shm-size", "1g", "--memory", "2g", "--pids-limit", "1024",
 		"-v", filepath.Join(dir, "browser") + ":" + ProfileDir, "-v", filepath.Join(dir, "downloads") + ":" + DownloadsDir}
 	if rt := os.Getenv("ICARO_TEST_RUNTIME"); rt != "" {
 		args = append(args, "--runtime", rt)
@@ -75,7 +74,7 @@ func TestComputerImage(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 
-	bridge := dockerCmd(ctx, "exec", "-i", name, "icaro", "computer-bridge")
+	bridge := dockerCmd(ctx, "exec", "-i", "-u", user, name, "icaro", "computer-bridge")
 	stdin, err := bridge.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
