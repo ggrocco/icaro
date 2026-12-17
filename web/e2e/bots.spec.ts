@@ -78,3 +78,39 @@ test("the bots page manages a bot, its threads and its inbox", async ({ page }) 
   await page.getByLabel("Show archived bots").check();
   await expect(page.getByRole("link", { name: "Helper", exact: true })).toHaveCount(0);
 });
+
+// Phase 23: a bot with a computer shows its computer panel: its state,
+// every thread's tabs and the browser log. Nothing here opens the screen,
+// which would start the computer.
+test("a bot's computer panel shows its state, tabs and browser log", async ({ page }) => {
+  page.on("dialog", (d) => d.accept());
+  await login(page);
+  await page.getByRole("link", { name: "Bots" }).click();
+  await page.getByRole("button", { name: "New bot" }).click();
+  const form = page.getByRole("form", { name: "New bot" });
+  await form.getByLabel(/^Name/).fill("e2e-scout");
+  await form.getByLabel("Computer").selectOption("web");
+  await form.getByRole("button", { name: "Create bot" }).click();
+  await expect(page).toHaveURL(/#\/bots\/e2e-scout$/);
+  expect(cli(["bot", "show", "e2e-scout"])).toContain("computer:     web");
+
+  const panel = page.getByRole("region", { name: "Computer" });
+  await expect(panel.locator(".badge").first()).toHaveText("stopped");
+  await expect(panel.getByText("No tabs: the bot has not opened a page.")).toBeVisible();
+  await expect(panel.getByText("The browser log is empty.")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Stop" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Show the screen" })).toBeEnabled();
+  await expect(panel.getByRole("group", { name: "Takeover" })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Reset" }).click();
+  await expect(panel.locator(".badge").first()).toHaveText("stopped");
+
+  // Without a computer, the panel goes.
+  await page.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("form", { name: "Edit e2e-scout" });
+  await edit.getByLabel("Computer").selectOption("");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  await expect(page.getByRole("region", { name: "Computer" })).toHaveCount(0);
+  expect(cli(["bot", "show", "e2e-scout"])).toContain("computer:     -");
+  cli(["bot", "rm", "e2e-scout", "--yes"]);
+});

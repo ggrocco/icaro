@@ -379,6 +379,37 @@ func TestBotToolsServing(t *testing.T) {
 }
 
 // TestTurnDelivery: the turn's own delivery is its parent in a chain.
+func TestBotToolsBrowserCaller(t *testing.T) {
+	ctx := context.Background()
+	tt := newToolsTest(t, 2, 32)
+	alpha := tt.bot(t, "alpha")
+	asked := tt.send(t, "alpha", "Check the vendor portal.")
+	ft := tt.turn(t)
+	as := func(c mcp.Caller) context.Context { return mcp.WithCaller(ctx, c) }
+	bot, thread, delivery, err := tt.tools.BrowserCaller(as(mcp.Caller{Bot: alpha.ID, Turn: ft.ID}), "browser_open")
+	if err != nil || bot != alpha.ID || thread != asked.Delivery.ThreadID || delivery != asked.Delivery.ID {
+		t.Fatalf("caller %s %s %s %v", bot, thread, delivery, err)
+	}
+	if _, _, _, err := tt.tools.BrowserCaller(as(mcp.Caller{Bot: alpha.ID}), "browser_open"); err == nil || !strings.Contains(err.Error(), "browser_open works only inside") {
+		t.Fatalf("no turn: %v", err)
+	}
+	// Only a bot with a computer is served the browser tools.
+	if tt.tools.HasComputer(ctx) || tt.tools.HasComputer(as(mcp.Caller{Bot: alpha.ID})) || tt.tools.HasComputer(as(mcp.Caller{Bot: "b_gone"})) {
+		t.Fatal("no computer")
+	}
+	row, err := tt.db.GetBot(ctx, alpha.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Computer = "web"
+	if err := tt.db.UpdateBot(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.tools.HasComputer(as(mcp.Caller{Bot: alpha.ID})) {
+		t.Fatal("a computer")
+	}
+}
+
 func TestTurnDelivery(t *testing.T) {
 	ds := []*store.BotDelivery{{ID: "d_3", TurnID: "d_1"}, {ID: "d_1", TurnID: "d_1"}}
 	if turnDelivery(ds).ID != "d_1" {

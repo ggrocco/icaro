@@ -35,6 +35,21 @@ type State struct {
 	// daemon that runs no bots lists none, without an error.
 	BotFailed []BotDelivery
 	BotErr    string
+	// Handoffs is the bots that asked a person to take over their
+	// computer's browser and still wait (ADR 0056), each request once.
+	// HandoffErr is why they could not be listed, kept apart like BotErr.
+	Handoffs   []Handoff
+	HandoffErr string
+}
+
+// Handoff is a bot's open request for a person, or a person's lease that
+// answers it.
+type Handoff struct {
+	ID      string // the takeover's
+	Bot     string
+	Thread  string
+	Message string
+	Status  string // requested or active
 }
 
 // Run is a run as the tray lists it.
@@ -129,7 +144,59 @@ func Fetch(ctx context.Context, d *Daemon) State {
 	if err != nil {
 		st.BotErr = err.Error()
 	}
+	st.Handoffs, err = handoffs(ctx, c)
+	if err != nil {
+		st.HandoffErr = err.Error()
+	}
 	return st
+}
+
+// noBots reports an answer from a daemon that runs no bots: one without a
+// session runtime answers 503, and one from before bots 404.
+func noBots(err error) bool {
+	var ae *apiclient.Error
+	return errors.As(err, &ae) && (ae.Status == http.StatusServiceUnavailable || ae.Status == http.StatusNotFound)
+}
+
+// handoffs lists the bots waiting for a person to take over their
+// browser: a handoff parks its deliveries as waiting, and the bot's
+// computer holds the request. A bot's deliveries of one turn share one
+// request, so each bot is asked once.
+func handoffs(ctx context.Context, c *apiclient.Client) ([]Handoff, error) {
+	ds, err := c.ListAllBotDeliveries(ctx, apiclient.BotDeliveryFilter{Statuses: []string{apiclient.DeliveryWaiting}, Limit: failedLimit})
+	if noBots(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Handoff
+	seen := map[string]bool{}
+	for _, d := range ds {
+		if seen[d.Bot] {
+			continue
+		}
+		seen[d.Bot] = true
+		t, err := c.GetBotTakeover(ctx, d.Bot)
+		var ae *apiclient.Error
+		if errors.As(err, &ae) && ae.Status < http.StatusInternalServerError {
+			continue // the bot lost its computer, or is gone
+		}
+		if err != nil {
+			return nil, err
+		}
+		if t == nil || t.ID == "" || t.Status == apiclient.TakeoverEnded {
+			continue
+		}
+		thread := d.ThreadID
+		for _, o := range ds {
+			if o.Bot == d.Bot && o.ID == t.Delivery {
+				thread = o.ThreadID
+			}
+		}
+		out = append(out, Handoff{ID: t.ID, Bot: d.Bot, Thread: thread, Message: t.Message, Status: t.Status})
+	}
+	return out, nil
 }
 
 // botFailures lists people's messages to bots that failed or were
@@ -141,8 +208,7 @@ func botFailures(ctx context.Context, c *apiclient.Client) ([]BotDelivery, error
 		Origins:  []string{apiclient.BotOriginPerson},
 		Limit:    failedLimit,
 	})
-	var ae *apiclient.Error
-	if errors.As(err, &ae) && (ae.Status == http.StatusServiceUnavailable || ae.Status == http.StatusNotFound) {
+	if noBots(err) {
 		return nil, nil
 	}
 	if err != nil {

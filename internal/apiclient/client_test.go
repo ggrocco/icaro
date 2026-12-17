@@ -203,6 +203,21 @@ func TestEndpoints(t *testing.T) {
 		{"MoveBot", func(ctx context.Context, c *Client) error { _, err := c.MoveBot(ctx, "billing", BotPause); return err }, "POST", "/api/v1/bots/billing/pause", ""},
 		{"DeleteBot", func(ctx context.Context, c *Client) error { return c.DeleteBot(ctx, "billing") }, "DELETE", "/api/v1/bots/billing", ""},
 		{"ResetBotLogin", func(ctx context.Context, c *Client) error { _, err := c.ResetBotLogin(ctx, "billing"); return err }, "POST", "/api/v1/bots/billing/reset-login", ""},
+		{"GetBotComputer", func(ctx context.Context, c *Client) error { _, err := c.GetBotComputer(ctx, "billing"); return err }, "GET", "/api/v1/bots/billing/computer", ""},
+		{"StopBotComputer", func(ctx context.Context, c *Client) error { return c.StopBotComputer(ctx, "billing") }, "POST", "/api/v1/bots/billing/computer/stop", ""},
+		{"ResetBotComputer", func(ctx context.Context, c *Client) error { return c.ResetBotComputer(ctx, "billing") }, "POST", "/api/v1/bots/billing/computer/reset", ""},
+		{"ListBotTabs", func(ctx context.Context, c *Client) error { _, err := c.ListBotTabs(ctx, "billing"); return err }, "GET", "/api/v1/bots/billing/computer/tabs", ""},
+		{"BotBrowserLog", func(ctx context.Context, c *Client) error {
+			_, err := c.BotBrowserLog(ctx, "billing", 0, "")
+			return err
+		}, "GET", "/api/v1/bots/billing/computer/log", ""},
+		{"BotBrowserLogQuery", func(ctx context.Context, c *Client) error {
+			_, err := c.BotBrowserLog(ctx, "billing", 20, "t_1")
+			return err
+		}, "GET", "/api/v1/bots/billing/computer/log?limit=20&thread=t_1", ""},
+		{"GetBotTakeover", func(ctx context.Context, c *Client) error { _, err := c.GetBotTakeover(ctx, "billing"); return err }, "GET", "/api/v1/bots/billing/computer/takeover", ""},
+		{"ReturnBotTakeover", func(ctx context.Context, c *Client) error { _, err := c.ReturnBotTakeover(ctx, "billing"); return err }, "POST", "/api/v1/bots/billing/computer/takeover/return", ""},
+		{"CancelBotTakeover", func(ctx context.Context, c *Client) error { _, err := c.CancelBotTakeover(ctx, "billing"); return err }, "POST", "/api/v1/bots/billing/computer/takeover/cancel", ""},
 		{"SendBotMessage", func(ctx context.Context, c *Client) error {
 			_, err := c.SendBotMessage(ctx, "billing", SendBotMessageRequest{Text: "hi", Thread: BotNewThread})
 			return err

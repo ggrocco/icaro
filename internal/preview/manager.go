@@ -704,6 +704,27 @@ func (m *Manager) WorktreeAdded(ctx context.Context, sessionID, projectID, workt
 	return inst.ID, nil
 }
 
+// ComputerRoute returns the route a coding session's computer holds to the
+// session's own preview (ADR 0053, settled question 2):
+// "host:port=service:port", the preview's address as people open it,
+// mapped to its routed service on the preview network. The computer's
+// proxy dials that service directly, never the shared Traefik, so no Host
+// header leads it to another session's preview. It is "" while the
+// session has no running preview with a route.
+func (m *Manager) ComputerRoute(ctx context.Context, sessionID string) (string, error) {
+	all, err := m.st.ListPreviews(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range all {
+		if p.SessionID != sessionID || p.Status != store.PreviewRunning || p.Port <= 0 || p.Hostname == "" {
+			continue
+		}
+		return fmt.Sprintf("%s:%d=%s:%d", p.Hostname, m.opts.HTTPPort, NameFor(p.WorktreePath).Alias, p.Port), nil
+	}
+	return "", nil
+}
+
 // WorktreeRemoved implements session.PreviewHook.
 func (m *Manager) WorktreeRemoved(ctx context.Context, _ string, worktreePath string) error {
 	return m.Remove(ctx, worktreePath)

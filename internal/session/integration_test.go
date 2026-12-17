@@ -345,3 +345,95 @@ func TestBotSessionsDocker(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+// TestDesktopSessionDocker: a desktop profile's session runs an ordinary
+// agent container (ADR 0053, settled question 3). Nothing in it listens on
+// the DevTools (9222) or VNC (5900) ports the in-container browser of ADR
+// 0050 used, it has no display or desktop launcher, and its agent
+// configuration has no Playwright MCP server.
+func TestDesktopSessionDocker(t *testing.T) {
+	eng, err := docker.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := eng.Ping(ctx); err != nil {
+		t.Skipf("docker: %v", err)
+	}
+	if err := eng.EnsureImage(ctx, itImage); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ICARO_HOME", t.TempDir())
+	t.Setenv("ICARO_CONFIG", "")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := "desk" + time.Now().Format("150405")
+	cfg.Profiles[profile] = config.ProfileConfig{Agent: "claude", Image: itImage, Egress: []string{},
+		Desktop: &config.DesktopConfig{Enabled: true, Resolution: "1280x800", ShmMB: 4096}}
+	st, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(t.TempDir(), "proj")
+	_ = os.MkdirAll(repo, 0o755)
+	gitInit(t, repo)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	uid := 4321
+	if os.Getuid() != 0 {
+		uid = os.Getuid()
+	}
+	m := New(Options{Store: st, Config: cfg, Engine: eng, Homes: &creds.Homes{Layout: cfg.Layout(), Volumes: eng},
+		Egress: &container.DockerEgress{Engine: eng, HelperBinary: staticIcaro(t), Log: log},
+		Images: &container.Images{Engine: eng, Pins: st}, Log: log, MaxActive: 2, UID: uid, GID: uid})
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() { _ = m.Run(runCtx) }()
+	s, err := m.Create(ctx, CreateRequest{RepoPath: repo, Name: "desk", Profile: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := m.Remove(context.Background(), s.ID, false); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		ids, _ := eng.ListByLabel(context.Background(), map[string]string{container.LabelEgress: profile})
+		for _, id := range ids {
+			_ = eng.RemoveContainer(context.Background(), id)
+		}
+		_ = eng.RemoveNetwork(context.Background(), container.NetworkName(profile))
+	})
+	if s.Status != StatusRunning {
+		t.Fatalf("%s %s", s.Status, s.Error)
+	}
+	out, err := dockerOut("inspect", "-f", "{{json .Config.Entrypoint}} {{.HostConfig.ShmSize}} {{json .Config.Env}}", s.ContainerID)
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if strings.Contains(out, "icaro-desktop") || strings.Contains(out, "ICARO_DESKTOP") || strings.Contains(out, "DISPLAY=") ||
+		strings.Contains(out, strconv.Itoa(4096<<20)) || !strings.Contains(out, "sleep 3600") {
+		t.Fatalf("the agent container is a desktop: %s", out)
+	}
+	info, err := m.Exec(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// /proc/net/tcp* lists listening sockets as hex ports in state 0A.
+	script := "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4 == \"0A\" {print $2}'; echo ---; cat \"$HOME/.claude.json\" 2>/dev/null || echo no-config"
+	out, err = dockerOut(container.ExecArgs(container.ExecOptions{Container: info.ContainerID, User: info.User, Cmd: []string{"sh", "-c", script}})...)
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	listening, conf, _ := strings.Cut(out, "---")
+	if strings.Contains(listening, ":2406") || strings.Contains(listening, ":170C") {
+		t.Fatalf("something listens on the DevTools or VNC port: %s", listening)
+	}
+	if strings.Contains(conf, "playwright") || strings.Contains(conf, "9222") {
+		t.Fatalf("the agent has a browser MCP server: %s", conf)
+	}
+}

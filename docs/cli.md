@@ -135,7 +135,7 @@ A bot is a persistent agent identity (ADR 0051): a name, standing instructions, 
 bots.profiles that it runs under. Bots are off until the operator lists at least one profile there.
 Only people manage bots; no agent tool can create, change or delete one.
 
-Subcommands: `archive` `cancel` `close` `create` `edit` `inbox` `ls` `pause` `reset-login` `resume` `retry` `rm` `send` `show` `thread` `threads`
+Subcommands: `archive` `cancel` `close` `computer` `create` `edit` `inbox` `ls` `pause` `reset-login` `resume` `retry` `rm` `send` `show` `thread` `threads`
 
 ## `icaro bot archive`
 
@@ -168,15 +168,122 @@ icaro bot close NAME THREAD [flags]
       --yes   do not ask for confirmation
 ```
 
+## `icaro bot computer`
+
+A bot with a computer profile (--computer) has its own computer: a desktop and browser in a separate
+container, network and egress proxy, which it drives only through the daemon's browser tools. It
+starts on first use and stops after computers.idle_timeout; its browser profile, with the sites it
+is signed in to, is kept until a reset.
+
+Subcommands: `cancel` `log` `reset` `return` `show` `stop` `tabs` `takeover`
+
+## `icaro bot computer cancel`
+
+End a bot computer's takeover and cancel the delivery that asked for a person
+
+```text
+icaro bot computer cancel NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro bot computer log`
+
+Show the last lines of a bot's browser log, oldest first: each browser tool the bot called, on which
+tab and site, the element it acted on and how it went. Secrets were redacted as the log was written,
+and typed text is kept only for fields that are not secret.
+
+```text
+icaro bot computer log NAME [--limit N] [--thread ID] [flags]
+```
+
+```text
+      --json            print JSON
+      --limit int       how many of the last lines (default 100, at most 500)
+      --thread string   only this thread's lines
+```
+
+## `icaro bot computer reset`
+
+Stop a bot's computer and wipe its browser profile: cookies, local storage and every site it is
+signed in to. Its downloads stay. The next start uses the current computer image.
+
+```text
+icaro bot computer reset NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro bot computer return`
+
+Hand a bot's computer back: the delivery that asked for a person continues
+
+```text
+icaro bot computer return NAME
+```
+
+## `icaro bot computer show`
+
+Show a bot's computer
+
+```text
+icaro bot computer show NAME [flags]
+```
+
+```text
+      --json   print JSON
+```
+
+## `icaro bot computer stop`
+
+Stop a bot's computer; its browser profile stays, and the next browser call starts it again
+
+```text
+icaro bot computer stop NAME
+```
+
+## `icaro bot computer tabs`
+
+List the tabs on a bot's computer, as they were opened: each thread sees and drives only its own.
+A closed tab reopens when its thread navigates it; a fenced one lost contact mid-action and stays
+closed until its thread asks for it.
+
+```text
+icaro bot computer tabs NAME [flags]
+```
+
+```text
+      --json   print JSON
+```
+
+## `icaro bot computer takeover`
+
+Show who has control of a bot's computer, or the request its browser_handoff left: the bot waits,
+like an approval, until a person takes control in the desktop viewer and returns it, or cancels it.
+Taking control needs the viewer; returning and cancelling work here too.
+
+```text
+icaro bot computer takeover NAME [flags]
+```
+
+```text
+      --json   print JSON
+```
+
 ## `icaro bot create`
 
 Create a bot under a profile listed in bots.profiles
 
 ```text
-icaro bot create NAME --profile P [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
+icaro bot create NAME --profile P [--computer C] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
 ```
 
 ```text
+      --computer string            computer profile of the bot's own browser (one of computers.profiles)
       --description string         one line other bots and people see
       --display-name string        name shown in the UI
       --instructions string        standing instructions
@@ -186,15 +293,16 @@ icaro bot create NAME --profile P [--display-name TEXT] [--description TEXT] [--
 
 ## `icaro bot edit`
 
-Change a bot's profile, display name, description or instructions. Its name never changes.
-A new profile stops the bot's container at once, ending a running turn; new instructions apply
-at the container's next start.
+Change a bot's profile, computer, display name, description or instructions. Its name never changes.
+A new profile stops the bot's container at once, ending a running turn, and a new computer profile
+(--computer "" removes it) stops its computer; new instructions apply at the container's next start.
 
 ```text
-icaro bot edit NAME [--profile P] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
+icaro bot edit NAME [--profile P] [--computer C] [--display-name TEXT] [--description TEXT] [--instructions TEXT | --instructions-file FILE] [flags]
 ```
 
 ```text
+      --computer string            computer profile of the bot's own browser (one of computers.profiles; "" removes it)
       --description string         one line other bots and people see
       --display-name string        name shown in the UI
       --instructions string        standing instructions (replaces them)
@@ -1197,9 +1305,9 @@ icaro session create [NAME] [flags]
 
 ## `icaro session desktop`
 
-Open the session's desktop (its screen and browser) in the web UI.
+Open the session's desktop (its computer's screen and browser) in the web UI.
 
-The session's profile needs `desktop: {enabled: true}`. Whoever opens the desktop can type into the session's browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.
+The session's profile needs a desktop (`desktop: {enabled: true}`) or a computer profile (`computer: NAME`). Either gives the session a computer, a browser in a container of its own, which the desktop shows, started if it is not running. Whoever opens the desktop can take control and type into that browser, so it needs write scope, and every open and close is recorded in `icaro vault audit`.
 
 ```text
 icaro session desktop ID [flags]
@@ -1449,7 +1557,7 @@ icaro vault audit [--entry NAME] [--session ID] [--action get|denied|...] [--sin
 ```
 
 ```text
-      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open, desktop_close)
+      --action string    only this action (list, get, set, delete, grant, revoke, denied, desktop_open, desktop_close, desktop_control, desktop_control_end)
       --entry string     only this entry
       --json             print JSON
       --limit int        at most this many rows (max 1000) (default 100)

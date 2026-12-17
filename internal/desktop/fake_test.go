@@ -24,7 +24,11 @@ type fakeAPI struct {
 	workflows []*apiclient.Workflow
 	usage     apiclient.UsageReport
 	botFailed []apiclient.BotDelivery
-	botQuery  string         // the last bot-deliveries query
+	botQuery  string // the last query for failed deliveries
+	// waiting answers the query for waiting deliveries, and takeovers a
+	// bot's takeover by its name (missing: the bot has no computer).
+	waiting   []apiclient.BotDelivery
+	takeovers map[string]*apiclient.Takeover
 	fail      map[string]int // path prefix -> HTTP status
 	calls     []string
 	pings     int // health checks of the local daemon
@@ -78,9 +82,19 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"workflows": f.workflows})
 	case p == "/api/v1/usage":
 		reply(f.usage)
+	case r.Method == http.MethodGet && p == "/api/v1/bot-deliveries" && r.URL.Query().Get("status") == apiclient.DeliveryWaiting:
+		reply(map[string]any{"deliveries": f.waiting})
 	case r.Method == http.MethodGet && p == "/api/v1/bot-deliveries":
 		f.botQuery = r.URL.RawQuery
 		reply(map[string]any{"deliveries": f.botFailed})
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/api/v1/bots/") && strings.HasSuffix(p, "/computer/takeover"):
+		t, ok := f.takeovers[strings.Split(p, "/")[4]]
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			reply(map[string]string{"error": "bot has no computer"})
+			return
+		}
+		reply(map[string]any{"takeover": t})
 	case r.Method == http.MethodPost && p == "/api/v1/ui/link":
 		reply(map[string]any{"url": "http://127.0.0.1:8787/ui/?token=one-time"})
 	default:
