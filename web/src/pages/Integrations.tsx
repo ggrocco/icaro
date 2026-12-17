@@ -247,7 +247,7 @@ export function Deliveries() {
                     <div key={i}>
                       {m.workflow}:{" "}
                       {m.run_id ? (
-                        <a href={href("runs", m.run_id)}>{m.deduplicated ? "duplicate of run" : "run"}</a>
+                        <a href={href("runs", m.run_id)}>{m.deduplicated ? "duplicate of run" : m.rerun_of ? "rerun" : "run"}</a>
                       ) : m.filtered ? (
                         "filtered out"
                       ) : (

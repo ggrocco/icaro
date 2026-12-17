@@ -20,6 +20,10 @@ func (v *validator) checkChecks() {
 			v.checkCheckTemplate(base+"/target"+ptr, s, RootsCheck)
 		})
 		v.checkCheckTemplate(base+"/summary", c.Summary, RootsCheckSummary)
+		v.checkCheckTemplate(base+"/annotations", c.Annotations, RootsCheckSummary)
+		if c.Annotations != "" && !expr.Contains(c.Annotations) {
+			v.add(base+"/annotations", "annotations must be an expression giving a list", "for example ${{ fromJSON(steps.lint.outputs.annotations) }}")
+		}
 		for j, id := range c.Steps {
 			if contains(ids, id) {
 				continue
@@ -66,6 +70,12 @@ func (v *validator) checkReporter(base string, c CheckSpec) {
 			}
 		}
 		return
+	}
+	if c.Annotations != "" && info.Annotations == 0 && info.Fallback == "" {
+		v.add(base+"/annotations", fmt.Sprintf("reporter %s.%s sends no annotations", c.Integration, info.Name))
+	}
+	if c.Rerun && !info.Rerun {
+		v.add(base+"/rerun", fmt.Sprintf("reporter %s.%s cannot be asked to rerun", c.Integration, info.Name), "rerun needs GitHub check runs (the github integration's check-runs reporter)")
 	}
 	fields := sortedKeys(info.Target)
 	for _, k := range sortedKeys(c.Target) {
@@ -131,4 +141,34 @@ func envReadsSecret(val string) bool {
 		}
 	}
 	return false
+}
+
+// rerunWarnings flags rerun on a workflow with a step that writes to
+// GitHub: anyone who can press Re-run repeats its side effects
+// (ADR 0061).
+func rerunWarnings(s *Spec, opts Options) Issues {
+	var out Issues
+	rerun := -1
+	for i, c := range s.Checks {
+		if c.Rerun {
+			rerun = i
+			break
+		}
+	}
+	if rerun < 0 || opts.Catalog == nil {
+		return out
+	}
+	for _, st := range s.Steps {
+		if !strings.HasPrefix(st.Uses, "github.") {
+			continue
+		}
+		if a, ok := opts.Catalog.Action(st.Uses); ok && a.Writes {
+			out = append(out, Issue{
+				Path:    fmt.Sprintf("/checks/%d/rerun", rerun),
+				Message: fmt.Sprintf("step %s writes to GitHub (%s); anyone who can press Re-run on the pull request repeats it", st.ID, st.Uses),
+				Hint:    "keep rerun for workflows whose steps are safe to repeat, or guard the step with when",
+			})
+		}
+	}
+	return out
 }

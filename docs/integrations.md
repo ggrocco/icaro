@@ -12,7 +12,7 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 
 | Integration | Events | Actions |
 |---|---|---|
-| `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `push`, `check_suite.completed`, `issue_comment.created`, `installation.created/deleted/suspend/unsuspend`, `installation_repositories.added/removed` | `create-issue-comment`, `create-issue`, `create-commit-status` |
+| `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `push`, `check_suite.completed`, `check_suite.rerequested`, `check_run.rerequested`, `check_run.requested_action`, `issue_comment.created`, `installation.created/deleted/suspend/unsuspend`, `installation_repositories.added/removed` | `create-issue-comment`, `create-issue`, `create-commit-status`, `create-check-run`, `update-check-run` |
 | `gitlab` | `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.merge_request`, `pipeline.updated` | `create-mr-note`, `create-commit-status` |
 | `slack` | `app_mention`, `message` | `post-message`, `post-reply`, `update-message` |
 | `jira` | `issue.created`, `issue.updated` | `create-issue`, `add-comment`, `transition` |
@@ -26,16 +26,16 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 ```text
 $ icaro integration show github
 github (pack builtin, github.yaml)
-GitHub repositories, pull requests, issues and commit statuses.
+GitHub repositories, pull requests, issues, commit statuses and check runs.
 hosts:  api.github.com
-auth:   app: github-app (credentials github.app_id, github.app_private_key; permissions issues:write, statuses:write)
-        token: bearer (credential github.token)
+auth:   app: github-app (credentials github.app_id, github.app_private_key; permissions checks:write, issues:write, statuses:write), token: bearer (credential github.token)
 verify: hmac-sha256
 event  pull_request.opened: trigger.{action, author, base_ref, draft, head_ref, head_sha, installation_id, merged, pr_number, repo, sender, title, url}
 ...
 action github.create-issue-comment(body:string!, number:number!, repo:string!) -> id, url
 ...
-checks github.statuses (default): target{repo:string!, sha:string!}
+checks github.check-runs (default, fallback statuses, annotations up to 1000, rerun): target{repo:string!, sha:string!}
+checks github.statuses: target{repo:string!, sha:string!}
 ```
 
 The built-in manifests were checked against example payloads written from each provider's documentation. Checking them against the live APIs (spike S8) is still open.
@@ -88,7 +88,7 @@ printf %s "$APP_ID" | icaro credential add github app_id
 icaro credential add github app_private_key --file ./my-app.private-key.pem
 ```
 
-The daemon checks that `app_id` is a number and that the key is an RSA private key (the PEM GitHub downloads), and binds both to `api.github.com`, or to your GitHub Enterprise host when `integrations.github.base_url` is set. The key never leaves the daemon: for each action it signs a short-lived JWT and mints an installation token for **one repository** with only the permissions that action declares (`create-issue-comment` and `create-issue` get `issues: write`, `create-commit-status` gets `statuses: write`). Tokens are cached in memory until five minutes before they expire; a `401` re-mints once. A run started by an App delivery uses the delivery's `trigger.installation_id`; a manual run looks the installation up once per hour.
+The daemon checks that `app_id` is a number and that the key is an RSA private key (the PEM GitHub downloads), and binds both to `api.github.com`, or to your GitHub Enterprise host when `integrations.github.base_url` is set. The key never leaves the daemon: for each action it signs a short-lived JWT and mints an installation token for **one repository** with only the permissions that action declares (`create-issue-comment` and `create-issue` get `issues: write`, `create-commit-status` gets `statuses: write`, `create-check-run` and `update-check-run` get `checks: write`). Tokens are cached in memory until five minutes before they expire; a `401` re-mints once. A run started by an App delivery uses the delivery's `trigger.installation_id`; a manual run looks the installation up once per hour.
 
 Every `github` action lists its auth as `[app, token]`: it uses the App when `github.app_id` is set, and otherwise falls back to `github.token`, so a personal token keeps working unchanged. `installation.*` and `installation_repositories.*` deliveries keep the daemon's record of where the App is installed current.
 
@@ -145,7 +145,7 @@ integrations:
 
 ## Commit checks
 
-A workflow's [`checks` block](workflows.md#commit-checks) reports its runs to commits through a manifest's **reporters** ([ADR 0061](../blueprint/docs/adr/0061-commit-checks.md)). The bundled `github` and `gitlab` manifests each have one, `statuses`, over their `create-commit-status` action. A third-party pack adds reporting for another forge with YAML alone:
+A workflow's [`checks` block](workflows.md#commit-checks) reports its runs to commits through a manifest's **reporters** ([ADR 0061](../blueprint/docs/adr/0061-commit-checks.md)). The bundled `gitlab` manifest has one, `statuses`, over its `create-commit-status` action. The bundled `github` manifest has two: `check-runs`, its default, over `create-check-run` and `update-check-run`, and `statuses`, which `check-runs` falls back to. A third-party pack adds reporting for another forge with YAML alone:
 
 ```yaml
 checks:
@@ -180,7 +180,23 @@ checks:
 - `check.*` holds `target.<field>` (null when the workflow did not give it), `name`, `step` (null for the run's own check), `state` (the mapped value), `title`, `summary`, `details_url` (null without `daemon.public_url`), `external_id` (`icaro:<run>[:<step>]`) and `id` (the `id` output of an earlier `create`, null before it).
 - Each action gets only the inputs it declares. In an action's `body.json`, a member that is exactly `${{ input.<name> }}` is left out when that optional input was not given and has no default, so an unset `ref` is not sent as an empty string.
 - `ignore` is a condition over `error.status` and `error.message`: an action error it matches counts as sent. GitLab answers `400` when a status is posted again in the state it already has, which a restart can cause.
-- Validation checks that the actions exist, that the inputs cover the actions' required inputs and belong to one of them, that `check.*` references are known fields and declared target fields, that all seven states are mapped, and that a manifest with several reporters marks one `default`.
+- A state may map to an object instead of a string, which then reads as `check.state.<field>`. GitHub check runs map `succeeded` to `{status: completed, conclusion: success}`.
+- `fallback: <reporter>` names a reporter of the same manifest to use when the credentials this one's `create` action needs are not configured for the integration's host. The choice is made once, when the run's checks are created, and shown as the check's note ("reports through statuses: check-runs needs the GitHub App (github.app_id and github.app_private_key), which is not configured"). The fallback has no fallback of its own and needs only target fields the primary declares.
+- `annotations: {per_request: 50, max: 1000}` lets a reporter send `check.annotations`, the workflow's file annotations. The first `per_request` go with the report; the rest follow as `update` calls, so a reporter with annotations needs `update`. Entries past `max` are dropped and listed in the summary. A batch that fails after the first is logged and does not fail the report.
+- `link: <output>` names an output of `create` that is the check's page on the provider. It is shown on the run page when it is an `https://` URL.
+- Validation checks that the actions exist, that the inputs cover the actions' required inputs and belong to one of them, that `check.*` references are known fields and declared target fields, that all seven states are mapped, that a manifest with several reporters marks one `default`, and that `fallback`, `annotations` and `link` are consistent.
+
+### GitHub check runs
+
+With the [GitHub App](#github-app) configured, a `checks` block for `github` reports **check runs**: the run and each listed step get a check with a title, a summary with the step table, a link to the run page, and [file annotations](workflows.md#commit-checks) shown inline on the pull request's diff. With only a token, check runs cannot be created (GitHub allows that to Apps alone), so the same block reports commit statuses and says why on the run page.
+
+The check's **Re-run** button posts `check_run.rerequested` (and "Re-run all checks", `check_suite.rerequested`) to the App's webhook. When the checks entry has `rerun: true`, the daemon starts the run again with the same trigger, as a new run whose delivery shows `rerun of <run>`. It acts only on events that pass all of these:
+
+- the event's `app_id` is the configured App's;
+- the check run's `external_id` is `icaro:<run>[:<step>]` and names a run whose check this daemon reported to `github`, for the same repository and commit as the event;
+- that workflow's checks entry, in the version that run used, has `rerun: true`.
+
+A suite rerun starts the latest run of each workflow that reported to that commit and allows reruns. Anything else is recorded on the delivery as skipped with the reason. A rerun repeats the run's side effects, so the validator warns about `rerun: true` on a workflow with `github` actions that write.
 
 ## Packs
 

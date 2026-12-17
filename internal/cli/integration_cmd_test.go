@@ -79,7 +79,7 @@ func TestIntegrationCommands(t *testing.T) {
 
 	wantCLI(t, []string{"integration", "list"}, "NAME", "github", "webhook")
 	wantCLI(t, []string{"integration", "list", "--json"}, `"name": "github"`)
-	wantCLI(t, []string{"integration", "show", "github"}, "github (pack builtin", "hosts:", "event  ", "action github.", "checks github.statuses (default): target{repo:string!, sha:string!}")
+	wantCLI(t, []string{"integration", "show", "github"}, "github (pack builtin", "hosts:", "event  ", "action github.", "checks github.check-runs (default, fallback statuses, annotations up to 1000, rerun): target{repo:string!, sha:string!}", "checks github.statuses: target{")
 	wantCLI(t, []string{"integration", "show", "github", "--manifest"}, "name: github")
 	wantCLI(t, []string{"integration", "show", "--json", "github"}, `"name": "github"`)
 	failCLI(t, "", "integration", "show", "nope")

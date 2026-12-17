@@ -64,7 +64,8 @@ func TestReportGitLabStatus(t *testing.T) {
 	ctx := context.Background()
 	rep := CheckReport{Integration: "gitlab", Name: "icaro / ci", State: CheckRunning, Title: strings.Repeat("t", 300),
 		ExternalID: "icaro:r1", Target: map[string]any{"project_id": float64(15), "sha": "abc"}}
-	id, err := f.exec.Report(ctx, rep)
+	res, err := f.exec.Report(ctx, rep)
+	id := res.ID
 	if err != nil || id != "77" {
 		t.Fatal(id, err)
 	}
@@ -100,7 +101,7 @@ func TestReportGitLabStatus(t *testing.T) {
 		w.WriteHeader(400)
 		_, _ = w.Write([]byte(`{"message": "Cannot transition status via :run from :running"}`))
 	}
-	if id, err := f.exec.Report(ctx, CheckReport{Integration: "gitlab", State: CheckRunning, ID: "5", Target: map[string]any{"project_id": 15.0, "sha": "abc"}}); err != nil || id != "5" {
+	if res, err := f.exec.Report(ctx, CheckReport{Integration: "gitlab", State: CheckRunning, ID: "5", Target: map[string]any{"project_id": 15.0, "sha": "abc"}}); err != nil || res.ID != "5" {
 		t.Fatal(id, err)
 	}
 	<-f.last
@@ -120,7 +121,8 @@ func TestReportCreateThenUpdate(t *testing.T) {
 	f, got := reportFixture(t)
 	ctx := context.Background()
 	rep := CheckReport{Integration: "forge", Name: "n", State: CheckQueued, Title: "abcdefgh", Summary: "xyz", Target: map[string]any{"repo": "o/r"}}
-	id, err := f.exec.Report(ctx, rep)
+	res, err := f.exec.Report(ctx, rep)
+	id := res.ID
 	if err != nil || id != "77" {
 		t.Fatal(id, err)
 	}
@@ -136,8 +138,8 @@ func TestReportCreateThenUpdate(t *testing.T) {
 		*got = append(*got, sent{r.URL.Path, body})
 		_, _ = w.Write([]byte(`{}`))
 	}
-	if id, err := f.exec.Report(ctx, rep); err != nil || id != "77" {
-		t.Fatal(id, err)
+	if res, err := f.exec.Report(ctx, rep); err != nil || res.ID != "77" {
+		t.Fatal(res, err)
 	}
 	req := <-f.last
 	if s := (*got)[1]; req.Method != http.MethodPatch || s.path != "/s/77" || s.body["state"] != "ok" {

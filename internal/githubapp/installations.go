@@ -25,9 +25,10 @@ type Installations struct {
 var _ integration.EventObserver = (*Installations)(nil)
 
 // ObserveEvents records every installation event of a github delivery.
-func (r *Installations) ObserveEvents(ctx context.Context, integ string, events []integration.EventResult) {
+// It starts nothing, so it reports no results.
+func (r *Installations) ObserveEvents(ctx context.Context, integ, _ string, events []integration.EventResult) []integration.WorkflowResult {
 	if integ != "github" || r.Store == nil {
-		return
+		return nil
 	}
 	for _, ev := range events {
 		if ev.Error != "" || !strings.HasPrefix(ev.Event, "installation") {
@@ -46,9 +47,10 @@ func (r *Installations) ObserveEvents(ctx context.Context, integ string, events 
 			Removed:             ev.Event == "installation.deleted",
 		}
 		if err := r.Store.PutGitHubInstallation(ctx, row); err != nil && r.Log != nil {
-			r.Log.Warn("record github installation", "installation", id, "event", ev.Event, "err", err)
+			r.Log.Warn("record github installation", "err", err)
 		}
 	}
+	return nil
 }
 
 func installationID(v any) int64 {

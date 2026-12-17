@@ -2,12 +2,17 @@ package app
 
 import (
 	"context"
+	"errors"
+	"net/url"
+	"strings"
 	"sync"
 
+	"icaro/internal/checks"
 	"icaro/internal/config"
 	"icaro/internal/githubapp"
 	"icaro/internal/integration"
 	"icaro/internal/scheduler"
+	"icaro/internal/secrets"
 	"icaro/internal/service/integrationsvc"
 	"icaro/internal/workflow"
 )
@@ -16,6 +21,7 @@ import (
 type integrationsArea struct {
 	hub   *integration.Hub
 	sched *scheduler.Scheduler
+	rerun *checks.Rerunner
 }
 
 var integrationAreas sync.Map // *App -> *integrationsArea
@@ -27,9 +33,15 @@ func init() {
 			Dir: a.Layout.Integrations(), Store: a.Store, Secrets: a.Secrets,
 			Webhooks: a.Cfg.Webhooks, Settings: settings, Log: a.Log.With("component", "integrations"),
 		}
+		// Re-run on a GitHub check run reruns the run (ADR 0061); its
+		// catalog and enqueuer are set below, before anything runs.
+		rerun := &checks.Rerunner{Store: a.Store, Log: a.Log.With("component", "checks")}
 		if a.Store != nil {
 			// GitHub App installation events keep their record current.
-			o.Observers = append(o.Observers, &githubapp.Installations{Store: a.Store, Log: a.Log.With("component", "github-app")})
+			o.Observers = append(o.Observers, &githubapp.Installations{Store: a.Store, Log: a.Log.With("component", "github-app")}, rerun)
+		}
+		if a.Secrets != nil {
+			rerun.AppID = githubAppID(a.Secrets, settings)
 		}
 		if a.Secrets != nil {
 			// The GitHub App provider (ADR 0041) mints installation tokens
@@ -39,9 +51,10 @@ func init() {
 			o.Apps = apps
 		}
 		hub := integration.NewHub(o)
+		rerun.Catalog = hub.Catalog()
 		sched := scheduler.New(scheduler.Options{Store: a.Store, Log: a.Log.With("component", "scheduler")})
 		sched.SetSpecSource(integration.StoreSpecs{Store: a.Store})
-		integrationAreas.Store(a, &integrationsArea{hub: hub, sched: sched})
+		integrationAreas.Store(a, &integrationsArea{hub: hub, sched: sched, rerun: rerun})
 		a.Add(hub)
 		a.Add(sched)
 		a.API.IntegrationRoutes(integrationsvc.New(integrationsvc.Options{Hub: hub, Credentials: a.Secrets, Schedules: sched, PublicURL: a.Cfg.Daemon.PublicURL}))
@@ -81,8 +94,30 @@ func SetWorkflowEngine(a *App, e workflow.Enqueuer, src workflow.SpecSource) {
 	area := v.(*integrationsArea)
 	area.hub.SetEnqueuer(e)
 	area.sched.SetEnqueuer(e)
+	area.rerun.Enqueue = e
 	if src != nil {
 		area.hub.SetSpecSource(src)
 		area.sched.SetSpecSource(src)
+	}
+}
+
+// appCredentials is the secret store surface githubAppID reads.
+type appCredentials interface {
+	ResolveFor(ctx context.Context, name, host string) (string, error)
+}
+
+// githubAppID resolves github.app_id for the host GitHub's actions go to:
+// integrations.github.base_url's, or api.github.com.
+func githubAppID(sec appCredentials, settings func(string) config.IntegrationConfig) checks.AppID {
+	return func(ctx context.Context) (string, error) {
+		host := "api.github.com"
+		if u, err := url.Parse(settings("github").BaseURL); err == nil && u.Hostname() != "" {
+			host = strings.ToLower(u.Hostname())
+		}
+		id, err := sec.ResolveFor(ctx, "github."+integration.CredAppID, host)
+		if errors.Is(err, secrets.ErrNotFound) {
+			return "", nil
+		}
+		return strings.TrimSpace(id), err
 	}
 }

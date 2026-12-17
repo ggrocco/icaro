@@ -270,3 +270,22 @@ test("a call step links the caller's run and the child run", async ({ page }) =>
   await expect(page.getByText("Called by")).toBeVisible();
   await expect(page.getByRole("link", { name: "e2e-callee" })).toBeVisible();
 });
+
+test("the form editor adds a commit check with the reporter's target prefilled from the trigger", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "New workflow" }).click();
+  await page.getByLabel("Name", { exact: true }).first().fill("e2e-checks");
+  await page.getByRole("button", { name: "Add trigger" }).click();
+  await page.getByLabel("Trigger 1 kind").selectOption("int:github");
+  await page.getByLabel("Event", { exact: true }).selectOption("pull_request.opened");
+  await page.getByRole("button", { name: "Add check" }).click();
+  await expect(page.getByLabel("Check 1 integration")).toHaveValue("github");
+  await expect(page.getByLabel("Target sha")).toHaveValue("${{ trigger.head_sha }}");
+  await expect(page.getByLabel("Target repo")).toHaveValue("${{ trigger.repo }}");
+  // GitHub's default reporter is check runs: annotations and rerun.
+  await expect(page.getByLabel("Annotations", { exact: true })).toBeVisible();
+  await page.getByLabel(/Re-run on the provider/).check();
+  await page.getByRole("tab", { name: "YAML" }).click();
+  await expect(page.locator(".cm-content")).toContainText("rerun: true");
+  await expect(page.getByText("valid", { exact: true })).toBeVisible();
+});

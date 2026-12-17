@@ -395,12 +395,55 @@ func (v *validator) reporters() {
 		if r.Ignore != "" {
 			v.condition(p+"/ignore", r.Ignore, RootsIgnore)
 		}
+		v.reporterExtras(p, name, r)
 	}
 	switch {
 	case len(defaults) > 1:
 		v.add("/checks", fmt.Sprintf("only one reporter may be the default, not %s", strings.Join(defaults, ", ")))
 	case len(defaults) == 0 && len(v.m.Checks) > 1:
 		v.add("/checks", "with several reporters, mark one default: true")
+	}
+}
+
+// reporterExtras checks a reporter's fallback, annotations and link.
+func (v *validator) reporterExtras(p, name string, r Reporter) {
+	if r.Fallback != "" {
+		fb, ok := v.m.Checks[r.Fallback]
+		switch {
+		case r.Fallback == name:
+			v.add(p+"/fallback", "a reporter cannot be its own fallback")
+		case !ok:
+			is := Issue{Path: p + "/fallback", Message: fmt.Sprintf("unknown reporter %q", r.Fallback)}
+			if h := expr.Nearest(r.Fallback, sortedKeys(v.m.Checks)); h != "" {
+				is.Hint = fmt.Sprintf("did you mean %q?", h)
+			}
+			v.issues = append(v.issues, is)
+		case fb.Fallback != "":
+			v.add(p+"/fallback", fmt.Sprintf("reporter %s has a fallback of its own", r.Fallback))
+		default:
+			// A workflow's target is checked against this reporter, so
+			// it must also satisfy the fallback.
+			for _, f := range sortedKeys(fb.Target) {
+				if _, ok := r.Target[f]; !ok && fb.Target[f].Required && fb.Target[f].Default == nil {
+					v.add(p+"/fallback", fmt.Sprintf("fallback %s needs target field %q, which %s does not declare", r.Fallback, f, name))
+				}
+			}
+		}
+	}
+	if a := r.Annotations; a != nil {
+		if r.Update == "" {
+			v.add(p+"/annotations", "annotations are sent as repeated updates: the reporter needs an update action")
+		}
+		if a.Max < a.PerRequest {
+			v.add(p+"/annotations/max", fmt.Sprintf("max (%d) is below per_request (%d)", a.Max, a.PerRequest))
+		}
+	}
+	if r.Link != "" {
+		if a, ok := v.m.Actions[r.Create]; ok {
+			if _, ok := a.Outputs[r.Link]; !ok {
+				v.add(p+"/link", fmt.Sprintf("action %s has no output %q", r.Create, r.Link))
+			}
+		}
 	}
 }
 
@@ -416,6 +459,10 @@ func (v *validator) checkRef(path string, r expr.Ref, rep Reporter) {
 			is.Hint = "did you mean check." + h + "?"
 		}
 		v.issues = append(v.issues, is)
+		return
+	}
+	if field == "annotations" && rep.Annotations == nil {
+		v.add(path, "check.annotations needs the reporter's annotations block")
 		return
 	}
 	if field != "target" || len(r.Path) < 3 {

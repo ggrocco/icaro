@@ -45,10 +45,10 @@ The phase is built in two parts:
 
 ### Part B — GitHub check runs
 
-- [ ] **Actions.** `create-check-run` and `update-check-run` in `github.yaml`, with `auth: app` and `checks: write`, and the `check_run.rerequested`, `check_run.requested_action` and `check_suite.rerequested` events with `installation_id`. A `check-runs` reporter uses them, `default` once the App is configured, with a new reporter field `fallback: statuses`. Fixtures include an App delivery of each event.
-- [ ] **Annotations.** The rendered list is checked against the ADR's shape (relative paths, no `..`, known levels), dropped entries are counted in the summary, and batches of 50 are sent as repeated updates, up to the manifest's `max`. A fuzz target covers the annotation decoder.
-- [ ] **Fallback.** With no App configured, the same workflow reports commit statuses, and says once in the run log that check runs need App mode.
-- [ ] **Rerun.** A `check_run.rerequested` delivery reruns the run when all hold:
+- [x] **Actions.** `create-check-run` and `update-check-run` in `github.yaml`, with `auth: app` and `checks: write`, and the `check_run.rerequested`, `check_run.requested_action` and `check_suite.rerequested` events with `installation_id`. A `check-runs` reporter uses them, `default` once the App is configured, with a new reporter field `fallback: statuses`. Fixtures include an App delivery of each event.
+- [x] **Annotations.** The rendered list is checked against the ADR's shape (relative paths, no `..`, known levels), dropped entries are counted in the summary, and batches of 50 are sent as repeated updates, up to the manifest's `max`. A fuzz target covers the annotation decoder.
+- [x] **Fallback.** With no App configured, the same workflow reports commit statuses, and says once, as the check's note on the run page and in `icaro runs get`, that check runs need App mode ([ADR 0061](../adr/0061-commit-checks.md), settled while building Part B).
+- [x] **Rerun.** A `check_run.rerequested` delivery reruns the run when all hold:
   - the webhook verifies;
   - `check_run.app.id` is the configured App;
   - `external_id` names a run of this daemon;
@@ -56,7 +56,7 @@ The phase is built in two parts:
   - the workflow sets `rerun: true`.
 
   Any other delivery is recorded and ignored, with the reason. `check_suite.rerequested` reruns every matching run of that suite. The new run records the GitHub user who asked. Validation warns about `rerun` on a workflow with GitHub write access.
-- [ ] **UI.** The run page links each check to the provider, and the workflow editor offers the `checks` block with the integration's `target` fields.
+- [x] **UI.** The run page links each check to the provider, and the workflow editor offers the `checks` block with the integration's `target` fields.
 
 ## Acceptance criteria
 

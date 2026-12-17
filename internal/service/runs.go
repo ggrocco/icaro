@@ -57,6 +57,8 @@ type CheckInfo struct {
 	Step         string  `json:"step,omitempty"`
 	State        string  `json:"state"`
 	Off          string  `json:"off,omitempty"`
+	Note         string  `json:"note,omitempty"`
+	URL          string  `json:"url,omitempty"`
 	Error        string  `json:"error,omitempty"`
 	FailingSince *string `json:"failing_since,omitempty"`
 	Attempts     int     `json:"attempts,omitempty"`
@@ -532,7 +534,7 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 	}
 	for _, c := range checks {
 		info.Checks = append(info.Checks, CheckInfo{Integration: c.Integration, Reporter: c.Reporter, Name: c.Name, Step: c.StepID,
-			State: c.State, Off: c.OffReason, Error: c.Error, FailingSince: tsp(c.FailingSince), Attempts: c.Attempts,
+			State: c.State, Off: c.OffReason, Note: c.Note, URL: c.URL, Error: c.Error, FailingSince: tsp(c.FailingSince), Attempts: c.Attempts,
 			UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339)})
 	}
 	return info, nil

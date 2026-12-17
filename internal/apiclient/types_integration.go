@@ -101,6 +101,7 @@ type WorkflowResult struct {
 	Deduplicated bool   `json:"deduplicated,omitempty"`
 	Skipped      string `json:"skipped,omitempty"`
 	Error        string `json:"error,omitempty"`
+	RerunOf      string `json:"rerun_of,omitempty"`
 }
 
 // IntegrationSummary lists what one manifest can do.

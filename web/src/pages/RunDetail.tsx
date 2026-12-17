@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, appendLog, subscribeRun, terminal, type RunCheck, type RunInfo, type StepInfo, type StepLog } from "../api";
-import { checkNote, checkState, checksSettling } from "../checks";
+import { checkLink, checkNote, checkState, checksSettling } from "../checks";
 import { RunGraph } from "../components/lazy";
 import { Deadline, ErrorBox, Loading, PageHeader, Status, When, duration } from "../components/common";
 import { Icon } from "../components/icons";
@@ -263,7 +263,15 @@ function CommitChecks({ checks }: { checks: RunCheck[] }) {
         <tbody>
           {checks.map((c) => (
             <tr key={`${c.name}/${c.step ?? ""}`}>
-              <td>{c.name}</td>
+              <td>
+                {checkLink(c) ? (
+                  <a href={checkLink(c)} target="_blank" rel="noopener noreferrer">
+                    {c.name}
+                  </a>
+                ) : (
+                  c.name
+                )}
+              </td>
               <td>
                 <code>{`${c.integration}.${c.reporter}`}</code>
               </td>

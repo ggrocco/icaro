@@ -45,6 +45,8 @@ type RunCheck struct {
 	Step         string  `json:"step,omitempty"`
 	State        string  `json:"state"`
 	Off          string  `json:"off,omitempty"`
+	Note         string  `json:"note,omitempty"`
+	URL          string  `json:"url,omitempty"`
 	Error        string  `json:"error,omitempty"`
 	FailingSince *string `json:"failing_since,omitempty"`
 	Attempts     int     `json:"attempts,omitempty"`

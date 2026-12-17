@@ -168,13 +168,17 @@ func (v *validator) checkPrompt(path, s string, step int) {
 	v.checkRefs(path, rest, RootsPrompt, step)
 }
 
-// Warnings reports what is valid but worth a second look: today, agent
-// and bot steps whose prompt or message carries text from an integration
-// trigger, which an outsider may have written (ADRs 0037, 0052). They
-// never block a save.
+// Warnings reports what is valid but worth a second look: rerun on a
+// workflow that writes to GitHub (ADR 0061), and agent and bot steps
+// whose prompt or message carries text from an integration trigger,
+// which an outsider may have written (ADRs 0037, 0052). They never
+// block a save.
 func Warnings(s *Spec, opts Options) Issues {
-	var out Issues
-	if s == nil || len(s.IntegrationTriggers()) == 0 {
+	if s == nil {
+		return nil
+	}
+	out := rerunWarnings(s, opts)
+	if len(s.IntegrationTriggers()) == 0 {
 		return out
 	}
 	for i, st := range s.Steps {

@@ -137,9 +137,22 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 					}
 					target = append(target, s)
 				}
-				def := ""
+				var notes []string
 				if ri.Default {
-					def = " (default)"
+					notes = append(notes, "default")
+				}
+				if ri.Fallback != "" {
+					notes = append(notes, "fallback "+ri.Fallback)
+				}
+				if ri.Annotations > 0 {
+					notes = append(notes, fmt.Sprintf("annotations up to %d", ri.Annotations))
+				}
+				if ri.Rerun {
+					notes = append(notes, "rerun")
+				}
+				def := ""
+				if len(notes) > 0 {
+					def = " (" + strings.Join(notes, ", ") + ")"
 				}
 				fmt.Fprintf(w, "checks %s.%s%s: target{%s}\n", in.Name, r, def, strings.Join(intgSorted(target), ", "))
 			}
@@ -474,7 +487,7 @@ func newDeliveriesCmd(opts *Options) *cobra.Command {
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "delivery %s: %s\n", out.DeliveryID, out.Status)
 			for _, r := range out.Results {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s (%s): %s\n", r.Workflow, r.Event, intgFirst(r.RunID, r.Skipped, r.Error))
+				fmt.Fprintln(cmd.OutOrStdout(), resultLine(r))
 			}
 			return nil
 		},
@@ -532,4 +545,14 @@ func intgFirst(ss ...string) string {
 func intgSorted(s []string) []string {
 	sort.Strings(s)
 	return s
+}
+
+// resultLine is one workflow result of a delivery: the run it started,
+// or why it started none.
+func resultLine(r apiclient.WorkflowResult) string {
+	what := intgFirst(r.RunID, r.Skipped, r.Error)
+	if r.RerunOf != "" && r.RunID != "" {
+		what += " (rerun of " + r.RerunOf + ")"
+	}
+	return fmt.Sprintf("  %s (%s): %s", r.Workflow, r.Event, what)
 }
