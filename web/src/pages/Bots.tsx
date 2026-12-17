@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError } from "../api";
+import { ApiError, type Takeover } from "../api";
 import {
   author,
   botLabel,
   botsApi,
   canCancel,
   canRetry,
+  deliveryNote,
   firstLine,
+  handoffOf,
   parseOrigin,
   threadLabel,
   threadPending,
@@ -19,6 +21,7 @@ import {
 import { Empty, ErrorBox, Loading, PageHeader, Status, When, useLoad } from "../components/common";
 import { Icon } from "../components/icons";
 import { go, href } from "../router";
+import { ComputerPanel, HandoffCard, useTakeover } from "./BotComputer";
 
 // The thread page polls this often while a delivery is on its way.
 const pollMs = 1500;
@@ -30,6 +33,7 @@ export function Bots() {
   const [creating, setCreating] = useState(false);
   const list = useLoad(() => botsApi.list(all), [all]);
   const profiles = list.data?.profiles ?? [];
+  const computerProfiles = list.data?.computerProfiles ?? [];
   return (
     <section aria-labelledby="bots-title">
       <PageHeader
@@ -52,7 +56,7 @@ export function Bots() {
           restart it.
         </div>
       )}
-      {creating && profiles.length > 0 && <NewBotForm profiles={profiles} onCancel={() => setCreating(false)} />}
+      {creating && profiles.length > 0 && <NewBotForm profiles={profiles} computerProfiles={computerProfiles} onCancel={() => setCreating(false)} />}
       <Attention />
       {list.loading && !list.data && <Loading what="bots" />}
       {list.error && <ErrorBox error={list.error} retry={list.reload} />}
@@ -133,8 +137,8 @@ function Attention() {
   );
 }
 
-function NewBotForm({ profiles, onCancel }: { profiles: string[]; onCancel: () => void }) {
-  const [form, setForm] = useState({ name: "", display_name: "", profile: profiles[0], description: "", instructions: "" });
+function NewBotForm({ profiles, computerProfiles, onCancel }: { profiles: string[]; computerProfiles: string[]; onCancel: () => void }) {
+  const [form, setForm] = useState({ name: "", display_name: "", profile: profiles[0], computer: "", description: "", instructions: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Error | undefined>();
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
@@ -173,6 +177,7 @@ function NewBotForm({ profiles, onCancel }: { profiles: string[]; onCancel: () =
             ))}
           </select>
         </label>
+        {computerProfiles.length > 0 && <ComputerField value={form.computer} onChange={set("computer")} profiles={computerProfiles} />}
       </div>
       <label className="field">
         <span className="label">Description</span>
@@ -195,17 +200,56 @@ function NewBotForm({ profiles, onCancel }: { profiles: string[]; onCancel: () =
   );
 }
 
+// ComputerField picks the computer profile of a bot's own browser
+// (computers.profiles), or none.
+function ComputerField({
+  value,
+  onChange,
+  profiles,
+}: {
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
+  profiles: string[];
+}) {
+  const options = value && !profiles.includes(value) ? [value, ...profiles] : profiles;
+  return (
+    <label className="field" title="The bot's own browser, which it drives through the browser tools.">
+      <span className="label">Computer</span>
+      <select value={value} onChange={onChange}>
+        <option value="">None</option>
+        {options.map((p) => (
+          <option key={p}>{p}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 // BotPage is one bot: its controls, its threads, the conversation of one
-// thread (the main one by default) and its inbox.
+// thread (the main one by default), its computer and its inbox.
 export function BotPage({ name, thread = "main" }: { name: string; thread?: string }) {
   const bot = useLoad(() => botsApi.get(name), [name]);
+  if (bot.error) return <ErrorBox error={bot.error} retry={bot.reload} />;
+  if (!bot.data) return <Loading what="bot" />;
+  return <BotView bot={bot.data} thread={thread} onChange={(nb) => bot.setData(nb)} />;
+}
+
+function BotView({ bot: b, thread, onChange }: { bot: Bot; thread: string; onChange: (b: Bot) => void }) {
   // Bumped when a delivery settles or a message is sent, so the threads
   // and the inbox reload with the conversation.
   const [tick, setTick] = useState(0);
   const changed = () => setTick((t) => t + 1);
-  if (bot.error) return <ErrorBox error={bot.error} retry={bot.reload} />;
-  if (!bot.data) return <Loading what="bot" />;
-  const b = bot.data;
+  const { takeover, refresh } = useTakeover(b);
+  const [watching, setWatching] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const watch = () => {
+    setWatching(true);
+    panel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const handoffChanged = () => {
+    refresh();
+    changed();
+  };
   return (
     <section aria-labelledby="bot-title">
       <PageHeader
@@ -226,15 +270,24 @@ export function BotPage({ name, thread = "main" }: { name: string; thread?: stri
           All bots
         </a>
       </PageHeader>
-      <BotControls bot={b} onChange={(nb) => bot.setData(nb)} />
+      <BotControls bot={b} onChange={onChange} />
       {b.status === "paused" && (
         <div className="notice warn">This bot is paused: messages wait in its inbox until it is resumed.</div>
       )}
       {b.status === "archived" && <div className="notice">This bot is archived and read-only; its history stays.</div>}
       <div className="bot-layout">
         <Threads bot={b} selected={thread} tick={tick} />
-        <Conversation key={thread} bot={b} thread={thread} onChange={changed} />
+        <Conversation
+          key={thread}
+          bot={b}
+          thread={thread}
+          onChange={changed}
+          handoff={{ takeover, onWatch: b.computer ? watch : undefined, onChange: handoffChanged }}
+        />
       </div>
+      {b.computer && (
+        <ComputerPanel ref={panel} bot={b} takeover={takeover} watching={watching} onWatch={setWatching} onTakeover={handoffChanged} />
+      )}
       <Inbox bot={b} tick={tick} onChange={changed} />
     </section>
   );
@@ -336,11 +389,14 @@ function BotControls({ bot, onChange }: { bot: Bot; onChange: (b: Bot) => void }
 }
 
 function EditBot({ bot, onSaved, onCancel }: { bot: Bot; onSaved: (b: Bot) => void; onCancel: () => void }) {
-  const profiles = useLoad(() => botsApi.list().then((r) => r.profiles), []);
+  const lists = useLoad(() => botsApi.list(), []);
+  const profiles = lists.data?.profiles;
+  const computerProfiles = lists.data?.computerProfiles ?? [];
   const [form, setForm] = useState({
     display_name: bot.display_name ?? "",
     description: bot.description ?? "",
     profile: bot.profile,
+    computer: bot.computer ?? "",
     instructions: bot.instructions ?? "",
   });
   const [busy, setBusy] = useState(false);
@@ -353,6 +409,7 @@ function EditBot({ bot, onSaved, onCancel }: { bot: Bot; onSaved: (b: Bot) => vo
     const changes: BotChanges = {};
     for (const k of Object.keys(form) as (keyof typeof form)[]) if (form[k] !== (bot[k] ?? "")) changes[k] = form[k];
     if (changes.profile && !window.confirm(`Move ${bot.name} to the ${changes.profile} profile? Its running turns stop.`)) return;
+    if (changes.computer !== undefined && bot.computer && !window.confirm(`Change ${bot.name}'s computer? Its current computer stops.`)) return;
     setBusy(true);
     setErr(undefined);
     try {
@@ -363,7 +420,7 @@ function EditBot({ bot, onSaved, onCancel }: { bot: Bot; onSaved: (b: Bot) => vo
       setBusy(false);
     }
   };
-  const options = profiles.data?.includes(bot.profile) ? profiles.data : [bot.profile, ...(profiles.data ?? [])];
+  const options = profiles?.includes(bot.profile) ? profiles : [bot.profile, ...(profiles ?? [])];
   return (
     <form className="card bot-form" onSubmit={submit} aria-labelledby="edit-bot-title">
       <h2 id="edit-bot-title">Edit {bot.name}</h2>
@@ -380,6 +437,7 @@ function EditBot({ bot, onSaved, onCancel }: { bot: Bot; onSaved: (b: Bot) => vo
             ))}
           </select>
         </label>
+        {(computerProfiles.length > 0 || form.computer) && <ComputerField value={form.computer} onChange={set("computer")} profiles={computerProfiles} />}
       </div>
       <label className="field">
         <span className="label">Description</span>
@@ -438,10 +496,18 @@ function Threads({ bot, selected, tick }: { bot: Bot; selected: string; tick: nu
   );
 }
 
+// Handoff is what a conversation needs to show its bot's request for a
+// person (ADR 0056) on the message that asked.
+interface Handoff {
+  takeover?: Takeover;
+  onWatch?: () => void;
+  onChange: () => void;
+}
+
 // Conversation is one thread's messages with a box to send another; thread
 // "new" is a new task thread that the first message opens. It polls while
 // a delivery is on its way and calls onChange when one settles.
-function Conversation({ bot, thread, onChange }: { bot: Bot; thread: string; onChange: () => void }) {
+function Conversation({ bot, thread, onChange, handoff }: { bot: Bot; thread: string; onChange: () => void; handoff: Handoff }) {
   const fresh = thread === "new";
   const detail = useLoad(
     () =>
@@ -503,6 +569,7 @@ function Conversation({ bot, thread, onChange }: { bot: Bot; thread: string; onC
             bot={bot}
             m={m}
             closed={closed}
+            handoff={handoff}
             onChange={() => {
               detail.reload();
               onChange();
@@ -529,7 +596,7 @@ function Conversation({ bot, thread, onChange }: { bot: Bot; thread: string; onC
   );
 }
 
-function Message({ bot, m, closed, onChange }: { bot: Bot; m: BotMessage; closed: boolean; onChange: () => void }) {
+function Message({ bot, m, closed, handoff, onChange }: { bot: Bot; m: BotMessage; closed: boolean; handoff: Handoff; onChange: () => void }) {
   const o = parseOrigin(m.origin);
   const reply = m.role === "reply";
   return (
@@ -546,18 +613,27 @@ function Message({ bot, m, closed, onChange }: { bot: Bot; m: BotMessage; closed
       <div className="chat-text">{m.body}</div>
       {m.attachments && m.attachments.length > 0 && <p className="muted chat-note">Attached: {m.attachments.join(", ")}</p>}
       {m.delivery && <DeliveryState bot={bot} d={m.delivery} closed={closed} onChange={onChange} />}
+      {m.delivery && <HandoffOf bot={bot} delivery={m.delivery.id} handoff={handoff} />}
     </li>
   );
+}
+
+// HandoffOf is the takeover card of the delivery that asked for a person.
+function HandoffOf({ bot, delivery, handoff }: { bot: Bot; delivery: string; handoff: Handoff }) {
+  const t = handoffOf(handoff.takeover, delivery);
+  if (!t) return null;
+  return <HandoffCard bot={bot} takeover={t} onWatch={handoff.onWatch} onChange={handoff.onChange} />;
 }
 
 // DeliveryState is how a message's delivery is going, with what a person
 // can do about it; a closed thread takes no retry.
 function DeliveryState({ bot, d, closed, onChange }: { bot: Bot; d: BotDelivery; closed: boolean; onChange: () => void }) {
   if (d.status === "completed") return null;
+  const note = deliveryNote(d);
   return (
     <div className="row delivery-state">
       <Status status={d.status} />
-      {d.error && <span className="muted small">{d.error}</span>}
+      {note && <span className="muted small">{note}</span>}
       <DeliveryActions bot={bot} d={d} closed={closed} onChange={onChange} />
     </div>
   );
@@ -710,7 +786,7 @@ function Inbox({ bot, tick, onChange }: { bot: Bot; tick: number; onChange: () =
                   </td>
                   <td>
                     <Status status={d.status} />
-                    {d.error && <div className="muted small">{d.error}</div>}
+                    {deliveryNote(d) && <div className="muted small">{deliveryNote(d)}</div>}
                   </td>
                   <td>
                     <div className="row">

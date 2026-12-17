@@ -236,10 +236,16 @@ func (e *DockerEgress) startProxy(ctx context.Context, profile, image, hash stri
 
 // helperImage returns the image that contains /icaro.
 func (e *DockerEgress) helperImage(ctx context.Context) (string, error) {
-	if e.HelperImage != "" {
-		return e.HelperImage, e.Engine.EnsureImage(ctx, e.HelperImage)
+	return ensureHelperImage(ctx, e.Engine, e.HelperImage, e.HelperBinary)
+}
+
+// ensureHelperImage returns image, pulled if missing, or with none the
+// helper image built from the static binary bin (the running executable
+// when empty), imported once.
+func ensureHelperImage(ctx context.Context, eng Engine, image, bin string) (string, error) {
+	if image != "" {
+		return image, eng.EnsureImage(ctx, image)
 	}
-	bin := e.HelperBinary
 	if bin == "" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -251,10 +257,10 @@ func (e *DockerEgress) helperImage(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := e.Engine.ImageDigest(ctx, ref); err == nil {
+	if _, err := eng.ImageDigest(ctx, ref); err == nil {
 		return ref, nil
 	}
-	if err := e.Engine.ImportImage(ctx, bytes.NewReader(data), ref, nil); err != nil {
+	if err := eng.ImportImage(ctx, bytes.NewReader(data), ref, nil); err != nil {
 		return "", fmt.Errorf("import helper image: %w", err)
 	}
 	return ref, nil

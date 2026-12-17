@@ -40,11 +40,14 @@ func TestBots(t *testing.T) {
 		}
 
 		Now = func() time.Time { return t0.Add(time.Minute) }
-		b.Description, b.Profile, b.Instructions = "Vendor invoices", "codex", "Be thorough."
+		if b.Computer != "" {
+			t.Fatalf("a bot has no computer unless one is named: %+v", b)
+		}
+		b.Description, b.Profile, b.Instructions, b.Computer = "Vendor invoices", "codex", "Be thorough.", "web"
 		if err := s.UpdateBot(ctx, b); err != nil || !b.UpdatedAt.Equal(t0.Add(time.Minute)) {
 			t.Fatal(err, b.UpdatedAt)
 		}
-		if got, _ := s.GetBot(ctx, "billing"); got.Profile != "codex" || got.Instructions != "Be thorough." || got.Name != "billing" {
+		if got, _ := s.GetBot(ctx, "billing"); got.Profile != "codex" || got.Instructions != "Be thorough." || got.Computer != "web" || got.Name != "billing" {
 			t.Fatalf("update: %+v", got)
 		}
 		if err := s.UpdateBot(ctx, &BotRow{ID: "b_missing"}); !errors.Is(err, ErrNotFound) {
@@ -81,8 +84,22 @@ func TestBots(t *testing.T) {
 			t.Fatalf("list all, by name: %+v %v", all, err)
 		}
 
+		// Deleting a bot deletes its computer and the computer's takeovers.
+		c, err := s.EnsureComputer(ctx, ComputerOwnerBot, b.ID, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RequestTakeover(ctx, &TakeoverRow{ComputerID: c.ID, RequestedBy: b.ID, DeliveryID: "d1"}); err != nil {
+			t.Fatal(err)
+		}
 		if err := s.DeleteBot(ctx, b.ID); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := s.GetComputer(ctx, c.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("the bot's computer outlived it: %v", err)
+		}
+		if tk, err := s.ListTakeovers(ctx, c.ID, 0); err != nil || len(tk) != 0 {
+			t.Fatalf("the computer's takeovers outlived it: %+v %v", tk, err)
 		}
 		if err := s.DeleteBot(ctx, b.ID); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("delete twice: %v", err)

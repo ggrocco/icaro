@@ -68,7 +68,27 @@ sessions:
 
 The `claude` allowlist leaves out `sentry.io`, Claude Code's error reporting: Sentry is a shared ingest service anyone can send data to, so allowing it gives a prompt-injected agent a way out. Claude Code works without it. To send its crash reports anyway, add `sentry.io` to the profile's `egress` list. Configs written by an older `icaro setup` may still list it; remove it there to close that path.
 
-`--profile NAME` on `session create`, `sh`, `claude`, `codex` and `gemini` picks another profile. Gemini CLI runs in interactive sessions only; the workflow assistant and `agent` steps support `claude` and `codex`. A profile can also have a desktop with Chrome: see [Browser sessions](browser.md). `icaro setup` pulls each image and pins it by digest; `icaro doctor` reports a pinned image that is missing or changed, and `--fix` pulls it again by its digest. The agent base image is built from [`images/agent-base/Dockerfile`](../images/agent-base/Dockerfile) (`make image-agent`).
+`--profile NAME` on `session create`, `sh`, `claude`, `codex` and `gemini` picks another profile. Gemini CLI runs in interactive sessions only; the workflow assistant and `agent` steps support `claude` and `codex`. A profile can also give its sessions a browser: a desktop (see [Browser sessions](browser.md)) or a [computer](#a-sessions-computer), which are both a computer. `icaro setup` pulls each image and pins it by digest; `icaro doctor` reports a pinned image that is missing or changed, and `--fix` pulls it again by its digest. The agent base image is built from [`images/agent-base/Dockerfile`](../images/agent-base/Dockerfile) (`make image-agent`).
+
+## A session's computer
+
+A coding session can have its own **computer**: a desktop and browser in a container of its own, apart from the agent's container, built like a [bot's computer](bots.md#a-bots-computer) ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). A profile with a [desktop](browser.md) gets one with the profile's own `egress` list and `runtime`. Or name a computer profile in the agent profile:
+
+```yaml
+computers:
+  profiles:
+    web:
+      egress: []        # no website; the session's own preview is always reachable
+profiles:
+  claude:
+    computer: web       # a name under computers.profiles
+```
+
+- **Tools.** The agent is served the [browser tools](bots.md#browser-tools) on its MCP socket, all but `browser_handoff`, and never holds the browser's DevTools endpoint. The first call starts the computer. An `agent` step run under the profile gets a computer of its own the same way.
+- **Its own preview.** While the session's [preview](previews.md) runs, the computer opens it at the address people use, such as `http://fix-login.localhost:8780`. The computer's proxy holds one route for it, to the preview's service, and never goes through the preview proxy, so another session's preview is refused, by its address and by its service's name. A new preview port restarts the computer with the new route. Other hosts are the computer profile's `egress` list, as for a bot.
+- **Lifecycle.** The computer runs only while the session runs, and stops with it. Removing the session removes the computer and its directory, `~/.icaro/computers/<session id>`, with the browser profile and what it holds. An agent step's computer goes when the step ends. Idle computers stop after `computers.idle_timeout`, and session and bot computers share `computers.max_active`.
+- **Files.** Downloads land in the session's `/workspace/downloads`, which is its worktree's `downloads/` directory: untracked files git will show until you move or ignore them. Uploads come from `/workspace`. Both copies follow the bot rules: regular files, never through a link, at most `computers.max_file_mb`.
+- **Watch and take control.** `icaro session desktop ID` opens the computer's screen, starting the computer if it is not running. **Take control** there holds the computer: the agent's browser tools are refused with `person_has_control` until you release it. Each open and each lease is in the vault's audit trail.
 
 ## Profile homes and `icaro login`
 
@@ -169,7 +189,7 @@ Every session runs on the [container baseline](security.md#what-you-can-rely-on)
 | gVisor | `runsc` | A user-space kernel between the container and yours | Linux, gVisor registered with Docker |
 | MicroVM | `io.containerd.kata.v2` | A guest kernel in a hardware-virtualized VM | Linux with KVM, Kata Containers 3.x |
 
-Docker Desktop on macOS and Windows offers only the first level. A [browser profile](browser.md) is the one that most needs a stronger level, because Chrome runs without its own sandbox there.
+Docker Desktop on macOS and Windows offers only the first level. A [browser profile](browser.md)'s computer, where Chrome runs without its own sandbox, takes the strongest level the host has unless its profile names a runtime.
 
 ## Stronger isolation (gVisor)
 

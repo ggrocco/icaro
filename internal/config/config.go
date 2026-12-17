@@ -25,9 +25,24 @@ const CurrentVersion = clientconfig.CurrentVersion
 // DefaultAgentImage is the agent base image (architecture §5).
 const DefaultAgentImage = "ghcr.io/ggrocco/icaro-agent-base:latest"
 
-// DefaultBrowserImage is the agent image with Chrome and a light desktop
-// (ADR 0050), the default image of a profile with a desktop.
-const DefaultBrowserImage = "ghcr.io/ggrocco/icaro-agent-browser:latest"
+// RetiredBrowserImage is the agent image with Chrome and a light desktop
+// of ADR 0050. A desktop is now a computer (ADR 0053, settled question
+// 3): a profile that still names this image runs it as an ordinary agent
+// image for one release, and doctor warns about it.
+const RetiredBrowserImage = "ghcr.io/ggrocco/icaro-agent-browser:latest"
+
+// IsRetiredBrowserImage reports whether image is the agent-browser image,
+// under any registry, tag or digest.
+func IsRetiredBrowserImage(image string) bool {
+	ref, _, _ := strings.Cut(strings.TrimSpace(image), "@")
+	name := ref[strings.LastIndex(ref, "/")+1:]
+	name, _, _ = strings.Cut(name, ":")
+	return name == "icaro-agent-browser"
+}
+
+// DefaultComputerImage is the computer image (ADR 0053): the browser and
+// desktop that `icaro computer-host` supervises, and nothing else.
+const DefaultComputerImage = "ghcr.io/ggrocco/icaro-computer:latest"
 
 // Config is the daemon's configuration. The client's keys (daemon.url,
 // daemon.token) are in clientconfig.Settings.
@@ -53,6 +68,130 @@ type Config struct {
 	Update       UpdateConfig                 `yaml:"update"`
 	Vault        VaultConfig                  `yaml:"vault"`
 	Bots         BotsConfig                   `yaml:"bots"`
+	Computers    ComputersConfig              `yaml:"computers"`
+}
+
+// ComputersConfig tunes computers: a desktop and browser in their own
+// container, network and egress proxy, driven through the daemon's
+// browser tools (ADR 0053).
+type ComputersConfig struct {
+	// MaxActive caps computers running at once; a browser call over the
+	// cap waits for a slot.
+	MaxActive int `yaml:"max_active"`
+	// IdleTimeout stops a computer this long after its last use; its
+	// browser profile stays.
+	IdleTimeout time.Duration `yaml:"idle_timeout"`
+	// HandoffTimeout ends a person's control lease after this long with no
+	// input (ADR 0056). A handoff nobody has taken waits, like an approval.
+	HandoffTimeout time.Duration `yaml:"handoff_timeout"`
+	// Image is the computer image. A computer pins the digest it resolves
+	// to when it first starts, and keeps it until it is reset.
+	Image string `yaml:"image"`
+	// MaxFileMB caps each file a computer downloads into a workspace, or
+	// uploads from one.
+	MaxFileMB int64 `yaml:"max_file_mb"`
+	// Profiles are the computer profiles a bot or an agent profile names.
+	Profiles map[string]ComputerProfile `yaml:"profiles"`
+}
+
+// ComputerProfile is one computer profile (ADR 0053).
+type ComputerProfile struct {
+	// Egress lists the hosts the browser reaches through the computer's
+	// proxy, in ParseComputerRule's grammar. Empty reaches no website;
+	// "*" (any public host) is written here explicitly, never implied.
+	Egress []string `yaml:"egress"`
+	// Runtime is the OCI runtime. Empty picks Kata where its doctor check
+	// passes, else runsc where Docker has it; runc only when set.
+	Runtime string `yaml:"runtime"`
+	// Resolution is the screen size, WIDTHxHEIGHT (default 1920x1080).
+	Resolution string `yaml:"resolution,omitempty"`
+	// ShmMB sizes /dev/shm, which Chrome needs to be large (default 2048).
+	ShmMB int `yaml:"shm_mb,omitempty"`
+	// Limits override the top-level limits for this profile's computers;
+	// a zero field keeps the top-level value.
+	Limits ComputerLimits `yaml:"limits"`
+}
+
+// ComputerLimits are a computer profile's resource ceilings.
+type ComputerLimits struct {
+	MemoryMB int64   `yaml:"memory_mb"`
+	CPUs     float64 `yaml:"cpus"`
+	Pids     int64   `yaml:"pids"`
+}
+
+// ScreenResolution is the profile's screen size, or the default.
+func (p ComputerProfile) ScreenResolution() string {
+	if p.Resolution == "" {
+		return DefaultDesktopResolution
+	}
+	return p.Resolution
+}
+
+// ShmBytes is the size of the profile's /dev/shm, or the default.
+func (p ComputerProfile) ShmBytes() int64 {
+	mb := DefaultDesktopShmMB
+	if p.ShmMB != 0 {
+		mb = p.ShmMB
+	}
+	return int64(mb) << 20
+}
+
+// ComputerLimits are the ceilings of a computer of the named profile:
+// the profile's own where it sets them, else the top-level limits.
+func (c *Config) ComputerLimits(profile string) Limits {
+	l := c.Limits
+	p, _ := c.ComputerProfile(profile)
+	o := p.Limits
+	if o.MemoryMB > 0 {
+		l.MemoryMB = o.MemoryMB
+	}
+	if o.CPUs > 0 {
+		l.CPUs = o.CPUs
+	}
+	if o.Pids > 0 {
+		l.Pids = o.Pids
+	}
+	return l
+}
+
+// DesktopComputerPrefix starts the name of the computer a desktop
+// profile implies, "desktop:<profile>". No computer profile's name has a
+// colon.
+const DesktopComputerPrefix = "desktop:"
+
+// SessionComputer is the computer profile a coding session of agent
+// profile name gets (ADR 0053, settled questions 2 and 3): the one the
+// profile names, or, for a desktop profile that names none, the computer
+// its desktop implies; "" for none.
+func (c *Config) SessionComputer(profile string) string {
+	p, ok := c.Profiles[profile]
+	switch {
+	case !ok:
+		return ""
+	case p.Computer != "":
+		return p.Computer
+	case p.HasDesktop():
+		return DesktopComputerPrefix + profile
+	}
+	return ""
+}
+
+// ComputerProfile returns computer profile name: one of
+// computers.profiles, or the computer a desktop profile implies. That one
+// is what the desktop's browser had in the agent's container (ADR 0050):
+// the profile's own egress list and runtime, at the desktop's screen size
+// and /dev/shm. With no runtime set, it runs on the strongest the host
+// has, as any computer does.
+func (c *Config) ComputerProfile(name string) (ComputerProfile, bool) {
+	if p, ok := c.Computers.Profiles[name]; ok {
+		return p, true
+	}
+	profile, ok := strings.CutPrefix(name, DesktopComputerPrefix)
+	if !ok || c.SessionComputer(profile) != name {
+		return ComputerProfile{}, false
+	}
+	p := c.Profiles[profile]
+	return ComputerProfile{Egress: slices.Clone(p.Egress), Runtime: p.Runtime, Resolution: p.Desktop.Resolution, ShmMB: p.Desktop.ShmMB}, true
 }
 
 // BotsConfig tunes bots (ADR 0051).
@@ -169,17 +308,26 @@ type ProfileConfig struct {
 	// gets a base URL on the profile's egress proxy and a per-session
 	// placeholder, and the daemon adds the key host-side (ADR 0028).
 	Inject map[string]string `yaml:"inject,omitempty"`
-	// Desktop gives the profile's sessions a virtual display, a window
-	// manager, a VNC server and Google Chrome (ADR 0050).
+	// Desktop gives the profile's coding sessions a computer, shown on
+	// the session's desktop page (ADR 0050, ADR 0053 settled question 3):
+	// the one Computer names, or else one with the profile's egress list
+	// and runtime, at the desktop's screen size.
 	Desktop *DesktopConfig `yaml:"desktop,omitempty"`
+	// Computer names a computer profile (computers.profiles): each of the
+	// profile's coding sessions then gets its own computer, driven
+	// through the browser tools on the session's MCP socket (ADR 0053,
+	// settled question 2).
+	Computer string `yaml:"computer,omitempty"`
 }
 
-// DesktopConfig is a profile's desktop (ADR 0050).
+// DesktopConfig is a profile's desktop (ADR 0050): its sessions' computer.
 type DesktopConfig struct {
 	Enabled bool `yaml:"enabled"`
-	// Resolution is the screen size, WIDTHxHEIGHT (default 1920x1080).
+	// Resolution is the computer's screen size, WIDTHxHEIGHT (default
+	// 1920x1080), when the profile names no computer profile.
 	Resolution string `yaml:"resolution,omitempty"`
-	// ShmMB sizes /dev/shm, which Chrome needs to be large (default 2048).
+	// ShmMB sizes the computer's /dev/shm, which Chrome needs to be large
+	// (default 2048), when the profile names no computer profile.
 	ShmMB int `yaml:"shm_mb,omitempty"`
 }
 
@@ -193,7 +341,7 @@ const (
 
 var resolutionRe = regexp.MustCompile(`^([0-9]{3,5})x([0-9]{3,5})$`)
 
-// HasDesktop reports whether the profile's sessions get a desktop.
+// HasDesktop reports whether the profile's coding sessions get a desktop.
 func (p ProfileConfig) HasDesktop() bool { return p.Desktop != nil && p.Desktop.Enabled }
 
 // DesktopResolution is the profile's screen size, or the default.
@@ -217,20 +365,62 @@ func validateDesktop(name string, d *DesktopConfig) []error {
 	if d == nil {
 		return nil
 	}
+	return validateScreen("profiles."+name+".desktop", d.Resolution, d.ShmMB)
+}
+
+// validateScreen checks a desktop's or a computer's resolution and
+// /dev/shm size under key; zero values take the defaults.
+func validateScreen(key, resolution string, shmMB int) []error {
 	var errs []error
-	if d.Resolution != "" {
-		m := resolutionRe.FindStringSubmatch(d.Resolution)
+	if resolution != "" {
+		m := resolutionRe.FindStringSubmatch(resolution)
 		w, h := 0, 0
 		if m != nil {
 			w, _ = strconv.Atoi(m[1])
 			h, _ = strconv.Atoi(m[2])
 		}
 		if m == nil || w < 640 || h < 480 || w > 7680 || h > 4320 {
-			errs = append(errs, fmt.Errorf("profiles.%s.desktop.resolution: %q must be WIDTHxHEIGHT, from 640x480 to 7680x4320", name, d.Resolution))
+			errs = append(errs, fmt.Errorf("%s.resolution: %q must be WIDTHxHEIGHT, from 640x480 to 7680x4320", key, resolution))
 		}
 	}
-	if d.ShmMB != 0 && (d.ShmMB < minDesktopShmMB || d.ShmMB > maxDesktopShmMB) {
-		errs = append(errs, fmt.Errorf("profiles.%s.desktop.shm_mb must be between %d and %d", name, minDesktopShmMB, maxDesktopShmMB))
+	if shmMB != 0 && (shmMB < minDesktopShmMB || shmMB > maxDesktopShmMB) {
+		errs = append(errs, fmt.Errorf("%s.shm_mb must be between %d and %d", key, minDesktopShmMB, maxDesktopShmMB))
+	}
+	return errs
+}
+
+// validateComputers checks computers.* (ADR 0053).
+func validateComputers(c ComputersConfig) []error {
+	var errs []error
+	if c.MaxActive < 1 {
+		errs = append(errs, errors.New("computers.max_active must be >= 1"))
+	}
+	if strings.TrimSpace(c.Image) == "" {
+		errs = append(errs, errors.New("computers.image must name an image"))
+	}
+	if c.MaxFileMB < 1 {
+		errs = append(errs, errors.New("computers.max_file_mb must be >= 1"))
+	}
+	for key, d := range map[string]time.Duration{"idle_timeout": c.IdleTimeout, "handoff_timeout": c.HandoffTimeout} {
+		if d <= 0 {
+			errs = append(errs, fmt.Errorf("computers.%s must be > 0", key))
+		}
+	}
+	for name, p := range c.Profiles {
+		key := "computers.profiles." + name
+		if !profileNameRe.MatchString(name) {
+			errs = append(errs, fmt.Errorf("computer profile name %q must match %s", name, profileNameRe))
+		}
+		// The computer's egress proxy reads entries with the same parser.
+		for _, h := range p.Egress {
+			if _, err := netguard.ParseComputerRule(h); err != nil {
+				errs = append(errs, fmt.Errorf("%s.egress: %w", key, err))
+			}
+		}
+		errs = append(errs, validateScreen(key, p.Resolution, p.ShmMB)...)
+		if l := p.Limits; l.MemoryMB < 0 || l.CPUs < 0 || l.Pids < 0 {
+			errs = append(errs, fmt.Errorf("%s.limits must not be negative (0 keeps the top-level limit)", key))
+		}
 	}
 	return errs
 }
@@ -512,6 +702,11 @@ func Defaults() map[string]any {
 		"bots.thread_idle_close":       "168h",
 		"bots.max_delegation_depth":    3,
 		"bots.max_deliveries_per_root": 32,
+		"computers.max_active":         2,
+		"computers.idle_timeout":       "15m",
+		"computers.handoff_timeout":    "30m",
+		"computers.image":              DefaultComputerImage,
+		"computers.max_file_mb":        512,
 		"memory.distill.enabled":       true,
 		"memory.distill.model":         "auto",
 		"memory.distill.cpus":          2.0,
@@ -559,10 +754,9 @@ func Load(path string) (*Config, error) {
 			}
 		}
 		if p.Image == "" {
+			// A desktop is a computer, so the agent's image is the
+			// ordinary one (ADR 0053, settled question 3).
 			p.Image = DefaultAgentImage
-			if p.HasDesktop() {
-				p.Image = DefaultBrowserImage
-			}
 		}
 		profiles[name] = p
 	}
@@ -631,10 +825,23 @@ func (c *Config) Validate() error {
 		// ADR 0058).
 		for _, h := range p.Egress {
 			if _, err := netguard.ParseRule(h); err != nil {
+				if strings.TrimSpace(h) == netguard.AnyPublic {
+					err = fmt.Errorf("%q (any public host) is accepted only in computers.profiles", h)
+				}
 				errs = append(errs, fmt.Errorf("profiles.%s.egress: %w", name, err))
 			}
 		}
 		errs = append(errs, validateDesktop(name, p.Desktop)...)
+		if p.Computer != "" {
+			if _, ok := c.Computers.Profiles[p.Computer]; !ok {
+				errs = append(errs, fmt.Errorf("profiles.%s.computer: %q is not in computers.profiles", name, p.Computer))
+			}
+			if d := p.Desktop; d != nil && (d.Resolution != "" || d.ShmMB != 0) {
+				// The desktop is the named computer, whose profile sets
+				// its screen.
+				errs = append(errs, fmt.Errorf("profiles.%s.desktop: set resolution and shm_mb in computers.profiles.%s, the computer the profile names", name, p.Computer))
+			}
+		}
 		for prov, secret := range p.Inject {
 			if !slices.Contains(InjectProviders, prov) {
 				errs = append(errs, fmt.Errorf("profiles.%s.inject: unknown provider %q (known: %s)", name, prov, strings.Join(InjectProviders, ", ")))
@@ -679,6 +886,7 @@ func (c *Config) Validate() error {
 		// A chain's first delivery counts, so 1 would let no bot delegate.
 		errs = append(errs, errors.New("bots.max_deliveries_per_root must be >= 2"))
 	}
+	errs = append(errs, validateComputers(c.Computers)...)
 	seen := map[string]bool{}
 	for _, p := range c.Workflows.AgentProfiles {
 		prof, ok := c.Profiles[p]

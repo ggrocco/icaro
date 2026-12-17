@@ -70,6 +70,8 @@ type Options struct {
 	Images  ImageResolver
 	Preview PreviewHook    // optional
 	Memory  MemoryAttacher // optional
+	// Computers follows coding sessions with a computer (optional).
+	Computers ComputerHook
 	// Bots serves bot sessions' MCP tools (optional).
 	Bots BotAttacher
 	// Assist serves the assistant's tools to assist sessions, and
@@ -138,6 +140,28 @@ func New(o Options) *Manager {
 
 // SetPreviewHook attaches the preview facet. Call before Run.
 func (m *Manager) SetPreviewHook(h PreviewHook) { m.o.Preview = h }
+
+// SetComputerHook attaches the computer facet of coding sessions. Call
+// before Run.
+func (m *Manager) SetComputerHook(h ComputerHook) { m.o.Computers = h }
+
+// computerEnded tells the computer manager that a coding session with a
+// computer stopped, or with removed that it is gone. A failure is logged:
+// the computer stops when idle, and Reconcile settles it at the next start.
+func (m *Manager) computerEnded(ctx context.Context, row *store.SessionRow, removed bool) {
+	if m.o.Computers == nil || (row.Kind != KindAgent && row.Kind != KindStep) || m.o.Config.SessionComputer(row.Profile) == "" {
+		return
+	}
+	var err error
+	if removed {
+		err = m.o.Computers.SessionRemoved(ctx, row.ID)
+	} else {
+		err = m.o.Computers.SessionStopped(ctx, row.ID)
+	}
+	if err != nil {
+		m.o.Log.Warn("session computer", "session", row.ID, "removed", removed, "err", err)
+	}
+}
 
 // SetMemoryAttacher attaches the memory facet. Call before Run.
 func (m *Manager) SetMemoryAttacher(a MemoryAttacher) { m.o.Memory = a }
@@ -520,13 +544,18 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 		if err != nil {
 			return "", err
 		}
-		if prof.HasDesktop() && row.Kind != KindAssist && row.Kind != KindBot {
-			if preamble != "" {
-				preamble += "\n\n"
-			}
-			preamble += creds.BrowserPreamble
-			if err := agent.ConfigureBrowser(files); err != nil {
+		if row.Kind == KindAgent || row.Kind == KindStep {
+			// A desktop is a computer, driven with the browser tools on
+			// the session's MCP server (ADR 0053, settled question 3); a
+			// layer from before keeps no browser server of its own.
+			if err := agent.DropLegacyBrowser(files); err != nil {
 				return "", fmt.Errorf("configure %s: %w", agent.Name, err)
+			}
+			if (relay || withMCP) && cfg.SessionComputer(row.Profile) != "" {
+				if preamble != "" {
+					preamble += "\n\n"
+				}
+				preamble += creds.ComputerPreamble
 			}
 		}
 		var mcpCommand []string
@@ -557,7 +586,7 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 			Workspace: workspace, GitDir: gitDir, Home: home, IcaroDir: icaroDir,
 			Extra:   extra,
 			Limits:  sandbox.Limits{MemoryBytes: cfg.Limits.MemoryMB << 20, NanoCPUs: int64(cfg.Limits.CPUs * 1e9), Pids: cfg.Limits.Pids, NoFile: cfg.Limits.NoFile},
-			Runtime: prof.Runtime, Egress: att, Desktop: desktopOf(prof),
+			Runtime: prof.Runtime, Egress: att,
 		}.Build()
 		id, err := m.o.Engine.CreateContainerOn(ctx, spec, ns)
 		if err != nil {
@@ -836,6 +865,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (*Session, error) {
 	if _, err := m.o.Store.UpdateSessionIf(ctx, row, StatusStopped); err != nil {
 		return nil, err
 	}
+	m.computerEnded(ctx, row, false)
 	m.nudge()
 	return toSession(row), nil
 }
@@ -918,6 +948,7 @@ func (m *Manager) Remove(ctx context.Context, id string, keepWorktree bool) erro
 		_ = os.RemoveAll(m.icaroDir(id))
 		return m.o.Store.DeleteSession(ctx, id)
 	}
+	m.computerEnded(ctx, row, true)
 	if m.o.Preview != nil && row.WorktreePath != "" {
 		if err := m.o.Preview.WorktreeRemoved(ctx, row.ID, row.WorktreePath); err != nil {
 			m.o.Log.Warn("preview cleanup", "session", id, "err", err)
@@ -1060,6 +1091,7 @@ func (m *Manager) orphan(ctx context.Context, row *store.SessionRow, reason stri
 			m.o.Log.Warn("stop orphaned container", "session", row.ID, "container", short(row.ContainerID), "err", err)
 		}
 	}
+	m.computerEnded(ctx, row, false)
 	return nil
 }
 
@@ -1246,12 +1278,4 @@ func (r *registry) takeIf(id string, s *memServer) bool {
 		}
 	})
 	return ok
-}
-
-// desktopOf is the container desktop of a profile, nil without one.
-func desktopOf(p config.ProfileConfig) *container.Desktop {
-	if !p.HasDesktop() {
-		return nil
-	}
-	return &container.Desktop{Resolution: p.DesktopResolution(), ShmBytes: p.DesktopShmBytes()}
 }

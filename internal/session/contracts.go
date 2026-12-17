@@ -100,6 +100,15 @@ type PreviewHook interface {
 	WorktreeRemoved(ctx context.Context, sessionID, worktreePath string) error
 }
 
+// ComputerHook lets the computer manager follow the coding sessions whose
+// profile names a computer (ADR 0053, settled question 2): a session that
+// stops stops its computer, and one removed takes its computer, browser
+// profile included, with it.
+type ComputerHook interface {
+	SessionStopped(ctx context.Context, sessionID string) error
+	SessionRemoved(ctx context.Context, sessionID string) error
+}
+
 // AssistAttacher serves the workflow assistant's MCP tools for one assist
 // session on a Unix socket; the tools resolve the chat from the identity's
 // session id, server-side.

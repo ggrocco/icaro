@@ -31,6 +31,11 @@ updates:
     directory: /images/agent-base
     schedule:
       interval: weekly
+  # The computer image (ADR 0053) starts from the same Debian digest.
+  - package-ecosystem: docker
+    directory: /images/computer
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
