@@ -43,6 +43,9 @@ func TestEndpoints(t *testing.T) {
 		body   string // expected JSON body, "" for none
 	}{
 		{"Health", func(ctx context.Context, c *Client) error { return c.Health(ctx) }, "GET", "/healthz", ""},
+		{"UpdateStatus", func(ctx context.Context, c *Client) error { _, err := c.UpdateStatus(ctx); return err }, "GET", "/api/v1/update", ""},
+		{"CheckUpdate", func(ctx context.Context, c *Client) error { _, err := c.CheckUpdate(ctx); return err }, "POST", "/api/v1/update/check", ""},
+		{"SkipUpdate", func(ctx context.Context, c *Client) error { _, err := c.SkipUpdate(ctx, "v1.2.3"); return err }, "POST", "/api/v1/update/skip", `{"version":"v1.2.3"}`},
 		{"Schema", func(ctx context.Context, c *Client) error { _, err := c.Schema(ctx); return err }, "GET", "/api/v1/schema/workflow", ""},
 		{"Validate", func(ctx context.Context, c *Client) error { _, err := c.Validate(ctx, "name: x"); return err }, "POST", "/api/v1/workflows/validate", ""},
 		{"ApplyWorkflow", func(ctx context.Context, c *Client) error { _, err := c.ApplyWorkflow(ctx, "name: x"); return err }, "POST", "/api/v1/workflows", ""},

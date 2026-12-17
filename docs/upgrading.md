@@ -30,6 +30,31 @@ An update never touches the state root (`~/.icaro`): the config, the database, p
 
 Set `update.base_url` to update from a mirror rather than GitHub.
 
+## Update notices
+
+The daemon checks for a newer release on its own ([ADR 0060](../blueprint/docs/adr/0060-automatic-updates.md)): 2 minutes after it starts, then once a day. Each check sends only `User-Agent: icaro/<version> (<os>/<arch>)`, with no install ID or usage data. A failed check is retried at the next interval. `icaro doctor` warns when no check has succeeded for a week.
+
+When a release is available:
+
+- after a command that talks to the daemon, the CLI prints one line to stderr, at most once a day, only on a terminal, and never with `--json`;
+- `icaro doctor` names it;
+- `icaro update --check` asks the running daemon, so it gives the same answer as every client.
+
+`icaro update --skip v1.2.3` stops the daemon offering that version; a later release is offered again. A development build is never offered a release; `icaro update --yes` still installs one on request.
+
+If a package manager installed icaro (Homebrew, a `.deb` or `.rpm`), the notice names the command to run instead, and the daemon never replaces that binary itself.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `update.check` | `true` | `false` makes no request to the release source at all |
+| `update.auto` | `notify` | `off` (no check), `notify` (check and show) or `install` |
+| `update.channel` | `stable` | `prerelease` also offers release candidates |
+| `update.check_interval` | `24h` | time between checks; at least `1h` |
+| `update.window` | none | `HH:MM-HH:MM`, local time: when an automatic install may run |
+| `update.max_defer` | `72h` | how long a staged install waits for a quiet moment |
+
+With `update.auto: install`, the daemon will also install a release by itself at a quiet moment and roll it back if the new binary does not come up. That part is still being built (Phase 25); today `install` behaves like `notify`.
+
 ## Roll back
 
 ```sh

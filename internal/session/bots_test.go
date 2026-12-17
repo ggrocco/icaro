@@ -730,13 +730,15 @@ func TestBotStartFailures(t *testing.T) {
 	if err := e.m.StopBot(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	// The bot row vanished between the claim and the start.
+	// The bot row vanished between the claim and the start. Delete it
+	// before queueing the session: a start pass can run as soon as the
+	// row is queued, and would find the bot still there.
+	if err := e.st.DeleteBot(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
 	row := mustRow(t, e, s.ID)
 	row.Status = StatusQueued
 	if err := e.st.UpdateSession(ctx, row); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.st.DeleteBot(ctx, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.m.requestStart(ctx); err != nil {

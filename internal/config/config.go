@@ -586,10 +586,66 @@ type UsageConfig struct {
 	DailyLimit float64 `yaml:"daily_limit_usd"`
 }
 
-// UpdateConfig controls self-update.
+// UpdateConfig controls self-update (ADR 0021) and automatic updates
+// (ADR 0060).
 type UpdateConfig struct {
 	BaseURL   string `yaml:"base_url"`
 	PublicKey string `yaml:"public_key"` // base64 ed25519 release key
+	// Check turns the daemon's release check on; false makes no request
+	// to the release source.
+	Check bool `yaml:"check"`
+	// Auto is the policy: off (no check), notify (default) or install.
+	Auto string `yaml:"auto"`
+	// Channel is stable (default) or prerelease.
+	Channel string `yaml:"channel"`
+	// CheckInterval is the time between checks, at least an hour.
+	CheckInterval time.Duration `yaml:"check_interval"`
+	// Window, "HH:MM-HH:MM" in local time, limits when an automatic
+	// install may run; empty means any time.
+	Window string `yaml:"window"`
+	// MaxDefer is how long a staged install waits for a quiet moment
+	// before it becomes a notice.
+	MaxDefer time.Duration `yaml:"max_defer"`
+}
+
+// Update policies (update.auto).
+const (
+	UpdateOff     = "off"
+	UpdateNotify  = "notify"
+	UpdateInstall = "install"
+)
+
+// MinUpdateInterval is the shortest update.check_interval.
+const MinUpdateInterval = time.Hour
+
+// Checks reports whether the daemon asks the release source at all.
+func (u UpdateConfig) Checks() bool { return u.Check && u.Auto != UpdateOff }
+
+// ParseWindow reads an update.window, "HH:MM-HH:MM", into minutes after
+// midnight. The window may wrap past midnight (22:00-04:00).
+func ParseWindow(w string) (start, end int, err error) {
+	from, to, ok := strings.Cut(w, "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("%q is not HH:MM-HH:MM", w)
+	}
+	if start, err = parseClock(from); err == nil {
+		end, err = parseClock(to)
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("%q is not HH:MM-HH:MM: %w", w, err)
+	}
+	if start == end {
+		return 0, 0, fmt.Errorf("%q is empty: start and end are the same", w)
+	}
+	return start, end, nil
+}
+
+func parseClock(s string) (int, error) {
+	t, err := time.Parse("15:04", strings.TrimSpace(s))
+	if err != nil {
+		return 0, fmt.Errorf("bad time %q", s)
+	}
+	return t.Hour()*60 + t.Minute(), nil
 }
 
 // DefaultProfiles are the built-in profiles. Their egress allowlists are
@@ -662,6 +718,11 @@ func Defaults() map[string]any {
 		"webhooks.retention":           "720h",
 		"webhooks.max_rejected":        1000,
 		"usage.timezone":               "Local",
+		"update.check":                 true,
+		"update.auto":                  UpdateNotify,
+		"update.channel":               "stable",
+		"update.check_interval":        "24h",
+		"update.max_defer":             "72h",
 	}
 }
 
@@ -714,6 +775,7 @@ func (c *Config) Validate() error {
 	if c.Home == "" {
 		errs = append(errs, errors.New("home is required"))
 	}
+	errs = append(errs, c.Update.validate()...)
 	if c.Vault.AuditRetention < 0 {
 		errs = append(errs, errors.New("vault.audit_retention must not be negative (0 keeps the audit forever)"))
 	}
@@ -914,6 +976,32 @@ func validateAgentProfiles(key, what string, profiles map[string]ProfileConfig, 
 			errs = append(errs, fmt.Errorf("%s: %q is listed twice", key, p))
 		}
 		seen[p] = true
+	}
+	return errs
+}
+
+func (u UpdateConfig) validate() []error {
+	var errs []error
+	switch u.Auto {
+	case UpdateOff, UpdateNotify, UpdateInstall:
+	default:
+		errs = append(errs, fmt.Errorf("update.auto must be off, notify or install, got %q", u.Auto))
+	}
+	switch u.Channel {
+	case "stable", "prerelease":
+	default:
+		errs = append(errs, fmt.Errorf("update.channel must be stable or prerelease, got %q", u.Channel))
+	}
+	if u.CheckInterval < MinUpdateInterval {
+		errs = append(errs, fmt.Errorf("update.check_interval must be at least %s, got %s", MinUpdateInterval, u.CheckInterval))
+	}
+	if u.MaxDefer <= 0 {
+		errs = append(errs, errors.New("update.max_defer must be > 0"))
+	}
+	if u.Window != "" {
+		if _, _, err := ParseWindow(u.Window); err != nil {
+			errs = append(errs, fmt.Errorf("update.window: %w", err))
+		}
 	}
 	return errs
 }

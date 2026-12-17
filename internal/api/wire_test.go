@@ -24,8 +24,10 @@ import (
 	"icaro/internal/secrets"
 	"icaro/internal/service"
 	"icaro/internal/service/botsvc"
+	"icaro/internal/service/updatesvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
+	"icaro/internal/update"
 	"icaro/internal/usage"
 	"icaro/internal/vault"
 	"icaro/internal/workflow"
@@ -115,6 +117,9 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.TriggerFields{}, service.TriggerFields{}},
 		{apiclient.TriggerSpec{}, workflow.TriggerSpec{}},
 		{apiclient.UIPrincipal{}, service.UIPrincipal{}},
+		{apiclient.UpdateStatus{}, updatesvc.Status{}},
+		{apiclient.UpdatePolicy{}, updatesvc.Policy{}},
+		{apiclient.UpdateInstall{}, update.Install{}},
 		{apiclient.UsageAlert{}, usage.Alert{}},
 		{apiclient.UsageRecord{}, usage.Record{}},
 		{apiclient.UsageReport{}, usage.Report{}},
@@ -308,6 +313,9 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		{"BotOriginWorkflow", apiclient.BotOriginWorkflow, bots.OriginWorkflow},
 		{"VaultToken", apiclient.VaultToken, vault.KindToken},
 		{"VaultNote", apiclient.VaultNote, vault.KindNote},
+		{"UpdateModeSelf", apiclient.UpdateModeSelf, update.ModeSelf},
+		{"UpdateModePackageManager", apiclient.UpdateModePackageManager, update.ModePackageManager},
+		{"UpdateModeUnsupported", apiclient.UpdateModeUnsupported, update.ModeUnsupported},
 	}
 	for _, e := range enums {
 		if e.wire != e.domain {
