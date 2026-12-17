@@ -134,19 +134,30 @@ func TestUpdateQuiet(t *testing.T) {
 
 func TestServiceManaged(t *testing.T) {
 	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	ours := "0::/user.slice/user-1000.slice/user@1000.service/app.slice/" + autostart.SystemdUnit + "\n"
+	// A CI runner, or a shell another service started: the daemon
+	// inherits that unit's INVOCATION_ID but runs in its cgroup.
+	runner := "0::/system.slice/actions.runner.acme.runner-1.service\n"
+	v1 := "12:pids:/user.slice\n1:name=systemd:/user.slice/user-1000.slice/user@1000.service/" + autostart.SystemdUnit + "\n"
 	for _, tc := range []struct {
-		goos string
-		env  map[string]string
-		want bool
+		goos   string
+		env    map[string]string
+		cgroup string
+		err    error
+		want   bool
 	}{
-		{"linux", map[string]string{"INVOCATION_ID": "abc"}, true},
-		{"linux", nil, false},
-		{"darwin", map[string]string{"XPC_SERVICE_NAME": autostart.Label}, true},
-		{"darwin", map[string]string{"XPC_SERVICE_NAME": "com.apple.Terminal"}, false},
-		{"windows", map[string]string{"INVOCATION_ID": "abc"}, false},
+		{"linux", map[string]string{"INVOCATION_ID": "abc"}, ours, nil, true},
+		{"linux", map[string]string{"INVOCATION_ID": "abc"}, v1, nil, true},
+		{"linux", map[string]string{"INVOCATION_ID": "abc"}, runner, nil, false},
+		{"linux", map[string]string{"INVOCATION_ID": "abc"}, "", errors.New("no /proc"), false},
+		{"linux", nil, ours, nil, false},
+		{"darwin", map[string]string{"XPC_SERVICE_NAME": autostart.Label}, "", nil, true},
+		{"darwin", map[string]string{"XPC_SERVICE_NAME": "com.apple.Terminal"}, "", nil, false},
+		{"windows", map[string]string{"INVOCATION_ID": "abc"}, ours, nil, false},
 	} {
-		if got := serviceManaged(tc.goos, env(tc.env)); got != tc.want {
-			t.Fatalf("%s %v: %v", tc.goos, tc.env, got)
+		cgroup := func() (string, error) { return tc.cgroup, tc.err }
+		if got := serviceManaged(tc.goos, env(tc.env), cgroup); got != tc.want {
+			t.Fatalf("%s %v %q: %v", tc.goos, tc.env, tc.cgroup, got)
 		}
 	}
 }

@@ -178,7 +178,29 @@ func installRelease(t *testing.T, h *harness, dir string) string {
 		t.Fatal(err)
 	}
 	h.bin = installed
+	t.Cleanup(func() { dumpUpdateLogs(t, h) })
 	return installed
+}
+
+// dumpUpdateLogs prints the handoff watcher's log and the end of the
+// daemon's log when the test failed: neither reaches the CI log
+// otherwise. It runs before the harness removes the state root.
+func dumpUpdateLogs(t *testing.T, h *harness) {
+	if !t.Failed() {
+		return
+	}
+	for _, name := range []string{"update-watch.log", "daemon.log"} {
+		b, err := os.ReadFile(filepath.Join(h.home, "logs", name)) //nolint:gosec // the harness's state root
+		if err != nil {
+			t.Logf("%s: %v", name, err)
+			continue
+		}
+		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		if len(lines) > 80 {
+			lines = lines[len(lines)-80:]
+		}
+		t.Logf("--- %s (last %d lines)\n%s", name, len(lines), strings.Join(lines, "\n"))
+	}
 }
 
 // sameFile fails the test unless the file at p holds want.

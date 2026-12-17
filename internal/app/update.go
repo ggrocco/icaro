@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"icaro/internal/api"
@@ -94,7 +96,7 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 	if a.SessionSvc != nil {
 		terminals = a.SessionSvc.Terminals
 	}
-	service := serviceManaged(runtime.GOOS, os.Getenv)
+	service := serviceManaged(runtime.GOOS, os.Getenv, procCgroup)
 	return update.InstallerConfig{
 		Monitor:  m,
 		Auto:     u.Auto,
@@ -143,17 +145,44 @@ func keepUIOpen(a *App) {
 	}
 }
 
-// serviceManaged reports whether the login service runs this daemon:
-// systemd sets INVOCATION_ID for its units, launchd XPC_SERVICE_NAME to
-// the job's label.
-func serviceManaged(goos string, getenv func(string) string) bool {
+// serviceManaged reports whether the login service runs this daemon.
+// launchd sets XPC_SERVICE_NAME to the job's label. systemd sets
+// INVOCATION_ID for its units, but every process a unit starts inherits
+// it, a CI runner's jobs and a shell another service started among them;
+// so the daemon must also run in icaro's own unit's cgroup.
+func serviceManaged(goos string, getenv func(string) string, cgroup func() (string, error)) bool {
 	switch goos {
 	case "linux":
-		return getenv("INVOCATION_ID") != ""
+		if getenv("INVOCATION_ID") == "" {
+			return false
+		}
+		cg, err := cgroup()
+		return err == nil && inUnit(cg, autostart.SystemdUnit)
 	case "darwin":
 		return getenv("XPC_SERVICE_NAME") == autostart.Label
 	}
 	return false
+}
+
+// inUnit reports whether /proc/self/cgroup (v1 or v2) places the process
+// in systemd unit unit: the cgroup path ends with it.
+func inUnit(cgroup, unit string) bool {
+	for _, line := range strings.Split(cgroup, "\n") {
+		f := strings.SplitN(line, ":", 3)
+		if len(f) != 3 || (f[0] != "0" && f[1] != "name=systemd") {
+			continue
+		}
+		if path.Base(f[2]) == unit {
+			return true
+		}
+	}
+	return false
+}
+
+// procCgroup reads this process's cgroup membership.
+func procCgroup() (string, error) {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	return string(b), err
 }
 
 // watcherArgs is the command line of `icaro update --watch-handoff`.
