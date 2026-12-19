@@ -6,11 +6,13 @@ import { Assistant, AssistantChat } from "./pages/Assistant";
 import { BotPage, Bots } from "./pages/Bots";
 import { Editor } from "./pages/Editor";
 import { Hosts } from "./pages/Hosts";
+import { Settings } from "./pages/Settings";
 import { Deliveries, Integrations, ManifestEditor } from "./pages/Integrations";
 import { RunDetail } from "./pages/RunDetail";
 import { Usage } from "./pages/Usage";
 import { Vault } from "./pages/Vault";
 import { SessionDesktop } from "./components/lazy";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { RunTable, WorkflowDetail } from "./pages/WorkflowDetail";
 import { Workflows } from "./pages/Workflows";
 import { href, useRoute } from "./router";
@@ -41,6 +43,7 @@ function Shell({ me }: { me: Me }) {
     ["hosts", "Hosts", "hosts"],
     ["vault", "Vault", "vault"],
     ["usage", "Usage", "usage"],
+    ["settings", "Settings", "settings"],
   ];
   return (
     <div className="shell">
@@ -84,6 +87,7 @@ function Shell({ me }: { me: Me }) {
         </div>
       </aside>
       <main id="main" tabIndex={-1}>
+        <UpdateBanner />
         {section === "workflows" && !a && <Workflows />}
         {section === "workflows" && a && <WorkflowDetail name={a} tab={b} />}
         {section === "new" && (
@@ -108,8 +112,9 @@ function Shell({ me }: { me: Me }) {
         {section === "hosts" && <Hosts />}
         {section === "usage" && <Usage since={a} />}
         {section === "vault" && <Vault />}
+        {section === "settings" && <Settings />}
         {section === "sessions" && a && b === "desktop" && <SessionDesktop key={a} id={a} />}
-        {!["workflows", "new", "assistant", "bots", "runs", "deliveries", "integrations", "hosts", "vault", "usage"].includes(section) &&
+        {!["workflows", "new", "assistant", "bots", "runs", "deliveries", "integrations", "hosts", "vault", "usage", "settings"].includes(section) &&
           !(section === "sessions" && a && b === "desktop") && <p>Page not found.</p>}
       </main>
     </div>

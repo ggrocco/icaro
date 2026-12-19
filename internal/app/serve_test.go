@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"icaro/internal/config"
 	"icaro/internal/daemon"
+	"icaro/internal/update"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -154,6 +156,11 @@ func TestAwaitStopLogsEveryShutdown(t *testing.T) {
 	boom := errors.New("boom")
 	if logs, err := run(live, boom); !errors.Is(err, boom) || strings.Contains(logs, "shutting down") {
 		t.Fatalf("component error: %v %q", err, logs)
+	}
+	// An update handoff is a clean stop (exit 0): the watcher, not the
+	// service manager, starts the new binary.
+	if logs, err := run(live, fmt.Errorf("update-installer: %w", update.ErrHandoff)); err != nil || !strings.Contains(logs, "handing off") {
+		t.Fatalf("handoff: %v %q", err, logs)
 	}
 }
 

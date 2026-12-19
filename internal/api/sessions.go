@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"time"
 
 	"icaro/internal/service"
 	"icaro/internal/service/secretsvc"
@@ -54,6 +56,35 @@ func (s *Server) RegisterSessions(ss *sessionsvc.Service, sec *secretsvc.Service
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
+	}))
+	// A terminal's lease (ADR 0060): held while the request is open. The
+	// answer is an SSE stream: one "held" event, then keep-alives.
+	m.Handle("POST /api/v1/sessions/{id}/terminal", s.auth(service.ScopeWrite, func(w http.ResponseWriter, r *http.Request) {
+		release, err := ss.AcquireTerminal(r.Context(), r.PathValue("id"))
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		defer release()
+		rc := http.NewResponseController(w)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		if _, err := fmt.Fprint(w, "event: held\ndata: {}\n\n"); err != nil || rc.Flush() != nil {
+			return
+		}
+		keepAlive := time.NewTicker(sseKeepAlive)
+		defer keepAlive.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-keepAlive.C:
+				if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil || rc.Flush() != nil {
+					return
+				}
+			}
+		}
 	}))
 	m.Handle("POST /api/v1/sessions/{id}/stop", s.auth(service.ScopeWrite, s.byID(ss.Stop)))
 	m.Handle("POST /api/v1/sessions/{id}/start", s.auth(service.ScopeWrite, s.byID(ss.Start)))

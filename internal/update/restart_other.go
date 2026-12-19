@@ -4,6 +4,8 @@ package update
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"icaro/internal/autostart"
 	"icaro/internal/paths"
@@ -20,3 +22,15 @@ type Supervisor interface {
 func RestartDaemon(context.Context, paths.Layout, string, []string, Supervisor) (bool, error) {
 	return false, nil
 }
+
+// errNoDaemon: no daemon runs on this platform (ADR 0039).
+var errNoDaemon = errors.New("no daemon runs on this platform")
+
+// StartDaemon fails: no daemon runs on this platform.
+func StartDaemon(context.Context, string, []string) error { return errNoDaemon }
+
+// StopDaemon does nothing: no daemon runs on this platform.
+func StopDaemon(context.Context, paths.Layout, time.Duration) error { return nil }
+
+// SpawnWatcher fails: no daemon runs on this platform.
+func SpawnWatcher(string, []string, string, bool) error { return errNoDaemon }

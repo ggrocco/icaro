@@ -1543,8 +1543,10 @@ icaro ui [flags]
 
 Downloads the release archive, checksums.txt and its ed25519 signature,
 verifies both, smoke-tests the new binary, swaps it in atomically and keeps
-the previous binary for --rollback. Config and the database under ~/.icaro are
-never touched; a running daemon is restarted and re-attaches its sessions.
+the previous binary for --rollback. A running daemon is handed off to the new
+binary: it is stopped, a SQLite database is snapshotted under ~/.icaro/backups,
+and the new daemon is started and must answer with the new version within 60s,
+else the binary and the snapshot are rolled back. Sessions re-attach.
 
 ```text
 icaro update [flags]

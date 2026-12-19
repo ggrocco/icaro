@@ -58,6 +58,9 @@ func TestDesktop(t *testing.T) {
 	if c.ID == "" || v.what != "computer "+c.ID {
 		t.Fatalf("the desktop did not start the computer: %+v %q", c, v.what)
 	}
+	if f.s.Viewers() != 1 {
+		t.Fatalf("viewers: %d", f.s.Viewers())
+	}
 	var out strings.Builder
 	if err := v.Stream(ctx, strings.NewReader(hello), &out); err != nil || out.String() != "RFB 003.008\n" {
 		t.Fatalf("%q %v", out.String(), err)
@@ -65,6 +68,9 @@ func TestDesktop(t *testing.T) {
 	relayed(t, f.comp.got, "RFB 003.008\n\x01\x01")
 	v.Close(ctx, nil)
 	v.Close(ctx, errors.New("cut"))
+	if f.s.Viewers() != 0 {
+		t.Fatalf("a view closes once: %d", f.s.Viewers())
+	}
 	if len(f.audit.got) != 3 || f.audit.got[0] != "alice s1 browser desktop_open ok computer "+c.ID ||
 		!strings.HasPrefix(f.audit.got[1], "alice s1 browser desktop_close ok computer "+c.ID+", open 0s") ||
 		!strings.HasSuffix(f.audit.got[2], "error computer "+c.ID+", open 0s: cut") {

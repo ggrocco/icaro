@@ -13,6 +13,7 @@ import (
 
 	"icaro/internal/config"
 	"icaro/internal/daemon"
+	"icaro/internal/update"
 )
 
 // Serve runs the daemon until ctx ends: it holds the single-daemon lock
@@ -69,6 +70,9 @@ func Serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 
 // awaitStop waits until ctx ends or the first value on errCh, and returns
 // that value if it is an error. Every other stop is logged as a shutdown.
+// An update handoff (update.ErrHandoff) is a clean stop: the daemon exits
+// 0, so the service manager does not restart it on the new binary while
+// the watcher does (ADR 0060).
 // The components return nil as soon as ctx is cancelled, so after a stop
 // right after start both cases can be ready by the time the select runs,
 // and either may win: the log line cannot belong to one case.
@@ -76,6 +80,10 @@ func awaitStop(ctx context.Context, errCh <-chan error, log *slog.Logger) error 
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
+		if errors.Is(err, update.ErrHandoff) {
+			log.Info("handing off to the new binary")
+			return nil
+		}
 		if err != nil {
 			return err
 		}

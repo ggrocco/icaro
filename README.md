@@ -40,7 +40,7 @@ The run view shows each step's status and outputs, with logs streamed live. Buil
 
 ![Ícaro native Linux desktop window editing the hello workflow, with form fields, validation status, an Ask the assistant button, and a graph of its steps.](docs/images/desktop-app.png)
 
-Shown here is the Linux build. The desktop app opens the same UI in its own window and adds a menu with active runs, recent failures, previews, usage, the assistant, and quick actions. It can launch at login and notify you about failed runs, messages to bots that got no answer, bots that ask you to take over their browser, or daemon outages. [Desktop setup and platform status](docs/desktop.md).
+Shown here is the Linux build. The desktop app opens the same UI in its own window and adds a menu with active runs, recent failures, previews, usage, the assistant, **Install update**, and quick actions. It can launch at login and notify you about failed runs, messages to bots that got no answer, bots that ask you to take over their browser, daemon outages, or a new release. [Desktop setup and platform status](docs/desktop.md).
 
 These captures use local demo workflows. See the [screenshot notes](docs/images/README.md) for the capture environment and how to refresh them.
 
@@ -56,7 +56,7 @@ icaro init
 icaro setup
 ```
 
-The installer verifies the release signature and checksum. Make sure `~/.local/bin` is on your `PATH` before running `icaro`. On macOS, you can install with `brew install ggrocco/tap/icaro` instead. [More installation options](docs/upgrading.md).
+The installer verifies the release signature and checksum. Make sure `~/.local/bin` is on your `PATH` before running `icaro`. On macOS, you can install with `brew install ggrocco/tap/icaro` instead. Every client tells you when a newer signed release is out, and the daemon can install it by itself at a quiet moment, rolling back if it does not come up (`update.auto: install`). [More installation options](docs/upgrading.md).
 
 `icaro setup` prepares the profiles and container images, showing changes for review. The daemon starts automatically when a command needs it.
 
@@ -144,7 +144,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | [Bots](docs/bots.md) | Persistent agents you message from the web UI, the CLI or a workflow, each with its own login, memory, workspace and threads |
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
 | [MCP and skills](docs/agents.md) and [shared memory](docs/memory.md) | Agent setup, workflow authoring, project context, and handoffs |
-| [Installing and upgrading](docs/upgrading.md) | Signed releases, rollback, and startup services |
+| [Installing and upgrading](docs/upgrading.md) | Signed releases, automatic updates, rollback, and startup services |
 | [FAQ](docs/faq.md) | Common questions and troubleshooting |
 | [Architecture and roadmap](blueprint/README.md) | Design decisions and [implementation status](blueprint/docs/04-roadmap.md#status) |
 

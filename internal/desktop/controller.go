@@ -218,6 +218,8 @@ func failTitle(k ActionKind) string {
 		return "Could not change launch at login"
 	case ActTrayOnly:
 		return "Could not save the setting"
+	case ActInstall:
+		return "Could not install the update"
 	}
 	return "Ícaro: " + string(k) + " failed"
 }
@@ -275,6 +277,18 @@ func (c *Controller) Do(ctx context.Context, a Action) error {
 		}
 		c.with(func(s *ctrlState) { s.prefs = p })
 		c.render()
+	case ActInstall:
+		// The daemon stops for the new binary; the tray shows it as
+		// unreachable for a moment, then the new version.
+		st, err := c.Daemon.Client.InstallUpdate(ctx)
+		if err != nil {
+			return err
+		}
+		v := st.Pending
+		if v == "" {
+			v = st.Latest
+		}
+		c.UI.Notify(Notification{ID: "update-installing", Title: "Installing Ícaro " + v, Body: "The daemon restarts on the new version."})
 	case ActQuit:
 		// The daemon keeps running: it owns the runs, not the app.
 		c.UI.Quit()

@@ -1,9 +1,14 @@
 package apiclient
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/url"
+
+	"icaro/internal/apiclient/rest"
 )
 
 // CreateSession creates an agent session.
@@ -150,4 +155,47 @@ func (c *Client) SetSecret(ctx context.Context, name, value string, hosts []stri
 // DeleteSecret removes a secret.
 func (c *Client) DeleteSecret(ctx context.Context, name string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/v1/secrets/"+url.PathEscape(name), nil, nil)
+}
+
+// ErrLeaseEnded is HoldTerminal's error when the daemon ends the stream,
+// as it does when it stops.
+var ErrLeaseEnded = errors.New("terminal lease ended")
+
+// HoldTerminal holds a terminal's lease on the running session id (ADR
+// 0060) until ctx ends or the daemon goes away; an automatic update waits
+// while it is held. held, if not nil, is called once the daemon counts it.
+func (c *Client) HoldTerminal(ctx context.Context, id string, held func()) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/v1/sessions/"+url.PathEscape(id)+"/terminal", nil)
+	if err != nil {
+		return err
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	hc := *c.HTTP
+	hc.Timeout = 0 // the lease outlives request timeouts
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return rest.DecodeError(resp.StatusCode, data)
+	}
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		if sc.Text() == "event: held" && held != nil {
+			held()
+			held = nil
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return ErrLeaseEnded
 }
