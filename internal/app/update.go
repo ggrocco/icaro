@@ -36,6 +36,12 @@ const staleUpdateCheck = 7 * 24 * time.Hour
 // --home), set by `icaro serve`; the handoff watcher gets them.
 var DaemonArgs []string
 
+// Detached reports whether `icaro serve --background`, the CLI's
+// auto-start or the desktop app started this daemon (daemon.DetachedEnv):
+// a daemon the handoff watcher can replace with one started the same
+// way. Set by the serve command before Serve.
+var Detached bool
+
 // updatePoll is how often a staged install looks for a quiet moment.
 var updatePoll = 15 * time.Second
 
@@ -98,18 +104,22 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 	}
 	service := serviceManaged(runtime.GOOS, os.Getenv, procCgroup)
 	return update.InstallerConfig{
-		Monitor:  m,
-		Auto:     u.Auto,
-		Install:  install,
-		Stager:   up,
-		Release:  src.At,
-		Quiet:    updateQuiet(a.Store, viewers, terminals, time.Now),
-		InWindow: window,
-		MaxDefer: u.MaxDefer,
-		Poll:     updatePoll,
-		Handoffs: updateStore{a.Store},
-		RunDir:   a.Layout.RunDir(),
-		Handoff: func(ctx context.Context, from, to string) error {
+		Monitor: m,
+		Auto:    u.Auto,
+		Install: install,
+		// A daemon in a terminal, a container or another supervisor's
+		// unit would end with its process: only one the login service
+		// or a detached start brings back hands off on its own.
+		AutoHandoff: service || Detached,
+		Stager:      up,
+		Release:     src.At,
+		Quiet:       updateQuiet(a.Store, viewers, terminals, time.Now),
+		InWindow:    window,
+		MaxDefer:    u.MaxDefer,
+		Poll:        updatePoll,
+		Handoffs:    updateStore{a.Store},
+		RunDir:      a.Layout.RunDir(),
+		Handoff: func(ctx context.Context, from, to string, check func(context.Context) error) error {
 			keepUIOpen(a)
 			return update.Handoff(ctx, update.HandoffConfig{
 				Store: updateStore{a.Store},
@@ -119,6 +129,7 @@ func installerConfig(a *App, m *update.Monitor, src update.Source, hc *http.Clie
 					}
 					return update.Snapshot(ctx, a.Store.VacuumInto, a.Layout.Backups(), from, update.SnapshotKeep)
 				},
+				Check:    check,
 				Swap:     up.Swap,
 				Rollback: func() error { return update.Rollback(exe) },
 				Spawn: func(rec update.HandoffRecord) error {

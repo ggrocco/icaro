@@ -100,6 +100,13 @@ The daemon cannot restart itself and also watch the result, so it starts a watch
 
    The UI then shows "update to `<version>` failed and was rolled back", with a link to the new binary's startup log.
 
+If the old daemon still holds the lock after the 60 seconds, the watcher never starts the new one. It renames `icaro.prev` back, waits up to 5 more minutes for the old daemon to stop, and starts it again, so a slow shutdown does not leave the machine without a daemon.
+
+Two more guards keep an automatic install from interrupting work:
+
+- **The quiet check runs again right before the swap.** The snapshot can take a while on a large database, and work started meanwhile undoes the handoff. The install then waits for the next quiet moment instead of failing. A person's **Install now** skips the check.
+- **Only a daemon that comes back installs on its own.** That is one the login service runs, or one started detached (`icaro serve --background`, the CLI's auto-start, the desktop app; `StartProgram` marks it with `ICARO_DAEMON_DETACHED`). A daemon in a terminal, a container's main process or another supervisor's unit ends with its process. A supervisor's restart-on-failure policy does not restart a clean exit, so the daemon would stay down. Such a daemon records that the release waits for a person, who can still install it.
+
 A person's `icaro update --yes` goes through the same watcher, so a failed manual install rolls back too.
 
 ### What is not updated

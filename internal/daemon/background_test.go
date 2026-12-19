@@ -40,6 +40,10 @@ func runChild(mode string) int {
 		// As `icaro serve` does when it rejects its configuration.
 		_, _ = os.Stderr.WriteString("starting\n\nError: daemon.ui_listen \"0.0.0.0:8787\" must be a loopback address\n")
 		return 1
+	case "env":
+		// Says whether it was told it runs detached, and exits.
+		_, _ = os.Stderr.WriteString("detached=" + os.Getenv(DetachedEnv) + "\n")
+		return 1
 	case "marker":
 		_ = os.WriteFile(os.Getenv(markerEnv), nil, 0o600)
 		return 0
@@ -121,6 +125,17 @@ func TestStartBackgroundQuotesTheDaemon(t *testing.T) {
 	childMode(t, l, "refuse")
 	err := StartBackground(context.Background(), l, nil, 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "starting; Error: daemon.ui_listen") || strings.Contains(err.Error(), "stale") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The daemon learns that it was started detached (ADR 0060: only such
+// a daemon installs updates on its own).
+func TestStartBackgroundMarksTheDaemonDetached(t *testing.T) {
+	l := paths.New(shortTempDir(t))
+	childMode(t, l, "env")
+	err := StartBackground(context.Background(), l, nil, 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "detached=1") {
 		t.Fatalf("err = %v", err)
 	}
 }

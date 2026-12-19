@@ -188,6 +188,12 @@ func StartBackground(ctx context.Context, l paths.Layout, extraArgs []string, wa
 	return StartProgram(ctx, l, exe, extraArgs, wait)
 }
 
+// DetachedEnv is set to "1" in the environment of a daemon that
+// StartProgram started: detached, so a new daemon started the same way
+// can replace it. A daemon without it runs in the foreground or under
+// another supervisor, and does not install updates on its own (ADR 0060).
+const DetachedEnv = "ICARO_DAEMON_DETACHED"
+
 // StartProgram is StartBackground with an explicit icaro binary, for
 // callers that are not icaro themselves (the desktop app).
 func StartProgram(ctx context.Context, l paths.Layout, exe string, extraArgs []string, wait time.Duration) error {
@@ -204,7 +210,7 @@ func StartProgram(ctx context.Context, l paths.Layout, exe string, extraArgs []s
 	args := append(append([]string{}, extraArgs...), "serve")
 	cmd := exec.Command(exe, args...) //nolint:gosec // our own binary (re-exec, or the one bundled with the app)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = logf, logf, nil
-	cmd.Env = append(os.Environ(), paths.RootEnv+"="+l.Root)
+	cmd.Env = append(os.Environ(), paths.RootEnv+"="+l.Root, DetachedEnv+"=1")
 	cmd.SysProcAttr = platform.Detach()
 	if err := cmd.Start(); err != nil {
 		return err

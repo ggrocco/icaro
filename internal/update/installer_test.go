@@ -48,10 +48,14 @@ type installRig struct {
 	poll     chan time.Time
 	handed   chan [2]string
 	handErr  atomic.Value
-	done     chan error
-	cancel   context.CancelFunc
-	ran      bool  // done has been read
-	runErr   error // what Run returned
+	// during, when set, is the work that starts while the handoff
+	// snapshots the database, before its quiet check.
+	during  atomic.Value // []string
+	checked atomic.Int32 // handoffs that ran a quiet check
+	done    chan error
+	cancel  context.CancelFunc
+	ran     bool  // done has been read
+	runErr  error // what Run returned
 }
 
 // result waits for Run to return and gives its error.
@@ -74,19 +78,29 @@ func newInstallRig(t *testing.T, auto string, install Install, edit func(*Instal
 	r.now.Store(t0.Unix())
 	r.m, _, _, _ = startMonitor(t, MonitorConfig{Current: "v1.0.0"})
 	cfg := InstallerConfig{
-		Monitor: r.m,
-		Auto:    auto,
-		Install: install,
-		Stager:  r.stager,
-		Release: func(v string) Release { return Release{Version: v} },
+		Monitor:     r.m,
+		Auto:        auto,
+		Install:     install,
+		Stager:      r.stager,
+		AutoHandoff: true,
+		Release:     func(v string) Release { return Release{Version: v} },
 		Quiet: func(context.Context) ([]string, error) {
 			return r.busy.Load().([]string), r.quietErr.Load().(errBox).err
 		},
 		InWindow: func(time.Time) bool { return r.inWindow.Load() },
 		MaxDefer: time.Hour,
 		Poll:     time.Second,
-		Handoff: func(_ context.Context, from, to string) error {
+		Handoff: func(ctx context.Context, from, to string, check func(context.Context) error) error {
 			r.handed <- [2]string{from, to}
+			if busy, _ := r.during.Load().([]string); busy != nil {
+				r.busy.Store(busy)
+			}
+			if check != nil {
+				r.checked.Add(1)
+				if err := check(ctx); err != nil {
+					return err
+				}
+			}
 			return r.handErr.Load().(errBox).err
 		},
 		Now:   func() time.Time { return time.Unix(r.now.Load(), 0).UTC() },
@@ -169,6 +183,53 @@ func TestInstallerInstallsAtAQuietMoment(t *testing.T) {
 	}
 }
 
+// Work that starts while the handoff snapshots the database undoes it:
+// the installer waits for the next quiet moment instead of failing the
+// install, and hands off then.
+func TestInstallerRechecksQuietBeforeSwap(t *testing.T) {
+	r := newInstallRig(t, AutoInstall, self, nil)
+	r.during.Store([]string{"1 run"})
+	r.offer(t)
+	r.handoff(t)
+	st := r.waitFor(t, "waiting again", func(s State) bool { return strings.Contains(s.Waiting, "work started during the handoff: 1 run") })
+	if st.Pending != "v1.1.0" || st.LastInstall.Outcome != "" {
+		t.Fatalf("%+v", st)
+	}
+	r.during.Store([]string(nil))
+	r.quietErr.Store(errBox{errors.New("db down")})
+	r.busy.Store([]string(nil))
+	r.poll <- t0
+	r.waitFor(t, "an unknown load", func(s State) bool { return strings.Contains(s.Waiting, "cannot tell what is running: db down") })
+	r.quietErr.Store(errBox{})
+	r.poll <- t0
+	r.handoff(t)
+	if err := r.result(); !errors.Is(err, ErrHandoff) {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := r.checked.Load(); n != 2 {
+		t.Fatalf("%d quiet checks ran in handoffs", n)
+	}
+}
+
+// A daemon nothing would bring back after a handoff (a terminal, a
+// container, another supervisor) does not install on its own: it records
+// that a person must, and a person still can.
+func TestInstallerWaitsForAPersonWhenAttached(t *testing.T) {
+	r := newInstallRig(t, AutoInstall, self, func(c *InstallerConfig) { c.AutoHandoff = false })
+	r.offer(t)
+	st := r.waitFor(t, "waiting for a person", func(s State) bool { return s.Waiting == WaitAttached })
+	if st.Pending != "" || r.stager.staged.Load() != 0 {
+		t.Fatalf("staged on its own: %+v", st)
+	}
+	if err := r.in.InstallNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.handoff(t)
+	if err := r.result(); !errors.Is(err, ErrHandoff) {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
 func TestInstallerDefersAfterMaxDefer(t *testing.T) {
 	r := newInstallRig(t, AutoInstall, self, nil)
 	r.busy.Store([]string{"1 bot turn"})
@@ -187,6 +248,9 @@ func TestInstallerDefersAfterMaxDefer(t *testing.T) {
 	r.handoff(t)
 	if err := r.result(); !errors.Is(err, ErrHandoff) {
 		t.Fatalf("Run: %v", err)
+	}
+	if n := r.checked.Load(); n != 0 {
+		t.Fatalf("a forced install ran %d quiet checks", n)
 	}
 }
 

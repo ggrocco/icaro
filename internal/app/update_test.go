@@ -173,3 +173,20 @@ func TestWatcherArgs(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+// Only a daemon something brings back after the handoff installs on its
+// own: one started detached (or by the login service, TestServiceManaged).
+func TestInstallerConfigAutoHandoff(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "")
+	t.Setenv("XPC_SERVICE_NAME", "")
+	cfg := testConfig(t, "")
+	a := &App{Cfg: cfg, Log: discardLog(), Layout: cfg.Layout()}
+	src := update.NewSource("", nil)
+	defer func(d bool) { Detached = d }(Detached)
+	for _, detached := range []bool{false, true} {
+		Detached = detached
+		if got := installerConfig(a, nil, src, nil, "/bin/icaro", update.Install{}).AutoHandoff; got != detached {
+			t.Fatalf("detached %v: AutoHandoff %v", detached, got)
+		}
+	}
+}
