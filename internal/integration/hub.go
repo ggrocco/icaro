@@ -36,6 +36,14 @@ type HubOptions struct {
 	Now      func() time.Time
 	// PollInterval for the pack watcher (default 2s).
 	PollInterval time.Duration
+	// Apps mints GitHub App installation tokens for github-app auths
+	// (ADR 0041); nil leaves those auths unavailable.
+	Apps AppTokens
+	// Observers see every verified delivery's matched events after they
+	// are recorded, such as the GitHub App installations record (ADR
+	// 0041) and check reruns (ADR 0061). They cannot fail the delivery;
+	// what they report joins its results.
+	Observers []EventObserver
 }
 
 // Hub composes the registry, packs, webhook router and action executor.
@@ -54,6 +62,7 @@ type Hub struct {
 	// retention and maxRejected bound the delivery records (webhooks.*).
 	retention   time.Duration
 	maxRejected int
+	observers   []EventObserver
 
 	enq   atomic.Pointer[workflow.Enqueuer]
 	specs atomic.Pointer[workflow.SpecSource]
@@ -92,10 +101,10 @@ func NewHub(o HubOptions) *Hub {
 	}
 	reg := NewRegistry(o.Dir, o.Git)
 	h := &Hub{
-		registry: reg, packs: NewPacks(o.Dir, o.Git), store: o.Store, secrets: o.Secrets, log: o.Log, now: o.Now,
+		registry: reg, packs: NewPacks(o.Dir, o.Git), store: o.Store, secrets: o.Secrets, log: o.Log, now: o.Now, observers: o.Observers,
 		maxBody: maxBody, maxSkew: skew, poll: o.PollInterval, limiter: newLimiter(rate, o.Now),
 		retention: retention, maxRejected: maxRejected,
-		executor: &Executor{Registry: reg, Secrets: o.Secrets, Settings: o.Settings},
+		executor: &Executor{Registry: reg, Secrets: o.Secrets, Settings: o.Settings, Apps: o.Apps},
 	}
 	if o.Store != nil {
 		h.SetSpecSource(StoreSpecs{Store: o.Store})
@@ -346,6 +355,12 @@ func (h *Hub) Delivery(ctx context.Context, id string) (*DeliveryInfo, error) {
 	}
 	info := deliveryInfo(d, true)
 	return &info, nil
+}
+
+// EventObserver is told about a verified delivery's matched events. What
+// it started, or refused with the reason, joins the delivery's results.
+type EventObserver interface {
+	ObserveEvents(ctx context.Context, integration, deliveryID string, events []EventResult) []WorkflowResult
 }
 
 // IntegrationInfo is the API view of a loaded integration.

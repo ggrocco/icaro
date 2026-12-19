@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +39,9 @@ type Executor struct {
 	Settings func(integration string) config.IntegrationConfig
 	Resolver Resolver
 	Dial     DialFunc
+	// Apps mints GitHub App installation tokens for github-app auths
+	// (ADR 0041); nil leaves those auths unavailable.
+	Apps AppTokens
 	// TLSConfig overrides the client TLS settings (tests).
 	TLSConfig   *tls.Config
 	Timeout     time.Duration
@@ -177,49 +179,58 @@ func (e *Executor) execute(ctx context.Context, ref string, rawInput map[string]
 	}
 	headers.Set("User-Agent", "icaro")
 
-	if rq.Auth != "" {
-		a := m.Auth[rq.Auth]
-		if a.Kind != AuthNone {
-			cred := integ + "." + a.Credential
-			if e.Secrets == nil {
-				return nil, errors.New("no secret store configured")
-			}
-			val, err := e.Secrets.ResolveFor(ctx, cred, host)
-			if err != nil {
-				return nil, fmt.Errorf("credential %s: %w (add it with `icaro credential add %s %s`)", cred, err, integ, a.Credential)
-			}
-			*known = append(*known, val)
-			switch a.Kind {
-			case AuthBearer:
-				headers.Set("Authorization", "Bearer "+val)
-			case AuthHeader:
-				headers.Set(a.Header, a.Prefix+val)
-			case AuthQuery:
-				q.Set(a.Param, val)
-			case AuthBasic:
-				userpass := val
-				if a.Username != "" {
-					user, err := expr.RenderString(a.Username, env)
-					if err != nil {
-						return nil, err
-					}
-					userpass = user + ":" + val
-				}
-				headers.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(userpass)))
-				*known = append(*known, base64.StdEncoding.EncodeToString([]byte(userpass)))
-			}
-		}
+	var bodyBytes []byte
+	if body != nil {
+		bodyBytes, _ = io.ReadAll(body)
 	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, rq.Method, u.String(), body)
+	client := e.client(settings.AllowPrivate)
+	auth, err := e.authorize(ctx, integ, m, act, env, u, host, client)
 	if err != nil {
 		return nil, err
 	}
-	req.Header = headers
-	resp, err := e.client(settings.AllowPrivate).Do(req)
+	if auth.query != "" {
+		q.Set(auth.param, auth.query)
+	}
+	if auth.header != "" {
+		headers.Set(auth.headerName, auth.header)
+	}
+	*known = append(*known, auth.secrets...)
+	u.RawQuery = q.Encode()
+
+	send := func() (*http.Response, error) {
+		var rd io.Reader
+		if bodyBytes != nil {
+			rd = bytes.NewReader(bodyBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, rq.Method, u.String(), rd)
+		if err != nil {
+			return nil, err
+		}
+		req.Header = headers.Clone()
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("request failed: %w", err)
+		}
+		return resp, nil
+	}
+	resp, err := send()
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, err
+	}
+	// An installation token can be revoked or expire early: a 401 drops
+	// it, and the request is sent once more with a fresh one.
+	if resp.StatusCode == http.StatusUnauthorized && auth.app != nil {
+		_ = resp.Body.Close()
+		e.Apps.Forget(ctx, *auth.app)
+		tok, err := e.Apps.Token(ctx, *auth.app)
+		if err != nil {
+			return nil, fmt.Errorf("github app token: %w", err)
+		}
+		*known = append(*known, tok)
+		headers.Set("Authorization", "Bearer "+tok)
+		if resp, err = send(); err != nil {
+			return nil, err
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	limit := e.MaxResponse

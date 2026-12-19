@@ -187,7 +187,7 @@ func (rx *runExec) usesAttempt(ctx context.Context, st *workflow.StepSpec, row *
 	lc.line(fmt.Sprintf("uses %s (attempt %d)", st.Uses, attempt))
 	tctx, cancel := context.WithTimeout(ctx, rx.e.stepTimeout(st))
 	defer cancel()
-	outputs, err := rx.e.d.Actions.Execute(tctx, st.Uses, input)
+	outputs, err := rx.e.d.Actions.Execute(workflow.WithTrigger(tctx, rx.trigger), st.Uses, input)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(tctx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("timed out after %s", rx.e.stepTimeout(st))

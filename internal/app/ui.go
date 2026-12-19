@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"icaro/internal/api"
@@ -35,10 +36,23 @@ func init() {
 			a.Log.Warn("daemon.ui_trust_loopback is on: the UI listener needs no sign-in, so every process and user on this machine can use it", "addr", a.Cfg.Daemon.UIListen)
 		}
 		a.API.RegisterUI(api.UIOptions{Open: ui.Open, TrustLoopback: a.Cfg.Daemon.UITrustLoopback})
+		uiOpeners.Store(a, ui.Open)
 		a.Add(ui)
 		a.ui = ui
 		return nil
 	})
+}
+
+// uiOpeners holds each App's UI listener Open, for the GitHub App setup's
+// redirect when the daemon has no public URL.
+var uiOpeners sync.Map // *App -> func() (string, error)
+
+// openUI opens the App's UI listener and returns its URL.
+func openUI(a *App) (string, error) {
+	if v, ok := uiOpeners.Load(a); ok {
+		return v.(func() (string, error))()
+	}
+	return "", errors.New("the UI listener is not wired")
 }
 
 type uiResult struct {

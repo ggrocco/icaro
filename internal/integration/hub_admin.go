@@ -40,6 +40,11 @@ func (h *Hub) AddCredential(ctx context.Context, set CredentialSetter, integrati
 	if !plan.Webhook && len(plan.Hosts) == 0 {
 		return plan, invalid("a credential used by actions needs at least one host to be bound to")
 	}
+	if l, ok := h.registry.Snapshot().Get(integration); ok && usesApp(l.Manifest) {
+		if err := checkAppCredential(cred, value); err != nil {
+			return plan, err
+		}
+	}
 	if err := set.Set(ctx, plan.Secret, value, plan.Hosts); err != nil {
 		return plan, err
 	}
@@ -105,4 +110,14 @@ func (h *Hub) EditManifest(ctx context.Context, name string, src []byte, actor s
 		return "", err
 	}
 	return commit, h.registry.Reload(ctx)
+}
+
+// usesApp reports whether a manifest has a github-app auth.
+func usesApp(m *Manifest) bool {
+	for _, a := range m.Auth {
+		if a.Kind == AuthGitHubApp {
+			return true
+		}
+	}
+	return false
 }

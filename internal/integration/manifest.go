@@ -4,6 +4,8 @@
 // code; everything they can do is listed in the permission summary.
 package integration
 
+import "encoding/json"
+
 // ManifestVersion is the manifest schema version this binary understands.
 const ManifestVersion = 1
 
@@ -43,6 +45,23 @@ type Reporter struct {
 	// Ignore is a condition over error.status and error.message: an
 	// action error it matches counts as sent.
 	Ignore string `json:"ignore,omitempty" yaml:"ignore,omitempty"`
+	// Fallback names the reporter a check uses instead when this one's
+	// create action has no configured credential: GitHub check runs need
+	// the App, so a token reports commit statuses.
+	Fallback string `json:"fallback,omitempty" yaml:"fallback,omitempty"`
+	// Annotations lets the reporter send file annotations, as
+	// check.annotations, PerRequest at a time as repeated updates.
+	Annotations *ReporterAnnotations `json:"annotations,omitempty" yaml:"annotations,omitempty"`
+	// Link names an output of the create action that is the check's page
+	// on the provider; the run's page links to it.
+	Link string `json:"link,omitempty" yaml:"link,omitempty"`
+}
+
+// ReporterAnnotations bound the annotations a reporter sends: PerRequest
+// in one call, and Max for a check in all.
+type ReporterAnnotations struct {
+	PerRequest int `json:"per_request" yaml:"per_request"`
+	Max        int `json:"max" yaml:"max"`
 }
 
 // ReporterLimits cut a check's title and summary to a provider's maxima,
@@ -68,7 +87,7 @@ var CheckStates = []string{CheckQueued, CheckRunning, CheckWaiting, CheckSucceed
 
 // CheckFields are the fields of the check.* root a reporter's inputs may
 // read; target holds the workflow's target fields.
-var CheckFields = []string{"details_url", "external_id", "id", "name", "state", "step", "summary", "target", "title"}
+var CheckFields = []string{"annotations", "details_url", "external_id", "id", "name", "state", "step", "summary", "target", "title"}
 
 // Default reporter limits.
 const (
@@ -90,6 +109,16 @@ const (
 	AuthBasic  = "basic"
 	AuthQuery  = "query"
 	AuthNone   = "none"
+	// AuthGitHubApp authenticates as a GitHub App (ADR 0041): the daemon's
+	// provider mints an installation token from the integration's own
+	// app_id and app_private_key credentials. It names no credential.
+	AuthGitHubApp = "github-app"
+)
+
+// App credential names (ADR 0041), under the manifest's own integration.
+const (
+	CredAppID         = "app_id"
+	CredAppPrivateKey = "app_private_key"
 )
 
 // AuthRef says how a stored credential is attached to a request. The
@@ -181,6 +210,64 @@ type Action struct {
 	// Success is an optional condition over response that must also hold
 	// (for APIs that answer 200 with {"ok": false}).
 	Success string `json:"success,omitempty" yaml:"success,omitempty"`
+	// App says what installation token a github-app auth mints for this
+	// action (ADR 0041).
+	App *ActionApp `json:"app,omitempty" yaml:"app,omitempty"`
+}
+
+// ActionApp is an action's GitHub App token request: one repository and
+// the least permissions the call needs.
+type ActionApp struct {
+	// Repository is a template over input and config giving owner/name.
+	Repository string `json:"repository" yaml:"repository"`
+	// Permissions maps GitHub permission names to read or write.
+	Permissions map[string]string `json:"permissions" yaml:"permissions"`
+}
+
+// GitHubPermissions are the GitHub App permission names an action's app
+// block may ask for (repository and organization permissions).
+var GitHubPermissions = map[string]bool{
+	"actions": true, "administration": true, "attestations": true, "checks": true, "codespaces": true,
+	"contents": true, "custom_properties": true, "dependabot_secrets": true, "deployments": true,
+	"discussions": true, "environments": true, "issues": true, "members": true, "merge_queues": true,
+	"metadata": true, "organization_administration": true, "organization_custom_roles": true,
+	"organization_hooks": true, "organization_packages": true, "organization_plan": true,
+	"organization_projects": true, "organization_secrets": true, "organization_self_hosted_runners": true,
+	"organization_user_blocking": true, "packages": true, "pages": true, "pull_requests": true,
+	"repository_hooks": true, "repository_projects": true, "secret_scanning_alerts": true, "secrets": true,
+	"security_events": true, "single_file": true, "statuses": true, "team_discussions": true,
+	"vulnerability_alerts": true, "workflows": true,
+}
+
+// AuthList names the auths an action may use, in order of preference: the
+// executor uses the first whose credentials are configured (ADR 0041). It
+// is written as one name or a list.
+type AuthList []string
+
+// UnmarshalJSON accepts a string or a list of strings.
+func (l *AuthList) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		*l = nil
+		if one != "" {
+			*l = AuthList{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*l = many
+	return nil
+}
+
+// MarshalJSON writes one name as a string, several as a list.
+func (l AuthList) MarshalJSON() ([]byte, error) {
+	if len(l) == 1 {
+		return json.Marshal(l[0])
+	}
+	return json.Marshal([]string(l))
 }
 
 // Input is a typed action input.
@@ -198,7 +285,7 @@ type Request struct {
 	Headers map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
 	Query   map[string]string `json:"query,omitempty" yaml:"query,omitempty"`
 	Body    *Body             `json:"body,omitempty" yaml:"body,omitempty"`
-	Auth    string            `json:"auth,omitempty" yaml:"auth,omitempty"`
+	Auth    AuthList          `json:"auth,omitempty" yaml:"auth,omitempty"`
 }
 
 // Body is exactly one of JSON, Form or Raw.

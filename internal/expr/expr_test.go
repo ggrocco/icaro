@@ -40,6 +40,8 @@ func TestEval(t *testing.T) {
 		{"fromJSON('{\"a\":[1]}').a[0]", float64(1)},
 		{"toJSON(trigger.labels)", `["bug","ui"]`},
 		{"coalesce(null, '', 'x')", "x"},
+		{"coalesce(trigger.missing.id, trigger.title)", "Fix UI"},
+		{"coalesce(trigger.missing)", nil},
 		{"-1 < 0", true},
 		{"number('12') >= 12", true},
 		{"lower(upper('Ab'))", "ab"},
@@ -72,6 +74,16 @@ func TestMissingKeyIsError(t *testing.T) {
 	e, _ = Parse("nothere")
 	if _, err := e.Eval(env()); !errors.As(err, &mk) {
 		t.Fatalf("root: %v", err)
+	}
+	// Only coalesce reads a missing key as null; other functions fail.
+	e, _ = Parse("length(trigger.missing)")
+	if _, err := e.Eval(env()); !errors.As(err, &mk) {
+		t.Fatalf("length: %v", err)
+	}
+	// A real error inside coalesce still fails it.
+	e, _ = Parse("coalesce(number('x'))")
+	if _, err := e.Eval(env()); err == nil {
+		t.Fatal("coalesce hides only missing keys")
 	}
 }
 

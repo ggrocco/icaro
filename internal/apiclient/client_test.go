@@ -79,6 +79,16 @@ func TestEndpoints(t *testing.T) {
 		{"Integrations", func(ctx context.Context, c *Client) error { _, err := c.Integrations(ctx); return err }, "GET", "/api/v1/integrations", ""},
 		{"Integration", func(ctx context.Context, c *Client) error { _, err := c.Integration(ctx, "github"); return err }, "GET", "/api/v1/integrations/github", ""},
 		{"IntegrationStatus", func(ctx context.Context, c *Client) error { _, err := c.IntegrationStatus(ctx); return err }, "GET", "/api/v1/integrations/status", ""},
+		{"GitHubAppStatus", func(ctx context.Context, c *Client) error { _, err := c.GitHubAppStatus(ctx, "github"); return err }, "GET", "/api/v1/integrations/github/github-app", ""},
+		{"BeginGitHubApp", func(ctx context.Context, c *Client) error {
+			_, err := c.BeginGitHubApp(ctx, "github", "acme", "icaro-x")
+			return err
+		}, "POST", "/api/v1/integrations/github/github-app", `{"integration":"github","org":"acme","name":"icaro-x"}`},
+		{"GitHubAppFlow", func(ctx context.Context, c *Client) error { _, err := c.GitHubAppFlow(ctx, "f1"); return err }, "GET", "/api/v1/github-app/flows/f1", ""},
+		{"UseGitHubApp", func(ctx context.Context, c *Client) error {
+			_, err := c.UseGitHubApp(ctx, "github", "42", "pem")
+			return err
+		}, "PUT", "/api/v1/integrations/github/github-app", `{"app_id":"42","private_key":"pem"}`},
 		{"ReloadIntegrations", func(ctx context.Context, c *Client) error { _, err := c.ReloadIntegrations(ctx); return err }, "POST", "/api/v1/integrations/reload", ""},
 		{"EditManifest", func(ctx context.Context, c *Client) error { _, err := c.EditManifest(ctx, "gh", "y"); return err }, "PUT", "/api/v1/integrations/gh/manifest", `{"yaml":"y"}`},
 		{"PlanCredential", func(ctx context.Context, c *Client) error { _, err := c.PlanCredential(ctx, "gh", "token"); return err }, "GET", "/api/v1/credentials/plan?integration=gh&name=token", ""},

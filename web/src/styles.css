@@ -1246,6 +1246,11 @@ h1 .badge {
   box-shadow: var(--shadow-sm);
   min-width: 0;
 }
+.form .check-entry + .check-entry {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  margin-top: 0.75rem;
+}
 /* A floated legend sits inside the card, so it reads as the card's header
    instead of a tab cut into its border. */
 .form legend {

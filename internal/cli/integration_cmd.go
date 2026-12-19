@@ -137,9 +137,22 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 					}
 					target = append(target, s)
 				}
-				def := ""
+				var notes []string
 				if ri.Default {
-					def = " (default)"
+					notes = append(notes, "default")
+				}
+				if ri.Fallback != "" {
+					notes = append(notes, "fallback "+ri.Fallback)
+				}
+				if ri.Annotations > 0 {
+					notes = append(notes, fmt.Sprintf("annotations up to %d", ri.Annotations))
+				}
+				if ri.Rerun {
+					notes = append(notes, "rerun")
+				}
+				def := ""
+				if len(notes) > 0 {
+					def = " (" + strings.Join(notes, ", ") + ")"
 				}
 				fmt.Fprintf(w, "checks %s.%s%s: target{%s}\n", in.Name, r, def, strings.Join(intgSorted(target), ", "))
 			}
@@ -149,12 +162,23 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 	show.Flags().BoolVar(&showManifest, "manifest", false, "print the manifest YAML")
 
 	status := &cobra.Command{
-		Use:   "status",
-		Short: "Show packs, load errors and missing webhook secrets",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Use:   "status [NAME]",
+		Short: "Show packs, load errors and missing webhook secrets; with NAME, a GitHub App integration's mode, App and installations",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := opts.Client(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if len(args) == 1 {
+				st, err := c.GitHubAppStatus(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return intgJSON(cmd.OutOrStdout(), st)
+				}
+				return printAppStatus(cmd.OutOrStdout(), st)
 			}
 			st, err := c.IntegrationStatus(cmd.Context())
 			if err != nil {
@@ -243,7 +267,7 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 	}
 	tokens.Flags().StringVar(&rotate, "rotate", "", "issue a new token for this workflow")
 
-	cmd.AddCommand(list, show, status, edit, tokens)
+	cmd.AddCommand(list, show, status, edit, tokens, newGitHubAppCmd(opts, &asJSON))
 	return cmd
 }
 
@@ -269,13 +293,16 @@ func newCredentialCmd(opts *Options) *cobra.Command {
 
 	var hosts []string
 	var yes bool
+	var valueFile string
 	add := &cobra.Command{
 		Use:   "add INTEGRATION [NAME]",
 		Short: "Store a credential (value read from stdin), bound to the hosts it may be sent to",
 		Long: "Store `<integration>.<name>` in the daemon's secret store. The value is read from stdin.\n" +
 			"Action credentials are bound to the manifest's hosts (plus a configured base_url host)\n" +
 			"unless --host is given; the executor refuses to send them anywhere else. Webhook\n" +
-			"secrets (webhook_secret) are only used to verify inbound requests and get no binding.",
+			"secrets (webhook_secret) are only used to verify inbound requests and get no binding.\n" +
+			"A GitHub App (ADR 0041) needs app_id and app_private_key; give the key with --file\n" +
+			"or pipe the whole PEM to stdin. The daemon checks it is an RSA key before storing it.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := "token"
@@ -308,12 +335,30 @@ func newCredentialCmd(opts *Options) *cobra.Command {
 					return errors.New("not stored")
 				}
 			}
-			fmt.Fprintf(w, "value for %s (input is read from stdin): ", plan.Secret)
-			value, err := in.ReadString('\n')
-			if err != nil && !errors.Is(err, io.EOF) {
-				return err
+			var value string
+			if valueFile != "" {
+				b, err := os.ReadFile(valueFile)
+				if err != nil {
+					return err
+				}
+				value = strings.TrimSpace(string(b))
+			} else {
+				fmt.Fprintf(w, "value for %s (input is read from stdin): ", plan.Secret)
+				line, err := in.ReadString('\n')
+				if err != nil && !errors.Is(err, io.EOF) {
+					return err
+				}
+				value = strings.TrimRight(line, "\r\n")
+				// A PEM block (a GitHub App's private key) spans lines:
+				// it is read to the end of the input.
+				if strings.HasPrefix(value, "-----BEGIN ") {
+					rest, err := io.ReadAll(in)
+					if err != nil {
+						return err
+					}
+					value = strings.TrimSpace(line + string(rest))
+				}
 			}
-			value = strings.TrimRight(value, "\r\n")
 			if value == "" {
 				return errors.New("empty value")
 			}
@@ -331,6 +376,7 @@ func newCredentialCmd(opts *Options) *cobra.Command {
 	}
 	add.Flags().StringSliceVar(&hosts, "host", nil, "bind to these hosts instead of the manifest's (repeatable; *.domain allowed)")
 	add.Flags().BoolVar(&yes, "yes", false, "store without asking to confirm the binding")
+	add.Flags().StringVar(&valueFile, "file", "", "read the value from this file instead of stdin (e.g. a GitHub App's .pem private key)")
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -452,7 +498,7 @@ func newDeliveriesCmd(opts *Options) *cobra.Command {
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "delivery %s: %s\n", out.DeliveryID, out.Status)
 			for _, r := range out.Results {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %s (%s): %s\n", r.Workflow, r.Event, intgFirst(r.RunID, r.Skipped, r.Error))
+				fmt.Fprintln(cmd.OutOrStdout(), resultLine(r))
 			}
 			return nil
 		},
@@ -510,4 +556,14 @@ func intgFirst(ss ...string) string {
 func intgSorted(s []string) []string {
 	sort.Strings(s)
 	return s
+}
+
+// resultLine is one workflow result of a delivery: the run it started,
+// or why it started none.
+func resultLine(r apiclient.WorkflowResult) string {
+	what := intgFirst(r.RunID, r.Skipped, r.Error)
+	if r.RerunOf != "" && r.RunID != "" {
+		what += " (rerun of " + r.RerunOf + ")"
+	}
+	return fmt.Sprintf("  %s (%s): %s", r.Workflow, r.Event, what)
 }

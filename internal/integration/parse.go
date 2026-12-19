@@ -126,6 +126,12 @@ func (m *Manifest) Validate() Issues {
 		p := "/auth/" + name
 		switch a.Kind {
 		case AuthNone:
+		case AuthGitHubApp:
+			// It always uses its own integration's app_* credentials, so a
+			// manifest cannot point it at another's.
+			if a.Credential != "" {
+				v.add(p+"/credential", "auth kind github-app names no credential: it uses "+m.Name+"."+CredAppID+" and "+m.Name+"."+CredAppPrivateKey)
+			}
 		default:
 			if a.Credential == "" {
 				v.add(p+"/credential", fmt.Sprintf("auth kind %q needs a credential", a.Kind))
@@ -267,13 +273,54 @@ func (v *validator) action(name string, a Action) {
 			v.add(p+"/request/body", "body needs exactly one of json, form, raw")
 		}
 	}
-	if rq.Auth != "" {
-		if _, ok := v.m.Auth[rq.Auth]; !ok {
-			is := Issue{Path: p + "/request/auth", Message: fmt.Sprintf("unknown auth %q", rq.Auth)}
-			if h := expr.Nearest(rq.Auth, sortedKeys(v.m.Auth)); h != "" {
+	app := false
+	seen := map[string]bool{}
+	for i, name := range rq.Auth {
+		ap := p + "/request/auth"
+		if len(rq.Auth) > 1 {
+			ap += fmt.Sprintf("/%d", i)
+		}
+		if seen[name] {
+			v.add(ap, fmt.Sprintf("auth %q is listed twice", name))
+			continue
+		}
+		seen[name] = true
+		ref, ok := v.m.Auth[name]
+		if !ok {
+			is := Issue{Path: ap, Message: fmt.Sprintf("unknown auth %q", name)}
+			if h := expr.Nearest(name, sortedKeys(v.m.Auth)); h != "" {
 				is.Hint = fmt.Sprintf("did you mean %q?", h)
 			}
 			v.issues = append(v.issues, is)
+			continue
+		}
+		app = app || ref.Kind == AuthGitHubApp
+	}
+	switch {
+	case app && a.App == nil:
+		v.add(p+"/app", "an action with a github-app auth needs an app block: the repository and the permissions its token is minted for")
+	case !app && a.App != nil:
+		v.add(p+"/app", "the app block is used only by a github-app auth, which this action does not list")
+	case a.App != nil:
+		if strings.TrimSpace(a.App.Repository) == "" {
+			v.add(p+"/app/repository", "repository is required: the owner/name the token is minted for")
+		} else {
+			check(p+"/app/repository", a.App.Repository, RootsRequest)
+		}
+		if len(a.App.Permissions) == 0 {
+			v.add(p+"/app/permissions", "permissions are required: the least the call needs")
+		}
+		for _, k := range sortedKeys(a.App.Permissions) {
+			if !GitHubPermissions[k] {
+				is := Issue{Path: p + "/app/permissions/" + k, Message: fmt.Sprintf("%q is not a GitHub App permission", k)}
+				if h := expr.Nearest(k, sortedKeys(GitHubPermissions)); h != "" {
+					is.Hint = fmt.Sprintf("did you mean %q?", h)
+				}
+				v.issues = append(v.issues, is)
+			}
+			if lv := a.App.Permissions[k]; lv != "read" && lv != "write" {
+				v.add(p+"/app/permissions/"+k, fmt.Sprintf("permission level %q must be read or write", lv))
+			}
 		}
 	}
 	for _, k := range sortedKeys(a.Outputs) {
@@ -348,12 +395,55 @@ func (v *validator) reporters() {
 		if r.Ignore != "" {
 			v.condition(p+"/ignore", r.Ignore, RootsIgnore)
 		}
+		v.reporterExtras(p, name, r)
 	}
 	switch {
 	case len(defaults) > 1:
 		v.add("/checks", fmt.Sprintf("only one reporter may be the default, not %s", strings.Join(defaults, ", ")))
 	case len(defaults) == 0 && len(v.m.Checks) > 1:
 		v.add("/checks", "with several reporters, mark one default: true")
+	}
+}
+
+// reporterExtras checks a reporter's fallback, annotations and link.
+func (v *validator) reporterExtras(p, name string, r Reporter) {
+	if r.Fallback != "" {
+		fb, ok := v.m.Checks[r.Fallback]
+		switch {
+		case r.Fallback == name:
+			v.add(p+"/fallback", "a reporter cannot be its own fallback")
+		case !ok:
+			is := Issue{Path: p + "/fallback", Message: fmt.Sprintf("unknown reporter %q", r.Fallback)}
+			if h := expr.Nearest(r.Fallback, sortedKeys(v.m.Checks)); h != "" {
+				is.Hint = fmt.Sprintf("did you mean %q?", h)
+			}
+			v.issues = append(v.issues, is)
+		case fb.Fallback != "":
+			v.add(p+"/fallback", fmt.Sprintf("reporter %s has a fallback of its own", r.Fallback))
+		default:
+			// A workflow's target is checked against this reporter, so
+			// it must also satisfy the fallback.
+			for _, f := range sortedKeys(fb.Target) {
+				if _, ok := r.Target[f]; !ok && fb.Target[f].Required && fb.Target[f].Default == nil {
+					v.add(p+"/fallback", fmt.Sprintf("fallback %s needs target field %q, which %s does not declare", r.Fallback, f, name))
+				}
+			}
+		}
+	}
+	if a := r.Annotations; a != nil {
+		if r.Update == "" {
+			v.add(p+"/annotations", "annotations are sent as repeated updates: the reporter needs an update action")
+		}
+		if a.Max < a.PerRequest {
+			v.add(p+"/annotations/max", fmt.Sprintf("max (%d) is below per_request (%d)", a.Max, a.PerRequest))
+		}
+	}
+	if r.Link != "" {
+		if a, ok := v.m.Actions[r.Create]; ok {
+			if _, ok := a.Outputs[r.Link]; !ok {
+				v.add(p+"/link", fmt.Sprintf("action %s has no output %q", r.Create, r.Link))
+			}
+		}
 	}
 }
 
@@ -369,6 +459,10 @@ func (v *validator) checkRef(path string, r expr.Ref, rep Reporter) {
 			is.Hint = "did you mean check." + h + "?"
 		}
 		v.issues = append(v.issues, is)
+		return
+	}
+	if field == "annotations" && rep.Annotations == nil {
+		v.add(path, "check.annotations needs the reporter's annotations block")
 		return
 	}
 	if field != "target" || len(r.Path) < 3 {

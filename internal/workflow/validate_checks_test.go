@@ -163,3 +163,104 @@ func (c reporterCatalog) Reporters(integration string) []string {
 	}
 	return c.fakeCatalog.Reporters(integration)
 }
+
+// runsCatalog adds GitHub check runs: annotations, rerun and a fallback,
+// and a writing action.
+type runsCatalog struct{ fakeCatalog }
+
+func (c runsCatalog) Reporter(integration, name string) (ReporterInfo, bool) {
+	if integration == "github" && name == "runs" {
+		return ReporterInfo{Integration: "github", Name: "runs", Fallback: "statuses", Annotations: 1000, Rerun: true,
+			Target: map[string]InputInfo{"repo": {Type: "string", Required: true}, "sha": {Type: "string", Required: true}}}, true
+	}
+	return c.fakeCatalog.Reporter(integration, name)
+}
+func (c runsCatalog) Action(ref string) (ActionInfo, bool) {
+	if ref == "github.create-issue-comment" {
+		return ActionInfo{Ref: ref, Inputs: map[string]InputInfo{"body": {Type: "string"}}, Writes: true}, true
+	}
+	if ref == "github.get-repo" {
+		return ActionInfo{Ref: ref, Inputs: map[string]InputInfo{}}, true
+	}
+	return c.fakeCatalog.Action(ref)
+}
+
+func TestChecksAnnotationsAndRerun(t *testing.T) {
+	ok := checksHead + `
+checks:
+  - integration: github
+    reporter: runs
+    name: lint
+    target: { repo: "${{ trigger.repo }}", sha: abc }
+    annotations: "${{ fromJSON(steps.build.outputs.report) }}"
+    rerun: true
+`
+	s, issues := parseT(t, ok, Options{Catalog: runsCatalog{}})
+	if len(issues) > 0 || !s.Checks[0].Rerun || s.Checks[0].Annotations == "" {
+		t.Fatal(issues, s.Checks)
+	}
+	if w := Warnings(s, Options{Catalog: runsCatalog{}}); len(w) != 0 {
+		t.Fatalf("nothing writes: %v", w)
+	}
+	bad := checksHead + `
+checks:
+  - integration: github
+    reporter: statuses
+    name: lint
+    target: { repo: r, sha: s }
+    annotations: "${{ steps.nope.outputs.x }} ${{ secrets.x }}"
+    rerun: true
+  - integration: github
+    reporter: runs
+    name: lint
+    target: { repo: r, sha: s }
+    annotations: "not an expression"
+`
+	_, issues = parseT(t, bad, Options{Catalog: runsCatalog{}})
+	mustHave(t, issues, "/checks/0/annotations", "reporter github.statuses sends no annotations", "")
+	mustHave(t, issues, "/checks/0/annotations", "steps.nope", "")
+	mustHave(t, issues, "/checks/0/annotations", "checks cannot read secrets", "")
+	mustHave(t, issues, "/checks/0/rerun", "reporter github.statuses cannot be asked to rerun", "check-runs reporter")
+	mustHave(t, issues, "/checks/1/annotations", "annotations must be an expression giving a list", "fromJSON")
+}
+
+// rerun on a workflow with a step that writes to GitHub is a warning:
+// anyone who can press Re-run repeats it.
+func TestRerunWarnsAboutGitHubWrites(t *testing.T) {
+	src := `
+version: 1
+name: pr-lint
+triggers:
+  - integration: github
+    event: pull_request.opened
+checks:
+  - integration: github
+    reporter: runs
+    name: lint
+    target: { repo: "${{ trigger.repo }}", sha: abc }
+    rerun: true
+steps:
+  - id: read
+    uses: github.get-repo
+  - id: comment
+    uses: github.create-issue-comment
+    input: { body: hi }
+  - id: notify
+    uses: slack.post-message
+    input: { channel: c, text: t }
+`
+	s, issues := parseT(t, src, Options{Catalog: runsCatalog{}})
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	w := Warnings(s, Options{Catalog: runsCatalog{}})
+	if len(w) != 1 || w[0].Path != "/checks/0/rerun" || !strings.Contains(w[0].Message, "step comment writes to GitHub (github.create-issue-comment)") {
+		t.Fatalf("%v", w)
+	}
+	if w := Warnings(s, Options{}); len(w) != 0 {
+		t.Fatalf("without a catalog nothing is known: %v", w)
+	}
+	if Warnings(nil, Options{}) != nil {
+		t.Fatal("nil spec")
+	}
+}

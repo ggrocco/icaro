@@ -195,7 +195,9 @@ export interface RunInfo {
 
 // RunCheck is one commit check a run reports through an integration's
 // checks reporter (ADR 0061). off says why it is not reported at all;
-// error and attempts describe failing reports, which keep being retried.
+// note what the reporter chose (such as commit statuses for lack of the
+// GitHub App); url is the check's page on the provider; error and
+// attempts describe failing reports, which keep being retried.
 export interface RunCheck {
   integration: string;
   reporter: string;
@@ -203,6 +205,8 @@ export interface RunCheck {
   step?: string;
   state: string;
   off?: string;
+  note?: string;
+  url?: string;
   error?: string;
   failing_since?: string;
   attempts?: number;
@@ -228,6 +232,20 @@ export interface ActionInfo {
   inputs: Record<string, InputInfo>;
   outputs: string[];
   hosts: string[];
+  writes?: boolean;
+}
+
+// ReporterInfo is an integration's checks reporter (ADR 0061): the target
+// fields a workflow's checks block gives it, and what it can do.
+export interface ReporterInfo {
+  integration: string;
+  name: string;
+  description?: string;
+  default?: boolean;
+  target: Record<string, InputInfo>;
+  fallback?: string;
+  annotations?: number;
+  rerun?: boolean;
 }
 
 export interface EventInfo {
@@ -252,7 +270,52 @@ export interface IntegrationInfo {
   shadows_builtin?: boolean;
   event_details?: Record<string, EventInfo>;
   action_details?: Record<string, ActionInfo>;
+  reporter_details?: Record<string, ReporterInfo>;
   manifest?: string;
+}
+
+// GitHubAppInfo is a configured GitHub App's public facts (ADR 0041).
+export interface GitHubAppInfo {
+  app_id: string;
+  slug?: string;
+  owner?: string;
+  html_url?: string;
+  install_url?: string;
+}
+
+// GitHubAppFlow is a GitHub App Manifest flow: start_url is the daemon page
+// that posts the manifest to GitHub; it ends done (app set) or failed.
+export interface GitHubAppFlow {
+  id: string;
+  integration: string;
+  start_url: string;
+  expires_at: string;
+  status: string;
+  error?: string;
+  webhook_active: boolean;
+  app?: GitHubAppInfo;
+}
+
+export interface GitHubInstallation {
+  id: number;
+  account: string;
+  target_type?: string;
+  repository_selection?: string;
+  suspended: boolean;
+  removed: boolean;
+}
+
+// GitHubAppStatus is the auth an integration's actions use (app, token or
+// none), its App and the installations the daemon recorded.
+export interface GitHubAppStatus {
+  integration: string;
+  mode: string;
+  host: string;
+  app_id?: string;
+  app?: GitHubAppInfo;
+  installations: GitHubInstallation[] | null;
+  last_token_error?: { error: string; at: string };
+  web_base: string;
 }
 
 export interface Delivery {
@@ -266,7 +329,7 @@ export interface Delivery {
   received_at: string;
   redelivery_of?: string;
   events: { event: string; payload?: Record<string, unknown>; error?: string; resumed?: { workflow: string; run_id: string; step: string }[] }[];
-  results: { workflow: string; event: string; run_id?: string; skipped?: string; deduplicated?: boolean; filtered?: boolean; error?: string }[];
+  results: { workflow: string; event: string; run_id?: string; skipped?: string; deduplicated?: boolean; filtered?: boolean; error?: string; rerun_of?: string }[];
   headers?: Record<string, string[]>;
   body?: string;
 }
@@ -471,6 +534,12 @@ export const api = {
   integrationDetails: async () => Promise.all((await api.integrations()).map((i) => api.integration(i.name))),
   saveManifest: (name: string, yaml: string) =>
     request<{ pack: string; commit: string; changed: boolean }>("PUT", `/api/v1/integrations/${encodeURIComponent(name)}/manifest`, yaml),
+  githubAppStatus: (name: string) => request<GitHubAppStatus>("GET", `/api/v1/integrations/${encodeURIComponent(name)}/github-app`),
+  beginGitHubApp: (name: string, org: string, appName: string) =>
+    request<GitHubAppFlow>("POST", `/api/v1/integrations/${encodeURIComponent(name)}/github-app`, { org, name: appName }),
+  githubAppFlow: (id: string) => request<GitHubAppFlow>("GET", `/api/v1/github-app/flows/${encodeURIComponent(id)}`),
+  useGitHubApp: (name: string, appID: string, privateKey: string) =>
+    request<GitHubAppInfo>("PUT", `/api/v1/integrations/${encodeURIComponent(name)}/github-app`, { app_id: appID, private_key: privateKey }),
   pushPack: (pack: string) => request<{ pushed: boolean }>("POST", `/api/v1/packs/${encodeURIComponent(pack)}/push`),
 
   deliveries: () => request<{ deliveries: Delivery[] }>("GET", "/api/v1/deliveries").then((r) => r.deliveries ?? []),

@@ -5,6 +5,14 @@
 - `summary` and `annotations` render a step that did not run as empty, not as an error;
 - `rerun` on a workflow with GitHub write access is a validation warning, not an error.
 
+Settled while building Part B:
+- `check-runs` is the GitHub manifest's `default` reporter at all times. "Default once the App is configured" is done by `fallback`: when a run's checks are created, the daemon checks whether the credentials of the reporter's `create` action are configured for the integration's host, and uses the fallback if they are not. The choice is made once per check and stored. If the integration's host is outside the manifest's hosts, the primary is kept and its report fails with that error, rather than a silent fallback.
+- The "once in the run log" message about the fallback is the check's **note**, shown with the check on the run page and in `icaro runs get`, where the check's other states already show.
+- A reporter declares `annotations: {per_request, max}` (both bounded: 1–100 and 1–10,000) to accept `check.annotations`, and `link: <output>` to name the `create` output that is the check's page on the provider; only an `https://` link is shown. A reporter with annotations needs `update`, which carries every batch after the first. A batch that fails after the first is logged as a warning and does not fail the report.
+- `check.annotations` holds the decoded list in GitHub's shape (`path`, `start_line`, `end_line`, `annotation_level`, optional `title`, `message`). The decoder accepts `level` or `annotation_level`, `info` for `notice` and `error` for `failure`, and line numbers given as text.
+- `check_suite.rerequested` reruns the **latest** run of each workflow that reported to that commit and allows reruns, not every past run: pressing "Re-run all" twice must not double the runs.
+- A rerun refused for any reason is recorded on the delivery as skipped, with the reason, and a rerun started is recorded with `rerun_of`.
+
 Relations:
 - Extends [ADR 0007](0007-integration-manifests.md) and [ADR 0015](0015-manifest-schema-webhook-pipeline.md): manifest schema v1 gains a `checks` section, which maps Ícaro's run and step states to a provider's actions. Manifests still execute no code.
 - Extends [ADR 0013](0013-workflow-execution-semantics.md): a workflow gains a `checks` block, published by the daemon outside the step graph, so a failed or cancelled run still reports.

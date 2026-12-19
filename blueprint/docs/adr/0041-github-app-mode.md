@@ -1,6 +1,10 @@
 # ADR 0041 — GitHub App mode: one install for triggers, actions and step access
 
-**Status:** Proposed. Would amend [MVP cut 9](../02-decisions-risks.md#mandatory-mvp-cuts) ("token/PAT first") for the `github` integration only, and take the "GitHub App mode" row out of the [deferred designs](../02-decisions-risks.md#deferred-designs). Extends [ADR 0028](0028-credential-injection.md) (the injection relay) to a second kind of credential. Gated by a new spike, S13.
+**Status:** Accepted. Amends [MVP cut 9](../02-decisions-risks.md#mandatory-mvp-cuts) ("token/PAT first") for the `github` integration only, and takes the "GitHub App mode" row out of the [deferred designs](../02-decisions-risks.md#deferred-designs). Extends [ADR 0028](0028-credential-injection.md) (the injection relay) to a second kind of credential. Step access is gated by a new spike, S13. Open questions settled for [Phase 18](../phases/18-github-app.md):
+- PAT or App is chosen per action by an ordered `auth` list; the first entry whose credentials are configured is used;
+- `integrations.github.step_permissions` defaults to `contents: read` and `metadata: read`;
+- a step that checks out pull-request code and asks for a write permission is a validation warning, not an error;
+- the token-in-environment fallback is allowed only behind an explicit `github.token_in_env: true`, which validation flags.
 
 ## Context
 
@@ -55,6 +59,15 @@ The daemon gains one built-in credential provider, `github-app`, written in Go. 
 4. The daemon prints and shows the install link (`https://github.com/apps/<slug>/installations/new`), where the user picks the repositories.
 
 An App made by hand works too: `icaro credential add github app_id` and `icaro credential add github app_private_key`. On GitHub Enterprise Server, the flow uses the host from `integrations.github.base_url`.
+
+Settled while building it (Phase 18 Part B):
+
+- **The `state` is the credential on the browser legs.** The UI session cookie is `SameSite=Strict`, so the browser does not send it on GitHub's cross-site redirect. The two browser routes (`/github-app/start`, which posts the manifest to GitHub, and `/github-app/callback`) are therefore unauthenticated and accept only a live `state`: 32 random bytes, valid for ten minutes, used once by the callback. Starting a flow and polling it (`/api/v1/integrations/{name}/github-app`, `/api/v1/github-app/flows/{id}`) need the admin token, and the flow `id` the CLI polls with is not the `state`. The pages are static HTML with a CSP that allows no script.
+- **Permissions also cover the events.** GitHub delivers an event only when the App can read its resource, so the manifest's permissions add read access for each event (`pull_request` needs `pull_requests: read`, `push` needs `contents: read`), with write winning where an action already asks for it.
+- **An inactive webhook subscribes to nothing.** Without `daemon.public_url` the manifest sets `hook_attributes.active: false` and no default events, since GitHub refuses events without a webhook URL. The user adds the URL later on the App's settings page; `icaro doctor` checks it once `daemon.public_url` is set.
+- **The App's public facts are recorded** (`github_apps`: host, app id, slug, owner, settings page) so status can show the slug and the install link; the credentials stay in the secret store. On GHES the install link is `https://<host>/github-apps/<slug>/installations/new`.
+- **An existing App is checked before it is stored.** `icaro integration github-app use --app-id ID --key-file FILE` signs a JWT with the key and calls `GET /app`; the id GitHub answers with must match.
+- **The last token error is kept in memory** per host, redacted, for `icaro integration status github`; a successful mint clears it.
 
 This is not an OAuth flow in the sense of cut 9. No user token is ever requested or stored, and everything is done as the App. Cut 9's exclusion of OAuth flows stays for every other integration and for user-to-server tokens.
 

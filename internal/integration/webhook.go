@@ -261,6 +261,8 @@ type WorkflowResult struct {
 	Deduplicated bool   `json:"deduplicated,omitempty"`
 	Skipped      string `json:"skipped,omitempty"`
 	Error        string `json:"error,omitempty"`
+	// RerunOf is the run a provider's Re-run repeated (ADR 0061).
+	RerunOf string `json:"rerun_of,omitempty"`
 }
 
 // Outcome summarizes a processed delivery.
@@ -467,12 +469,17 @@ func (h *Hub) run(ctx context.Context, id, key, kind string, m *Manifest, in *in
 		h.log.Error("webhook events", "integration", in.integration, "delivery", id, "err", err)
 		return
 	}
+	var observed []WorkflowResult
+	for _, o := range h.observers {
+		observed = append(observed, o.ObserveEvents(ctx, in.integration, id, out.Events)...)
+	}
 	// Step 6b resumes waiting await steps, then step 7 enqueues runs.
 	resumed, err := h.resume(ctx, id, in, out.Events)
 	results, derr := h.dispatch(ctx, in, id, key, kind, out.Events)
 	if results != nil {
 		out.Results = results
 	}
+	out.Results = append(out.Results, observed...)
 	if err == nil {
 		err = derr
 	}

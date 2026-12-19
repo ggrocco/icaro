@@ -143,14 +143,25 @@ func TestBuiltinReporters(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := r.Snapshot()
-	for _, integ := range []string{"github", "gitlab"} {
-		info, ok := snap.Reporter(integ, "")
-		if !ok || info.Name != "statuses" || !info.Default || !info.Target["sha"].Required {
-			t.Fatalf("%s: %+v %v", integ, info, ok)
-		}
-		if got := snap.Reporters(integ); len(got) != 1 || got[0] != "statuses" {
-			t.Fatal(got)
-		}
+	gl, ok := snap.Reporter("gitlab", "")
+	if !ok || gl.Name != "statuses" || !gl.Default || !gl.Target["sha"].Required || gl.Rerun || gl.Fallback != "" {
+		t.Fatalf("gitlab: %+v %v", gl, ok)
+	}
+	if got := snap.Reporters("gitlab"); len(got) != 1 || got[0] != "statuses" {
+		t.Fatal(got)
+	}
+	gh, ok := snap.Reporter("github", "")
+	if !ok || gh.Name != "check-runs" || !gh.Default || gh.Fallback != "statuses" || gh.Annotations != 1000 || !gh.Rerun || !gh.Target["sha"].Required {
+		t.Fatalf("github: %+v %v", gh, ok)
+	}
+	if st, ok := snap.Reporter("github", "statuses"); !ok || st.Default || st.Rerun || st.Annotations != 0 {
+		t.Fatalf("github statuses: %+v", st)
+	}
+	if got := snap.Reporters("github"); len(got) != 2 || got[0] != "check-runs" || got[1] != "statuses" {
+		t.Fatal(got)
+	}
+	if a, ok := snap.Action("github.create-check-run"); !ok || !a.Writes {
+		t.Fatalf("create-check-run writes: %+v", a)
 	}
 	if _, ok := snap.Reporter("slack", ""); ok {
 		t.Fatal("slack has no reporter")

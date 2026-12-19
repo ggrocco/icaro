@@ -1,5 +1,6 @@
 import { cloneElement, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ActionInfo, AgentProfileInfo, IntegrationInfo, WorkflowInfo } from "../api";
+import type { ActionInfo, AgentProfileInfo, EventInfo, IntegrationInfo, WorkflowInfo } from "../api";
+import { defaultReporter, suggestTarget } from "../checks";
 import { stepSummary } from "../graph";
 import { loadCollapsed, saveCollapsed } from "../prefs";
 import { getIn, parse, setIn, stepCount } from "../yamldoc";
@@ -186,6 +187,14 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
           Add trigger
         </button>
       </fieldset>
+
+      <ChecksFields
+        checks={(getIn<unknown[]>(doc, ["checks"]) ?? []) as CheckEntry[]}
+        integrations={integrations}
+        triggers={triggers}
+        update={update}
+        mutate={mutate}
+      />
 
       {n > 1 && (
         <div className="steps-head">
@@ -481,6 +490,117 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
 // CallFields edits a call step (ADR 0038): the callee among the callable
 // workflows, and its input, one field per trigger.* field it reads. The
 // step's outputs are the callee's workflow outputs.
+interface CheckEntry {
+  integration?: string;
+  reporter?: string;
+  name?: string;
+  target?: Record<string, string>;
+  steps?: string[];
+  summary?: string;
+  annotations?: string;
+  rerun?: boolean;
+}
+
+// ChecksFields edits the workflow's checks block (ADR 0061): which
+// integration and reporter report the run to its commit, and the target
+// fields that reporter needs, prefilled from the trigger's event fields.
+function ChecksFields(props: {
+  checks: CheckEntry[];
+  integrations: IntegrationInfo[];
+  triggers: Record<string, string>[];
+  update: (path: (string | number)[], value: unknown) => void;
+  mutate: (fn: (d: ReturnType<typeof parse>) => void) => void;
+}) {
+  const { checks, integrations, triggers, update, mutate } = props;
+  const reporting = integrations.filter((x) => Object.keys(x.reporter_details ?? {}).length);
+  const eventsOf = (integ: string): EventInfo[] =>
+    triggers
+      .filter((t) => t.integration === integ && t.event)
+      .map((t) => integrations.find((x) => x.name === integ)?.event_details?.[t.event])
+      .filter((e): e is EventInfo => !!e);
+  const fresh = (integ: string): CheckEntry => {
+    const rep = defaultReporter(integrations.find((x) => x.name === integ)?.reporter_details);
+    return { integration: integ, name: "icaro / ${{ workflow.name }}", target: rep ? suggestTarget(rep, eventsOf(integ)) : {} };
+  };
+  if (reporting.length === 0 && checks.length === 0) return null;
+  return (
+    <fieldset>
+      <legend>Commit checks</legend>
+      {checks.length === 0 && <p className="muted">No checks: the run is not reported to the commit it is about.</p>}
+      {checks.map((c, i) => {
+        const info = integrations.find((x) => x.name === c.integration);
+        const reporters = info?.reporter_details ?? {};
+        const rep = c.reporter ? reporters[c.reporter] : defaultReporter(reporters);
+        const p = (k: string) => ["checks", i, k];
+        return (
+          <div className="check-entry" key={i}>
+            <div className="row">
+              <select
+                aria-label={`Check ${i + 1} integration`}
+                value={c.integration ?? ""}
+                onChange={(e) => mutate((d) => d.setIn(["checks", i], fresh(e.target.value)))}
+              >
+                {!reporting.some((x) => x.name === c.integration) && <option value={c.integration ?? ""}>{c.integration || "choose…"}</option>}
+                {reporting.map((x) => (
+                  <option key={x.name}>{x.name}</option>
+                ))}
+              </select>
+              <select aria-label={`Check ${i + 1} reporter`} value={c.reporter ?? ""} onChange={(e) => update(p("reporter"), e.target.value)}>
+                <option value="">default{defaultReporter(reporters) ? ` (${defaultReporter(reporters)?.name})` : ""}</option>
+                {Object.values(reporters).map((r) => (
+                  <option key={r.name} value={r.name} title={r.description}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="ghost" onClick={() => mutate((d) => d.deleteIn(["checks", i]))} aria-label={`Remove check ${i + 1}`}>
+                Remove
+              </button>
+            </div>
+            {rep?.description && <p className="muted">{rep.fallback ? `${rep.description} Falls back to ${rep.fallback}.` : rep.description}</p>}
+            <Field label="Name" hint="the check's label on the provider">
+              <input value={c.name ?? ""} onChange={(e) => update(p("name"), e.target.value)} />
+            </Field>
+            {Object.entries(rep?.target ?? {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([k, f]) => (
+                <Field key={k} label={`Target ${k}${f.required ? "" : " (optional)"}`} hint={f.description}>
+                  <input value={c.target?.[k] ?? ""} onChange={(e) => update(["checks", i, "target", k], e.target.value)} />
+                </Field>
+              ))}
+            <Field label="Summary" hint="Markdown added when the run ends; may read steps.*">
+              <textarea rows={2} value={c.summary ?? ""} onChange={(e) => update(p("summary"), e.target.value)} />
+            </Field>
+            {(rep?.annotations ?? 0) > 0 && (
+              <Field label="Annotations" hint={`a list of {path, start_line, end_line, level, title, message}, up to ${rep?.annotations}`}>
+                <input
+                  placeholder="${{ fromJSON(steps.lint.outputs.annotations) }}"
+                  value={c.annotations ?? ""}
+                  onChange={(e) => update(p("annotations"), e.target.value)}
+                />
+              </Field>
+            )}
+            {rep?.rerun && (
+              <label className="check">
+                <input type="checkbox" checked={!!c.rerun} onChange={(e) => update(p("rerun"), e.target.checked || undefined)} /> Re-run on the provider
+                reruns the run
+              </label>
+            )}
+          </div>
+        );
+      })}
+      {reporting.length > 0 && (
+        <button
+          type="button"
+          onClick={() => mutate((d) => (d.hasIn(["checks"]) ? d.addIn(["checks"], fresh(reporting[0].name)) : d.setIn(["checks"], [fresh(reporting[0].name)])))}
+        >
+          Add check
+        </button>
+      )}
+    </fieldset>
+  );
+}
+
 function CallFields(props: {
   workflows: WorkflowInfo[];
   self: string;

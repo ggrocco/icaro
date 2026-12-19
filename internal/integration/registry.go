@@ -330,7 +330,8 @@ func (s *Snapshot) Action(ref string) (workflow.ActionInfo, bool) {
 }
 
 func actionInfo(m *Manifest, name string, a Action) workflow.ActionInfo {
-	info := workflow.ActionInfo{Ref: m.Name + "." + name, Description: a.Description, Inputs: map[string]workflow.InputInfo{}, Outputs: sortedKeys(a.Outputs), Hosts: append([]string{}, m.Hosts...)}
+	info := workflow.ActionInfo{Ref: m.Name + "." + name, Description: a.Description, Inputs: map[string]workflow.InputInfo{}, Outputs: sortedKeys(a.Outputs), Hosts: append([]string{}, m.Hosts...),
+		Writes: writes(a)}
 	for k, in := range a.Inputs {
 		info.Inputs[k] = workflow.InputInfo{Type: in.Type, Required: in.Required, Description: in.Description, Default: in.Default}
 	}
@@ -384,7 +385,11 @@ func (s *Snapshot) Reporter(integration, name string) (workflow.ReporterInfo, bo
 	if !ok {
 		return workflow.ReporterInfo{}, false
 	}
-	info := workflow.ReporterInfo{Integration: integration, Name: name, Description: r.Description, Default: r.Default, Target: map[string]workflow.InputInfo{}}
+	info := workflow.ReporterInfo{Integration: integration, Name: name, Description: r.Description, Default: r.Default, Target: map[string]workflow.InputInfo{},
+		Fallback: r.Fallback, Rerun: integration == "github" && onlyAuth(l.Manifest, l.Manifest.Actions[r.Create], AuthGitHubApp)}
+	if r.Annotations != nil {
+		info.Annotations = r.Annotations.Max
+	}
 	for k, in := range r.Target {
 		info.Target[k] = workflow.InputInfo{Type: in.Type, Required: in.Required, Description: in.Description, Default: in.Default}
 	}
@@ -457,4 +462,33 @@ func (s *Snapshot) ActionInputSchema(ref string) (map[string]any, bool) {
 		schema["required"] = required
 	}
 	return schema, true
+}
+
+// onlyAuth reports whether every entry of an action's auth list is of
+// kind: GitHub sends check_run events only to the App that created the
+// check, so only an App-only reporter can be asked to rerun.
+func onlyAuth(m *Manifest, a Action, kind string) bool {
+	for _, n := range a.Request.Auth {
+		if m.Auth[n].Kind != kind {
+			return false
+		}
+	}
+	return len(a.Request.Auth) > 0
+}
+
+// writes reports whether an action changes something on the provider.
+func writes(a Action) bool {
+	switch strings.ToUpper(a.Request.Method) {
+	case "", "GET", "HEAD":
+	default:
+		return true
+	}
+	if a.App != nil {
+		for _, lvl := range a.App.Permissions {
+			if lvl == "write" {
+				return true
+			}
+		}
+	}
+	return false
 }

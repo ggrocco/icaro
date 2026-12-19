@@ -1,15 +1,18 @@
-# GitHub: repository webhooks (HMAC X-Hub-Signature-256) and REST actions.
-# Credentials: github.webhook_secret (webhook secret), github.token (PAT or
-# fine-grained token, bound to api.github.com).
+# GitHub: repository or GitHub App webhooks (HMAC X-Hub-Signature-256) and
+# REST actions. Credentials: github.webhook_secret (webhook secret), and
+# github.app_id + github.app_private_key (a GitHub App, ADR 0041) or
+# github.token (PAT or fine-grained token), bound to api.github.com. Actions
+# use the App when its credentials exist, else the token.
 version: 1
 name: github
-description: GitHub repositories, pull requests, issues and commit statuses.
+description: GitHub repositories, pull requests, issues, commit statuses and check runs.
 hosts: [api.github.com]
 config:
   base_url:
     default: https://api.github.com
     description: REST API base URL; set integrations.github.base_url for GitHub Enterprise Server.
 auth:
+  app: { kind: github-app }
   token: { kind: bearer, credential: token }
 triggers:
   verify: { kind: hmac-sha256, header: X-Hub-Signature-256, prefix: "sha256=", encoding: hex }
@@ -31,6 +34,7 @@ triggers:
         draft: "${{ body.pull_request.draft }}"
         merged: "${{ body.pull_request.merged }}"
         sender: "${{ body.sender.login }}"
+        installation_id: &inst "${{ coalesce(body.installation.id, 0) }}"
     pull_request.synchronize:
       description: New commits were pushed to a pull request.
       match: "headers['x-github-event'] == 'pull_request' && body.action == 'synchronize'"
@@ -51,6 +55,7 @@ triggers:
         deleted: "${{ body.deleted }}"
         commit_count: "${{ length(body.commits) }}"
         compare_url: "${{ body.compare }}"
+        installation_id: *inst
     check_suite.completed:
       description: A check suite (CI on a commit) finished; see trigger.conclusion.
       match: "headers['x-github-event'] == 'check_suite' && body.action == 'completed'"
@@ -61,6 +66,35 @@ triggers:
         conclusion: "${{ body.check_suite.conclusion }}"
         app: "${{ body.check_suite.app.slug }}"
         url: "${{ body.check_suite.url }}"
+        installation_id: *inst
+    check_run.rerequested:
+      description: Someone pressed Re-run on a check run this App created. With a workflow checks block's rerun, the daemon reruns the run itself.
+      match: "headers['x-github-event'] == 'check_run' && body.action == 'rerequested'"
+      payload: &checkrun
+        repo: "${{ body.repository.full_name }}"
+        head_sha: "${{ body.check_run.head_sha }}"
+        check_run_id: "${{ body.check_run.id }}"
+        name: "${{ body.check_run.name }}"
+        external_id: "${{ coalesce(body.check_run.external_id) }}"
+        app_id: "${{ coalesce(body.check_run.app.id, 0) }}"
+        requested_action: "${{ coalesce(body.requested_action.identifier) }}"
+        url: "${{ body.check_run.html_url }}"
+        sender: "${{ body.sender.login }}"
+        installation_id: *inst
+    check_run.requested_action:
+      description: Someone pressed a button the check run offered; see trigger.requested_action.
+      match: "headers['x-github-event'] == 'check_run' && body.action == 'requested_action'"
+      payload: *checkrun
+    check_suite.rerequested:
+      description: Someone asked to re-run every check of a suite this App reported to.
+      match: "headers['x-github-event'] == 'check_suite' && body.action == 'rerequested'"
+      payload:
+        repo: "${{ body.repository.full_name }}"
+        head_sha: "${{ body.check_suite.head_sha }}"
+        head_branch: "${{ coalesce(body.check_suite.head_branch) }}"
+        app_id: "${{ coalesce(body.check_suite.app.id, 0) }}"
+        sender: "${{ body.sender.login }}"
+        installation_id: *inst
     issue_comment.created:
       description: A comment was added to an issue or pull request.
       match: "headers['x-github-event'] == 'issue_comment' && body.action == 'created'"
@@ -71,6 +105,37 @@ triggers:
         comment: "${{ body.comment.body }}"
         author: "${{ body.comment.user.login }}"
         url: "${{ body.comment.html_url }}"
+        installation_id: *inst
+    installation.created:
+      description: The GitHub App was installed on an account.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'created'"
+      payload: &installation
+        installation_id: "${{ body.installation.id }}"
+        account: "${{ body.installation.account.login }}"
+        target_type: "${{ body.installation.target_type }}"
+        repository_selection: "${{ body.installation.repository_selection }}"
+        suspended: "${{ body.installation.suspended_at != null }}"
+        sender: "${{ body.sender.login }}"
+    installation.deleted:
+      description: The GitHub App was uninstalled from an account.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'deleted'"
+      payload: *installation
+    installation.suspend:
+      description: The GitHub App's installation was suspended.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'suspend'"
+      payload: *installation
+    installation.unsuspend:
+      description: The GitHub App's installation was unsuspended.
+      match: "headers['x-github-event'] == 'installation' && body.action == 'unsuspend'"
+      payload: *installation
+    installation_repositories.added:
+      description: Repositories were added to the GitHub App's installation.
+      match: "headers['x-github-event'] == 'installation_repositories' && body.action == 'added'"
+      payload: *installation
+    installation_repositories.removed:
+      description: Repositories were removed from the GitHub App's installation.
+      match: "headers['x-github-event'] == 'installation_repositories' && body.action == 'removed'"
+      payload: *installation
 actions:
   create-issue-comment:
     description: Comment on an issue or pull request.
@@ -82,9 +147,10 @@ actions:
       method: POST
       url: "${{ config.base_url }}/repos/${{ input.repo }}/issues/${{ input.number }}/comments"
       headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
-      auth: token
+      auth: [app, token]
       body:
         json: { body: "${{ input.body }}" }
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
     expect_status: [201]
     outputs:
       id: "${{ response.body.id }}"
@@ -100,13 +166,81 @@ actions:
       method: POST
       url: "${{ config.base_url }}/repos/${{ input.repo }}/issues"
       headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
-      auth: token
+      auth: [app, token]
       body:
         json: { title: "${{ input.title }}", body: "${{ input.body }}", labels: "${{ input.labels }}" }
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
     expect_status: [201]
     outputs:
       number: "${{ response.body.number }}"
       url: "${{ response.body.html_url }}"
+  create-check-run:
+    description: Create a check run on a commit, with its output. GitHub accepts check runs from a GitHub App only.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      head_sha: { type: string, required: true }
+      name: { type: string, required: true }
+      status: { type: string, default: queued, description: "queued | in_progress | completed" }
+      conclusion: { type: string, description: "With status completed: success | failure | neutral | cancelled | skipped | timed_out | action_required" }
+      details_url: { type: string }
+      external_id: { type: string }
+      title: { type: string, required: true }
+      summary: { type: string, required: true }
+      annotations: { type: array, description: "Up to 50 {path, start_line, end_line, annotation_level, title, message}" }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/check-runs"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: app
+      body:
+        json:
+          name: "${{ input.name }}"
+          head_sha: "${{ input.head_sha }}"
+          status: "${{ input.status }}"
+          conclusion: "${{ input.conclusion }}"
+          details_url: "${{ input.details_url }}"
+          external_id: "${{ input.external_id }}"
+          output:
+            title: "${{ input.title }}"
+            summary: "${{ input.summary }}"
+            annotations: "${{ input.annotations }}"
+    app: { repository: "${{ input.repo }}", permissions: { checks: write } }
+    expect_status: [201]
+    outputs:
+      id: "${{ response.body.id }}"
+      url: "${{ response.body.html_url }}"
+      status: "${{ response.body.status }}"
+  update-check-run:
+    description: Update a check run's status and output; annotations are added to the ones it has.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      id: { type: string, required: true, description: The check run id. }
+      status: { type: string, description: "queued | in_progress | completed" }
+      conclusion: { type: string }
+      details_url: { type: string }
+      title: { type: string, required: true }
+      summary: { type: string, required: true }
+      annotations: { type: array }
+    request:
+      method: PATCH
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/check-runs/${{ input.id }}"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: app
+      body:
+        json:
+          status: "${{ input.status }}"
+          conclusion: "${{ input.conclusion }}"
+          details_url: "${{ input.details_url }}"
+          output:
+            title: "${{ input.title }}"
+            summary: "${{ input.summary }}"
+            annotations: "${{ input.annotations }}"
+    app: { repository: "${{ input.repo }}", permissions: { checks: write } }
+    expect_status: [200]
+    outputs:
+      id: "${{ response.body.id }}"
+      url: "${{ response.body.html_url }}"
+      status: "${{ response.body.status }}"
   create-commit-status:
     description: Set a commit status (pending, success, failure, error).
     inputs:
@@ -120,21 +254,53 @@ actions:
       method: POST
       url: "${{ config.base_url }}/repos/${{ input.repo }}/statuses/${{ input.sha }}"
       headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
-      auth: token
+      auth: [app, token]
       body:
         json:
           state: "${{ input.state }}"
           context: "${{ input.context }}"
           description: "${{ input.description }}"
           target_url: "${{ input.target_url }}"
+    app: { repository: "${{ input.repo }}", permissions: { statuses: write } }
     expect_status: [201]
     outputs:
       id: "${{ response.body.id }}"
       state: "${{ response.body.state }}"
 checks:
+  check-runs:
+    description: GitHub check runs, with the step table, annotations and Re-run. They need the GitHub App; with only a token, checks report commit statuses.
+    default: true
+    fallback: statuses
+    target:
+      repo: { type: string, required: true, description: "owner/name (trigger.repo)" }
+      sha: { type: string, required: true, description: Commit SHA (trigger.head_sha or trigger.after). }
+    create: create-check-run
+    update: update-check-run
+    inputs:
+      repo: "${{ check.target.repo }}"
+      head_sha: "${{ check.target.sha }}"
+      id: "${{ check.id }}"
+      name: "${{ check.name }}"
+      status: "${{ check.state.status }}"
+      conclusion: "${{ coalesce(check.state.conclusion) }}"
+      details_url: "${{ check.details_url }}"
+      external_id: "${{ check.external_id }}"
+      title: "${{ check.title }}"
+      summary: "${{ check.summary }}"
+      annotations: "${{ check.annotations }}"
+    states:
+      queued: { status: queued }
+      running: { status: in_progress }
+      waiting: { status: in_progress }
+      succeeded: { status: completed, conclusion: success }
+      failed: { status: completed, conclusion: failure }
+      cancelled: { status: completed, conclusion: cancelled }
+      skipped: { status: completed, conclusion: skipped }
+    limits: { title: 1000, summary: 65535 }
+    annotations: { per_request: 50, max: 1000 }
+    link: url
   statuses:
     description: Commit statuses, which a token can write. No annotations and no rerun.
-    default: true
     target:
       repo: { type: string, required: true, description: "owner/name (trigger.repo)" }
       sha: { type: string, required: true, description: Commit SHA (trigger.head_sha or trigger.after). }

@@ -26,7 +26,7 @@ When several agents work on the same project, they need room to work independent
 | Let agents use a browser | Give a profile a desktop, or a session or a bot its own computer: Google Chrome in a separate container, under gVisor or a Kata microVM where the host has one (`icaro doctor` says which), that the agent drives through daemon browser tools and never reaches directly. Watch it or take control from the web UI. A session's computer opens its own preview and no other, and a bot can hand you a page it cannot finish, such as a sign-in, and wait for you to return control. |
 | Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
-Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. [Integration packs](docs/integrations.md) let you add more using YAML manifests.
+Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. GitHub actions can act as a [GitHub App](docs/integrations.md#github-app) that `icaro integration github-app create` sets up for you, with per-repository tokens instead of your personal one. [Integration packs](docs/integrations.md) let you add more using YAML manifests.
 
 ## See Ícaro in action
 

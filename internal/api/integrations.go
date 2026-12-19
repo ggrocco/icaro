@@ -16,6 +16,7 @@ func (s *Server) IntegrationRoutes(is *integrationsvc.Service) {
 	// Inbound webhooks authenticate per manifest, never by API token.
 	m.HandleFunc("POST /hooks/{integration}", is.ServeHook)
 	m.HandleFunc("POST /hooks/webhook/{token}", is.ServeHookToken)
+	s.githubAppRoutes(is)
 
 	m.HandleFunc("GET /api/v1/schema/integration-manifest", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/schema+json")

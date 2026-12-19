@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -295,9 +296,22 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 	}
 	cases := []tc{
 		{"github", "github_push.json", "push", func(s string, b []byte) map[string]string { return ghHeaders("push", "p1", s, b) },
-			map[string]any{"ref": "refs/heads/main", "commit_count": float64(1), "pusher": "octocat"}},
+			map[string]any{"ref": "refs/heads/main", "commit_count": float64(1), "pusher": "octocat", "installation_id": float64(0)}},
+		{"github", "github_app_pull_request_opened.json", "pull_request.opened", func(s string, b []byte) map[string]string { return ghHeaders("pull_request", "a1", s, b) },
+			map[string]any{"installation_id": float64(1234567), "repo": "acme/app"}},
+		{"github", "github_installation_created.json", "installation.created", func(s string, b []byte) map[string]string { return ghHeaders("installation", "a2", s, b) },
+			map[string]any{"installation_id": float64(1234567), "account": "acme", "target_type": "Organization", "repository_selection": "selected", "suspended": false, "sender": "octocat"}},
+		{"github", "github_installation_repositories_added.json", "installation_repositories.added", func(s string, b []byte) map[string]string { return ghHeaders("installation_repositories", "a3", s, b) },
+			map[string]any{"installation_id": float64(1234567), "suspended": true}},
 		{"github", "github_check_suite_completed.json", "check_suite.completed", func(s string, b []byte) map[string]string { return ghHeaders("check_suite", "cs1", s, b) },
 			map[string]any{"head_sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e", "conclusion": "success", "app": "github-actions", "head_branch": "fix-flux"}},
+		{"github", "github_check_run_rerequested.json", "check_run.rerequested", func(s string, b []byte) map[string]string { return ghHeaders("check_run", "cr1", s, b) },
+			map[string]any{"app_id": float64(2345), "external_id": "icaro:01JRUNID000000000000000000", "repo": "acme/app", "head_sha": "ce587453ced02b1526dfb4cb910479d431683101",
+				"check_run_id": float64(4), "requested_action": nil, "sender": "octocat", "installation_id": float64(1234567)}},
+		{"github", "github_check_run_requested_action.json", "check_run.requested_action", func(s string, b []byte) map[string]string { return ghHeaders("check_run", "cr2", s, b) },
+			map[string]any{"requested_action": "fix-lint", "app_id": float64(2345), "installation_id": float64(1234567)}},
+		{"github", "github_check_suite_rerequested.json", "check_suite.rerequested", func(s string, b []byte) map[string]string { return ghHeaders("check_suite", "cs2", s, b) },
+			map[string]any{"app_id": float64(2345), "head_sha": "ce587453ced02b1526dfb4cb910479d431683101", "head_branch": "changes", "sender": "octocat", "installation_id": float64(1234567)}},
 		{"github", "github_issue_comment.json", "issue_comment.created", func(s string, b []byte) map[string]string { return ghHeaders("issue_comment", "c1", s, b) },
 			map[string]any{"issue_number": float64(7), "is_pull_request": true, "comment": "/icaro review"}},
 		{"gitlab", "gitlab_merge_request.json", "merge_request.opened", func(s string, b []byte) map[string]string {
@@ -325,8 +339,13 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 			spec := &workflow.Spec{Version: 1, Name: "w", Triggers: []workflow.TriggerSpec{{Integration: c.integration, Event: c.event}}}
 			f := newHookFixture(t, fakeSpecs{spec}, config.WebhooksConfig{})
 			f.secret(c.integration+".webhook_secret", "fixture-secret-123")
+			seen := &seenEvents{}
+			f.hub.observers = []EventObserver{seen}
 			body := fixture(t, c.fixture)
 			code, out, raw := f.post("/hooks/"+c.integration, body, c.headers("fixture-secret-123", body))
+			if !slices.Contains(seen.got, c.integration+" "+c.event) {
+				t.Fatalf("observers see the matched events: %v", seen.got)
+			}
 			if code != http.StatusAccepted || f.engine.count() != 1 {
 				t.Fatalf("%d %s", code, raw)
 			}
@@ -354,6 +373,23 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seenEvents is an EventObserver that lists what it was told, and
+// answers with results when told to.
+type seenEvents struct {
+	got    []string
+	answer []WorkflowResult
+}
+
+func (s *seenEvents) ObserveEvents(_ context.Context, integ, delivery string, events []EventResult) []WorkflowResult {
+	for _, e := range events {
+		s.got = append(s.got, integ+" "+e.Event)
+	}
+	if delivery == "" {
+		s.got = append(s.got, "no delivery id")
+	}
+	return s.answer
 }
 
 func TestGenericWebhookTokens(t *testing.T) {
@@ -518,5 +554,23 @@ func TestWebhookTokenMissesAreRateLimited(t *testing.T) {
 	}
 	if code, _, _ := f.post("/hooks/webhook/guess-2", []byte(`{}`), nil); code != http.StatusTooManyRequests {
 		t.Fatal("a spent miss bucket must answer 429", code)
+	}
+}
+
+// What an observer started or refused joins the delivery's results, so a
+// delivery no workflow subscribes to is still processed.
+func TestObserverResultsJoinTheDelivery(t *testing.T) {
+	f := newHookFixture(t, fakeSpecs{}, config.WebhooksConfig{})
+	f.secret("github.webhook_secret", "fixture-secret-123")
+	seen := &seenEvents{answer: []WorkflowResult{{Workflow: "w", Event: "check_run.rerequested", RunID: "r2", RerunOf: "r1"}}}
+	f.hub.observers = []EventObserver{seen}
+	body := fixture(t, "github_check_run_rerequested.json")
+	code, out, raw := f.post("/hooks/github", body, ghHeaders("check_run", "obs1", "fixture-secret-123", body))
+	if code != http.StatusAccepted || out["status"] != "processed" {
+		t.Fatalf("%d %s", code, raw)
+	}
+	res := out["results"].([]any)
+	if len(res) != 1 || res[0].(map[string]any)["rerun_of"] != "r1" || slices.Contains(seen.got, "no delivery id") {
+		t.Fatalf("%v %v", res, seen.got)
 	}
 }

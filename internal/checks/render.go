@@ -38,8 +38,8 @@ func (r *Reporter) ensure(ctx context.Context, run *store.Run, spec *workflow.Sp
 	var out []*store.RunCheck
 	for i, c := range spec.Checks {
 		row := &store.RunCheck{Idx: i, Integration: c.Integration, Reporter: c.Reporter, ExternalID: "icaro:" + run.ID}
-		name, target, reporter, off := r.render(c, env)
-		row.Name, row.Reporter, row.OffReason = name, reporter, off
+		name, target, reporter, off, note := r.render(ctx, c, env)
+		row.Name, row.Reporter, row.OffReason, row.Note = name, reporter, off, note
 		if b, err := json.Marshal(target); err == nil {
 			row.TargetJSON = string(b)
 		}
@@ -53,24 +53,35 @@ func (r *Reporter) ensure(ctx context.Context, run *store.Run, spec *workflow.Sp
 	return r.o.Store.EnsureRunChecks(ctx, run.ID, out)
 }
 
-// render renders a check's name and target, and says why it cannot
-// report when it cannot.
-func (r *Reporter) render(c workflow.CheckSpec, env expr.Env) (name string, target map[string]any, reporter, off string) {
+// render renders a check's name and target, picks its reporter (the
+// fallback when the named one's credentials are missing), and says why it
+// cannot report when it cannot.
+func (r *Reporter) render(ctx context.Context, c workflow.CheckSpec, env expr.Env) (name string, target map[string]any, reporter, off, note string) {
 	reporter = c.Reporter
 	name, err := expr.RenderString(c.Name, env)
 	if err != nil {
-		return c.Name, nil, reporter, "name: " + err.Error()
+		return c.Name, nil, reporter, "name: " + err.Error(), ""
 	}
 	info, ok := r.o.Catalog.Reporter(c.Integration, c.Reporter)
 	if !ok {
-		return name, nil, reporter, fmt.Sprintf("integration %s has no reporter %q", c.Integration, c.Reporter)
+		return name, nil, reporter, fmt.Sprintf("integration %s has no reporter %q", c.Integration, c.Reporter), ""
 	}
 	reporter = info.Name
+	if picked, why, err := r.o.Publisher.PickReporter(ctx, c.Integration, info.Name); err != nil {
+		r.log.Warn("pick reporter", "integration", c.Integration, "reporter", info.Name, "err", err)
+	} else if picked != info.Name {
+		if fb, ok := r.o.Catalog.Reporter(c.Integration, picked); ok {
+			info, reporter, note = fb, picked, why
+		}
+	}
 	target = map[string]any{}
 	for k, v := range c.Target {
+		if _, ok := info.Target[k]; !ok {
+			continue // a field of the reporter the fallback replaced
+		}
 		val, err := expr.EvalValue(v, env)
 		if err != nil {
-			return name, nil, reporter, fmt.Sprintf("target %s: %s", k, err)
+			return name, nil, reporter, fmt.Sprintf("target %s: %s", k, err), note
 		}
 		target[k] = val
 	}
@@ -80,10 +91,63 @@ func (r *Reporter) render(c workflow.CheckSpec, env expr.Env) (name string, targ
 			target[k] = in.Default
 		}
 		if v := target[k]; in.Required && (v == nil || v == "") {
-			return name, target, reporter, fmt.Sprintf("target %s renders empty", k)
+			return name, target, reporter, fmt.Sprintf("target %s renders empty", k), note
 		}
 	}
-	return name, target, reporter, ""
+	return name, target, reporter, "", note
+}
+
+// annotations renders a finished run's annotations for its own check,
+// when its reporter takes them, and says what was dropped.
+func (r *Reporter) annotations(run *store.Run, spec *workflow.Spec, c *store.RunCheck, steps []*store.StepRun) ([]map[string]any, []string) {
+	src := spec.Checks[c.Idx].Annotations
+	if src == "" {
+		return nil, nil
+	}
+	info, ok := r.o.Catalog.Reporter(c.Integration, c.Reporter)
+	if !ok || info.Annotations == 0 {
+		return nil, []string{fmt.Sprintf("all: reporter %s.%s sends no annotations", c.Integration, c.Reporter)}
+	}
+	env := baseEnv(run, spec)
+	env["steps"] = stepsEnv(steps)
+	v, err := expr.EvalValue(src, env)
+	if err != nil {
+		// A step that did not run yields nothing (ADR 0061).
+		return nil, nil
+	}
+	kept, dropped := DecodeAnnotations(v)
+	if len(kept) > info.Annotations {
+		dropped = append(dropped, fmt.Sprintf("%d past the reporter's maximum of %d", len(kept)-info.Annotations, info.Annotations))
+		kept = kept[:info.Annotations]
+	}
+	return kept, dropped
+}
+
+// droppedNote is the summary's account of annotations that were not sent.
+func droppedNote(dropped []string) string {
+	const shown = 10
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\n\n<details><summary>%d annotation note(s): some annotations were not sent</summary>\n\n", len(dropped))
+	for i, d := range dropped {
+		if i == shown {
+			fmt.Fprintf(&sb, "- and %d more\n", len(dropped)-shown)
+			break
+		}
+		fmt.Fprintf(&sb, "- %s\n", d)
+	}
+	sb.WriteString("\n</details>\n")
+	return sb.String()
+}
+
+// redactAnnotations removes secret values from annotations' text.
+func redactAnnotations(list []map[string]any, secrets []string) {
+	for _, a := range list {
+		for _, k := range []string{"path", "title", "message"} {
+			if s, ok := a[k].(string); ok {
+				a[k] = logs.RedactString(s, secrets)
+			}
+		}
+	}
 }
 
 // baseEnv is what a check's name and target may read: the run's trigger
@@ -232,18 +296,24 @@ func renderSummary(src string, run *store.Run, spec *workflow.Spec, steps []*sto
 		return "_The summary could not be rendered: " + err.Error() + "_"
 	}
 	env := baseEnv(run, spec)
-	stepsEnv := map[string]any{}
-	for _, st := range steps {
-		outputs := map[string]any{}
-		_ = json.Unmarshal([]byte(st.OutputsJSON), &outputs)
-		stepsEnv[st.StepID] = map[string]any{"status": st.Status, "outputs": outputs}
-	}
-	env["steps"] = stepsEnv
+	env["steps"] = stepsEnv(steps)
 	out, err := t.RenderLenient(env)
 	if err != nil {
 		return "_The summary could not be rendered: " + err.Error() + "_"
 	}
 	return out
+}
+
+// stepsEnv is steps.* for a summary or annotations: each step's status
+// and outputs.
+func stepsEnv(steps []*store.StepRun) map[string]any {
+	env := map[string]any{}
+	for _, st := range steps {
+		outputs := map[string]any{}
+		_ = json.Unmarshal([]byte(st.OutputsJSON), &outputs)
+		env[st.StepID] = map[string]any{"status": st.Status, "outputs": outputs}
+	}
+	return env
 }
 
 // stepText is a step's check title and summary.

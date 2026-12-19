@@ -1,8 +1,8 @@
 # Phase 18 — GitHub App mode
 
-**Objective:** the `github` integration authenticates as a GitHub App instead of a personal token: actions use per-call installation tokens, setup uses the App Manifest flow, and steps get scoped GitHub access through the injection relay without holding a token. As proposed in [ADR 0041](../adr/0041-github-app-mode.md).
+**Objective:** the `github` integration authenticates as a GitHub App instead of a personal token: actions use per-call installation tokens, setup uses the App Manifest flow, and steps get scoped GitHub access through the injection relay without holding a token. As decided in [ADR 0041](../adr/0041-github-app-mode.md).
 
-**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs ADR 0041 **accepted**, with its open questions settled:
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. ADR 0041 is **accepted**; its open questions are settled there:
 
 - how PAT or App is chosen (an ordered `auth` list, or one setting per integration);
 - the default `integrations.github.step_permissions` ceiling;
@@ -29,8 +29,8 @@ Run before Part C, with a test App installed on a scratch repository and a step 
 
 ### Part A — provider and manifests
 
-- [ ] **Credentials.** `github.app_id` and `github.app_private_key` in the secret store, host-bound to `api.github.com`, or to the GHES host from `integrations.github.base_url`. `icaro credential add github app_private_key` reads a PEM file and checks it parses as an RSA key.
-- [ ] **Provider.** A new `internal/githubapp` package, wired in `internal/app`:
+- [x] **Credentials.** `github.app_id` and `github.app_private_key` in the secret store, host-bound to `api.github.com`, or to the GHES host from `integrations.github.base_url`. `icaro credential add github app_private_key` reads a PEM file and checks it parses as an RSA key.
+- [x] **Provider.** A new `internal/githubapp` package, wired in `internal/app`:
   - **JWT:** RS256, 10 minutes, clock skew allowed by backdating `iat` 60 s.
   - **Installation lookup:** `trigger.installation_id`, else `GET /repos/{owner}/{repo}/installation`, cached with a TTL and dropped on `404`.
   - **Minting:** one repository and the declared permissions per request.
@@ -38,41 +38,41 @@ Run before Part C, with a test App installed on a scratch repository and a step 
   - **Revocation:** a token can be revoked.
 
   Every minted token is registered with the log redactor. The private key is read from the secret store for each JWT and never logged.
-- [ ] **Manifest schema v1.**
+- [x] **Manifest schema v1.**
   - The `github-app` auth kind, with no credential field.
   - The per-action `app` block: `repository` (an expression) and `permissions` (GitHub names, `read` or `write`).
   - `auth` as a string or an ordered list.
 
   Semantic validation: `github-app` only reaches its own integration's `app_*` credentials; permission names are GitHub's; `repository` parses at load time. The embedded schema, the published [manifest schema](../schemas/integration-manifest.schema.json) and their drift test change together. The manifest `FuzzParse` target covers the new fields.
-- [ ] **Executor.** For a `github-app` auth, the executor:
+- [x] **Executor.** For a `github-app` auth, the executor:
   1. renders `repository`;
   2. asks the provider for a token;
   3. attaches it only to a request whose host is in the credential's binding.
 
   The SSRF guard and redirect refusal of [ADR 0016](../adr/0016-pack-loading-action-execution.md) are unchanged. A `401` from GitHub drops the cached token and retries the request once.
-- [ ] **Bundled manifest.** `github.yaml` gains:
+- [x] **Bundled manifest.** `github.yaml` gains:
   - `auth: [app, token]` on every action;
   - each action's `app.repository` and least `permissions`;
   - `installation_id` in every event payload;
   - the `installation.*` and `installation_repositories.*` events.
 
   Its payload fixtures are updated, including App deliveries.
-- [ ] **Installations record.** A migration in both dialects adds `github_installations` (id, account, target type, repository selection, suspended, updated). Installation events keep it current. Tests pass on SQLite and Postgres.
+- [x] **Installations record.** A migration in both dialects adds `github_installations` (id, account, target type, repository selection, suspended, updated). Installation events keep it current. Tests pass on SQLite and Postgres.
 
 ### Part B — setup
 
-- [ ] **App Manifest flow.**
+- [x] **App Manifest flow.**
   - `icaro integration github-app create [--org ORG] [--name NAME]` builds the App manifest the ADR describes, from the bundled actions' permissions, the manifest's events and `daemon.public_url` (webhook inactive without it).
-  - It opens the browser on GitHub's "new App" page. The daemon serves the redirect at an authenticated route with a one-time `state` that expires after 10 minutes.
+  - It opens the browser on GitHub's "new App" page. The daemon serves the redirect at a route whose only credential is a one-time `state` that expires after 10 minutes (the UI cookie is not sent on GitHub's cross-site redirect; see ADR 0041).
   - It exchanges the code, stores the three credentials with their binding, discards the client secret, and prints the install link.
   - On GHES the flow uses the configured host.
   - `go run ./hack/gendocs` regenerates `docs/cli.md`.
-- [ ] **Web UI.** On the GitHub integration page:
+- [x] **Web UI.** On the GitHub integration page:
   - **Create GitHub App** and **Use an existing App**;
   - the App's slug and the auth in use (App or token);
   - the installations, with their accounts and suspended state;
   - the install link.
-- [ ] **Status and doctor.**
+- [x] **Status and doctor.**
   - `icaro integration status github` shows the mode, the App id, the installations and the last token error.
   - Doctor checks: the App's credentials are present and bound; the key parses; a JWT is accepted (`GET /app`); no installation is suspended; the webhook is active when `daemon.public_url` is set.
 
@@ -112,20 +112,20 @@ Run before Part C, with a test App installed on a scratch repository and a step 
 
 Part A:
 - [ ] With an App configured by hand and no PAT, `uses: github.create-issue-comment` comments as the App on an installed repository. With only a PAT, the same workflow comments as the user, unchanged.
-- [ ] Each action's token is minted for one repository with exactly the action's declared permissions; a test against a fake GitHub asserts the minting request. Tokens are reused from the cache until five minutes before they expire, and a `401` triggers one re-mint.
-- [ ] A run triggered by an App delivery uses `trigger.installation_id` without a lookup; a manual run looks the installation up once and caches it.
-- [ ] A third-party pack that declares `github-app` cannot reach `github.app_*`. A `github` manifest whose action URL leaves the bound host is refused before any token is minted.
+- [x] Each action's token is minted for one repository with exactly the action's declared permissions; a test against a fake GitHub asserts the minting request. Tokens are reused from the cache until five minutes before they expire, and a `401` triggers one re-mint.
+- [x] A run triggered by an App delivery uses `trigger.installation_id` without a lookup; a manual run looks the installation up once and caches it.
+- [x] A third-party pack that declares `github-app` cannot reach `github.app_*`. A `github` manifest whose action URL leaves the bound host is refused before any token is minted.
 - [ ] No minted token, JWT or private key appears in a log, SQL row, API response or delivery record.
 
 Part B:
-- [ ] `icaro integration github-app create` against a fake GitHub completes the flow:
+- [x] `icaro integration github-app create` against a fake GitHub completes the flow:
   - it rejects a wrong or reused `state`;
   - it stores the three credentials, bound;
   - it discards the client secret;
   - it prints the install link.
 
   Without `daemon.public_url`, the manifest's webhook is inactive.
-- [ ] An `installation.deleted` delivery marks the installation removed, and `icaro doctor` reports a suspended installation.
+- [x] An `installation.deleted` delivery marks the installation removed, and `icaro doctor` reports a suspended installation.
 
 Part C:
 - [ ] A step with `github: {repositories: [the repo], permissions: {contents: write}}` clones, commits and pushes through the relay, with no installation token visible in its environment, files, process list or received data.

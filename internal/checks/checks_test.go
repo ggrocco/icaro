@@ -42,21 +42,41 @@ steps:
 type fakeForge struct {
 	got  chan integration.CheckReport
 	errs chan error
+	// pick, when set, is the reporter PickReporter answers with.
+	pick    string
+	pickErr error
+	warning string
 }
 
-func (f *fakeForge) Report(_ context.Context, r integration.CheckReport) (string, error) {
+func (f *fakeForge) Report(_ context.Context, r integration.CheckReport) (integration.ReportResult, error) {
 	f.got <- r
 	select {
 	case err := <-f.errs:
-		return "", err
+		return integration.ReportResult{}, err
 	default:
 	}
-	return "id-" + r.State, nil
+	return integration.ReportResult{ID: "id-" + r.State, URL: "https://forge.example/checks/" + r.State, Warning: f.warning}, nil
+}
+
+func (f *fakeForge) PickReporter(_ context.Context, _, name string) (string, string, error) {
+	if f.pickErr != nil {
+		return "", "", f.pickErr
+	}
+	if f.pick != "" {
+		return f.pick, "reports through " + f.pick + ": no app", nil
+	}
+	return name, "", nil
 }
 
 type fakeCatalog struct{}
 
 func (fakeCatalog) Reporter(integ, name string) (workflow.ReporterInfo, bool) {
+	if integ == "forge" && name == "runs" {
+		// Check runs: a fallback, two annotations at most, and rerun.
+		return workflow.ReporterInfo{Integration: "forge", Name: "runs", Fallback: "status", Annotations: 2, Rerun: true, Target: map[string]workflow.InputInfo{
+			"repo": {Type: "string", Required: true}, "sha": {Type: "string", Required: true},
+		}}, true
+	}
 	if integ != "forge" || (name != "" && name != "status") {
 		return workflow.ReporterInfo{}, false
 	}
@@ -461,10 +481,14 @@ type gatedForge struct {
 	gate    chan struct{}
 }
 
-func (g *gatedForge) Report(_ context.Context, r integration.CheckReport) (string, error) {
+func (g *gatedForge) Report(_ context.Context, r integration.CheckReport) (integration.ReportResult, error) {
 	g.entered <- r.Name
 	<-g.gate
-	return "", nil
+	return integration.ReportResult{}, nil
+}
+
+func (g *gatedForge) PickReporter(_ context.Context, _, name string) (string, string, error) {
+	return name, "", nil
 }
 
 // A subscriber that falls behind is dropped by the bus; Run resubscribes

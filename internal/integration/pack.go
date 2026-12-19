@@ -85,6 +85,13 @@ func Summarize(m *Manifest) IntegrationSummary {
 		if a.Credential != "" {
 			desc += fmt.Sprintf(" (credential %s.%s)", m.Name, a.Credential)
 		}
+		if a.Kind == AuthGitHubApp {
+			desc += fmt.Sprintf(" (credentials %s.%s, %s.%s", m.Name, CredAppID, m.Name, CredAppPrivateKey)
+			if perms := appPermissions(m); perms != "" {
+				desc += "; permissions " + perms
+			}
+			desc += ")"
+		}
 		s.Auth = append(s.Auth, desc)
 	}
 	if m.Triggers != nil {
@@ -357,4 +364,26 @@ func (p *Packs) commit(ctx context.Context, dir, msg string) error {
 	}
 	_, err := p.Git(ctx, dir, args...)
 	return err
+}
+
+// appPermissions is the union of the permissions the manifest's actions
+// ask a GitHub App token for, each at the highest level asked: what an
+// installation must grant for every action to work.
+func appPermissions(m *Manifest) string {
+	union := map[string]string{}
+	for _, a := range m.Actions {
+		if a.App == nil {
+			continue
+		}
+		for k, lv := range a.App.Permissions {
+			if union[k] != "write" {
+				union[k] = lv
+			}
+		}
+	}
+	var parts []string
+	for _, k := range sortedKeys(union) {
+		parts = append(parts, k+":"+union[k])
+	}
+	return strings.Join(parts, ", ")
 }

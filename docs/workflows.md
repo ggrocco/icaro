@@ -345,11 +345,35 @@ steps:
     outputs: {report: "json:report"}
 ```
 
-- **Where it reports.** `integration` names an integration whose manifest has a checks reporter, and `reporter` picks one when it has several; without it, the manifest's default is used. The bundled `github` and `gitlab` manifests both report as commit statuses (`statuses`). `target` gives the fields the reporter needs: `repo` and `sha` on GitHub, `project_id`, `sha` and optionally `ref` on GitLab. `icaro integration show NAME` lists a reporter's target fields.
+- **Where it reports.** `integration` names an integration whose manifest has a checks reporter, and `reporter` picks one when it has several; without it, the manifest's default is used. The bundled `github` manifest reports as check runs (`check-runs`) when its [GitHub App](integrations.md#github-app) is configured, and as commit statuses otherwise; `gitlab` reports as commit statuses. `target` gives the fields the reporter needs: `repo` and `sha` on GitHub, `project_id`, `sha` and optionally `ref` on GitLab. `icaro integration show NAME` lists a reporter's target fields.
 - **What it reports.** The run gets one check named `name`, and each step listed in `steps` gets one more, named `<name> / <step id>`. The state follows the run: queued, running, waiting (an approval, await, call or bot step), succeeded, failed or cancelled. A step skipped by its own `when` reports skipped, and one skipped because a step it needs failed reports cancelled. The title says what happened ("Failed at test", "Running (1 of 3 steps done)"). The summary, for providers that show one, is a table of the steps followed by the workflow's `summary`, rendered when the run ends. Every text is secret-redacted. The check links to the run's page when `daemon.public_url` is set.
 - **Rendering.** `name` and `target` are rendered when the run starts, from `trigger`, `env`, `run` and `workflow`. `summary` is rendered at the end and may also read `steps.*`, where a step that did not run reads as empty. No field may read `secrets`, or an `env` entry that does.
 - **When it cannot report.** A target that renders empty, such as `trigger.head_sha` in a manual run, turns the check off; nothing is sent, and the reason is shown. A refused report is retried with backoff, honouring `Retry-After`, and never fails or delays the run. A restart re-sends the current state of every check that has not reached a final one. `icaro runs get RUN` and the run page show each check's state, why it is off, and the last failed report; `icaro doctor` warns about checks whose reports have failed for more than an hour.
-- **Credentials.** Reports go through the integration's action executor, with its host-bound credential: a GitHub token that can write commit statuses, or a GitLab project access token with the `api` scope and the Developer role.
+- **Credentials.** Reports go through the integration's action executor, with its host-bound credential: the GitHub App (or, for commit statuses, a token that can write them), or a GitLab project access token with the `api` scope and the Developer role.
+- **Annotations.** `annotations` is an expression, rendered when the run ends like `summary`, that gives a list of file annotations, or JSON text of one. Reporters that show them, such as GitHub check runs, place them on the lines of the diff; with others they are dropped and the run page says so. Each entry has a relative `path`, a `start_line`, an optional `end_line`, a `level` of `notice`, `warning` or `failure` (`info` and `error` are accepted too), a `message` and an optional `title`. Malformed entries and those past the reporter's maximum (1000 on GitHub) are dropped and listed in the summary.
+- **Re-run.** `rerun: true` lets the provider's re-run button start the run again, with the same trigger and workflow version ([how GitHub's is checked](integrations.md#github-check-runs)). Only reporters that can receive the button's event allow it: today, GitHub check runs. A rerun repeats every side effect of the run, so validation warns when the workflow also has `github` actions that write.
+
+```yaml workflow
+version: 1
+name: pr-lint
+triggers:
+  - integration: github
+    event: pull_request.synchronize
+checks:
+  - integration: github
+    name: "icaro / lint"
+    target:
+      repo: ${{ trigger.repo }}
+      sha: ${{ trigger.head_sha }}
+    annotations: "${{ fromJSON(steps.lint.outputs.annotations) }}"
+    rerun: true
+steps:
+  - id: lint
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    command: >-
+      echo '{"annotations":"[{\"path\":\"main.go\",\"start_line\":12,\"level\":\"warning\",\"message\":\"unused variable x\"}]"}' > /icaro/output.json
+    outputs: {annotations: "json:annotations"}
+```
 
 ## Expressions
 
@@ -357,7 +381,7 @@ steps:
 
 - **Roots:** `steps`, `trigger`, `env`, `secrets`, `run` (`run.id`), `workflow` (`workflow.name`, `workflow.version`). A `when` cannot read `secrets`: whether a step ran is visible to anyone who can see the run, so a condition on a secret would leak it a bit at a time.
 - **Operators:** `== != < <= > >= && || !`, parentheses, literals (`'text'`, `"text"`, numbers, `true`, `false`, `null`) and indexing (`headers['x-github-event']`, `trigger.labels[0]`). There is no arithmetic.
-- **Functions:** `contains startsWith endsWith lower upper trim length toJSON fromJSON join split format coalesce string number`, plus `has(ref)`, the only construct for which a missing key is not an error.
+- **Functions:** `contains startsWith endsWith lower upper trim length toJSON fromJSON join split format coalesce string number`, plus `has(ref)`. A missing key is an error, except in `has(ref)`, which is then false, and in `coalesce(...)`, which reads it as null: `coalesce(trigger.label, 'none')`.
 - **Templates:** a string that is exactly one `${{ }}` keeps the value's type, so `number: ${{ trigger.pr_number }}` passes a number. Mixed text renders values as strings, and objects as JSON.
 - **Conditions** (`when`, trigger `filter`) must evaluate to a boolean. There is no truthiness.
 

@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"icaro/internal/config"
 	"icaro/internal/doctor"
+	"icaro/internal/secrets"
 	"icaro/internal/store"
 )
 
@@ -79,5 +81,55 @@ func TestCheckReportChecksOnStore(t *testing.T) {
 	}
 	if r := cs[0].Run(ctx); r.Severity != doctor.OK {
 		t.Fatal(r)
+	}
+}
+
+type fakeAppCreds map[string]string // "name@host" -> value
+
+func (f fakeAppCreds) ResolveFor(_ context.Context, name, host string) (string, error) {
+	if v, ok := f[name+"@"+host]; ok {
+		if v == "!" {
+			return "", errors.New("store locked")
+		}
+		return v, nil
+	}
+	return "", secrets.ErrNotFound
+}
+
+// The rerun handler compares a check's App with github.app_id, read for
+// the host GitHub's actions go to.
+func TestGitHubAppID(t *testing.T) {
+	ctx := context.Background()
+	creds := fakeAppCreds{"github.app_id@api.github.com": " 2345\n", "github.app_id@ghe.corp.example": "77"}
+	cfg := map[string]config.IntegrationConfig{}
+	id := githubAppID(creds, func(n string) config.IntegrationConfig { return cfg[n] })
+	if got, err := id(ctx); err != nil || got != "2345" {
+		t.Fatalf("%q %v", got, err)
+	}
+	cfg["github"] = config.IntegrationConfig{BaseURL: "https://GHE.corp.example/api/v3"}
+	if got, err := id(ctx); err != nil || got != "77" {
+		t.Fatalf("GHES: %q %v", got, err)
+	}
+	cfg["github"] = config.IntegrationConfig{BaseURL: "https://other.example"}
+	if got, err := id(ctx); err != nil || got != "" {
+		t.Fatalf("none configured: %q %v", got, err)
+	}
+	creds["github.app_id@other.example"] = "!"
+	if _, err := id(ctx); err == nil {
+		t.Fatal("a store error is an error")
+	}
+}
+
+// The GitHub App setup reaches the UI listener through openUI, which says
+// so when the App has none.
+func TestOpenUIWithoutListener(t *testing.T) {
+	a := &App{}
+	if _, err := openUI(a); err == nil || !strings.Contains(err.Error(), "not wired") {
+		t.Fatal(err)
+	}
+	uiOpeners.Store(a, func() (string, error) { return "http://127.0.0.1:8787", nil })
+	t.Cleanup(func() { uiOpeners.Delete(a) })
+	if u, err := openUI(a); err != nil || u != "http://127.0.0.1:8787" {
+		t.Fatal(u, err)
 	}
 }

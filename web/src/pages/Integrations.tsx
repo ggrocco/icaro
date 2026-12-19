@@ -4,6 +4,8 @@ import { YamlEditor } from "../components/lazy";
 import { Empty, ErrorBox, Issues, Loading, PageHeader, Status, When, useLoad } from "../components/common";
 import { Icon } from "../components/icons";
 import { href } from "../router";
+import { hasGitHubApp } from "../githubapp";
+import { GitHubAppPanel } from "./GitHubApp";
 
 export function Integrations() {
   const { data, error, loading, reload } = useLoad(api.integrations, []);
@@ -144,6 +146,7 @@ export function ManifestEditor({ name }: { name: string }) {
         </div>
       )}
       {err && <ErrorBox error={err} />}
+      {hasGitHubApp(info) && <GitHubAppPanel name={name} />}
       <Issues issues={issues} />
       <div className="editor-tall">
         <YamlEditor label={`Manifest ${name}`} value={yaml} onChange={setYaml} issues={issues} />
@@ -247,7 +250,7 @@ export function Deliveries() {
                     <div key={i}>
                       {m.workflow}:{" "}
                       {m.run_id ? (
-                        <a href={href("runs", m.run_id)}>{m.deduplicated ? "duplicate of run" : "run"}</a>
+                        <a href={href("runs", m.run_id)}>{m.deduplicated ? "duplicate of run" : m.rerun_of ? "rerun" : "run"}</a>
                       ) : m.filtered ? (
                         "filtered out"
                       ) : (

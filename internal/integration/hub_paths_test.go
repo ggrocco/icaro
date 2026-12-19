@@ -264,6 +264,27 @@ func TestCredentialAdmin(t *testing.T) {
 		t.Fatal("set errors are returned")
 	}
 
+	// GitHub App credentials (ADR 0041) are bound like the token and
+	// checked before they are stored, without quoting the value.
+	if _, err := f.hub.AddCredential(ctx, f.secrets, "github", "app_id", "abc", nil); err == nil || !strings.Contains(err.Error(), "numeric id") || strings.Contains(err.Error(), "abc") {
+		t.Fatal(err)
+	}
+	plan, err = f.hub.AddCredential(ctx, f.secrets, "github", "app_id", " 12345\n", nil)
+	if err != nil || plan.Secret != "github.app_id" || strings.Join(plan.Hosts, ",") != "api.github.com" {
+		t.Fatalf("%+v %v", plan, err)
+	}
+	if _, err := f.hub.AddCredential(ctx, f.secrets, "github", "app_private_key", "-----BEGIN RSA PRIVATE KEY-----\nnope\n-----END RSA PRIVATE KEY-----", nil); err == nil || !strings.Contains(err.Error(), "not an RSA private key") {
+		t.Fatal(err)
+	}
+	if _, err := f.hub.AddCredential(ctx, f.secrets, "github", "app_private_key", "secret-ish", nil); err == nil || !strings.Contains(err.Error(), "not a PEM private key") || strings.Contains(err.Error(), "secret-ish") {
+		t.Fatal(err)
+	}
+	if _, err := f.hub.AddCredential(ctx, f.secrets, "github", "app_private_key", testAppKeyPEM, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.secrets.Delete(ctx, "github.app_id")
+	_ = f.secrets.Delete(ctx, "github.app_private_key")
+
 	_ = f.secrets.Set(ctx, "plain", "not-an-integration", nil)
 	_ = f.secrets.Set(ctx, "gone.token", "unloaded-integration", nil)
 	creds, err := f.hub.Credentials(ctx, f.secrets)
