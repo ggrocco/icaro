@@ -371,6 +371,31 @@ func TestBotIdleStop(t *testing.T) {
 }
 
 // A failed idle stop is logged; the claim is released either way.
+// TestBotIdleClockBeforeRunning is the regression test for a flaky
+// TestBotIdleStop: EnsureBot returns once the row reads running, and the
+// idle clock started only after that write, so an idle check made right
+// away found no clock and claimed nothing. The clock now starts first: a
+// start whose running write fails has started it already.
+func TestBotIdleClockBeforeRunning(t *testing.T) {
+	t.Parallel()
+	e, _ := newBotEnv(t, 2)
+	b := e.bot(t, "clock")
+	e.failWhen(t, "no_run", "UPDATE", "sessions", "NEW.bot_id = '"+b.ID+"' AND NEW.status = 'running'")
+	got, err := e.m.EnsureBot(context.Background(), b.ID)
+	if err == nil && got.Status == StatusRunning {
+		t.Fatalf("a bot whose session cannot be marked running: %+v", got)
+	}
+	rows, err := e.st.ListSessions(context.Background(), store.SessionFilter{BotID: b.ID})
+	if err != nil || len(rows) != 1 || rows[0].Status == StatusRunning {
+		t.Fatalf("%v %+v", err, rows)
+	}
+	var started bool
+	e.m.botTurns.do(func(a map[string]*botActivity) { started = a[rows[0].ID] != nil })
+	if !started {
+		t.Fatal("the idle clock did not start before the running write")
+	}
+}
+
 func TestBotIdleStopFails(t *testing.T) {
 	t.Parallel()
 	e, _ := newBotEnv(t, 2)

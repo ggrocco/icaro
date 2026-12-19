@@ -166,7 +166,7 @@ When the daemon restarts, it re-attaches to each running bot container and stops
 
 ## A bot's computer
 
-A bot can have its own **computer**: a desktop and browser in a container of its own, apart from its agent's container ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). The bot drives it with browser tools ([ADR 0054](../blueprint/docs/adr/0054-browser-tools.md)). Give a bot a computer by naming a computer profile:
+A bot can have its own **computer**: a desktop and browser in a container of its own, apart from its agent's container ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). The bot drives it with browser tools ([ADR 0054](../blueprint/docs/adr/0054-browser-tools.md)). [Computers](computers.md) covers every setting, isolation, the image and the doctor checks; this section covers what is a bot's own. Give a bot a computer by naming a computer profile:
 
 ```yaml
 computers:

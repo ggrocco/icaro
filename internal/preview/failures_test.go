@@ -163,6 +163,7 @@ func (e *failEngine) RemoveContainer(ctx context.Context, id string) error {
 type failEnv struct {
 	t       *testing.T
 	ctx     context.Context
+	cancel  context.CancelFunc
 	m       *Manager
 	st      *failStore
 	compose *failCompose
@@ -186,16 +187,32 @@ func newFailEnv(t *testing.T) *failEnv {
 	if err := l.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	e := &failEnv{t: t, ctx: ctx, st: &failStore{Store: st, ops: serial.New(), fail: map[string]error{}},
+	e := &failEnv{t: t, ctx: ctx, cancel: cancel, st: &failStore{Store: st, ops: serial.New(), fail: map[string]error{}},
 		compose: &failCompose{fakeCompose: newFakeCompose()}, engine: newFailEngine(), layout: l}
 	e.m = New(Options{Layout: l, HTTPPort: 18780, Debounce: 20 * time.Millisecond}, e.st, e.compose, e.engine,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return e
 }
 
+// start runs the manager until the test ends. Its cleanup is registered
+// after the temporary directories', so it runs before they are removed:
+// it stops the manager and waits for every worker, so no sync still
+// writing a route or override file races the removal. (Run re-syncs the
+// recorded previews concurrently with the test, so a failed preview can be
+// synced again after the test's own calls return.)
 func (e *failEnv) start() *failEnv {
 	go func() { _ = e.m.Run(e.ctx) }()
+	e.t.Cleanup(e.stop)
 	return e
+}
+
+// stop ends Run and waits until its workers have finished their jobs.
+func (e *failEnv) stop() {
+	e.cancel()
+	<-e.m.stopped
+	for _, done := range e.m.drain {
+		<-done
+	}
 }
 
 // syncNow runs one sync of path on its worker and returns its error.
@@ -562,6 +579,54 @@ func TestSyncFailures(t *testing.T) {
 func norm(p string) string {
 	n, _ := NormalizePath(p)
 	return n
+}
+
+// TestStopWaitsForWorkers is the regression test for a flaky removal of a
+// test's temporary directories: a sync still running after Run returned
+// wrote into them. Run must name its draining workers, and stop must wait
+// for them.
+func TestStopWaitsForWorkers(t *testing.T) {
+	t.Parallel()
+	e := newFailEnv(t).start()
+	dir := norm(t.TempDir())
+	running, release := make(chan struct{}), make(chan struct{})
+	if _, err := e.m.enqueue(e.ctx, dir, false, func(context.Context) error {
+		close(running)
+		<-release
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A job queued behind the running one still runs after Run returns.
+	ran := make(chan struct{})
+	if _, err := e.m.enqueue(e.ctx, dir, false, func(context.Context) error {
+		close(ran)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-running
+	stopped := make(chan struct{})
+	go func() {
+		e.stop()
+		close(stopped)
+	}()
+	<-e.m.stopped
+	select {
+	case <-stopped:
+		t.Fatal("stop returned while a worker was still running a job")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if len(e.m.drain) != 1 {
+		t.Fatalf("drain: %d workers, want 1", len(e.m.drain))
+	}
+	close(release)
+	<-stopped
+	select {
+	case <-ran:
+	default:
+		t.Fatal("the queued job did not run before stop returned")
+	}
 }
 
 func TestSyncStateChanges(t *testing.T) {

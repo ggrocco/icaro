@@ -634,11 +634,14 @@ func (m *Manager) startAgent(ctx context.Context, row *store.SessionRow) error {
 	row.Status, row.Error = StatusRunning, ""
 	now := time.Now()
 	row.LastHeartbeat = &now
+	if row.Kind == KindBot {
+		// Start the idle clock before the row reads running: EnsureBot
+		// returns as soon as it does, and an idle check made then must
+		// find the clock, not start it.
+		m.touchBot(row.ID)
+	}
 	ok, err := m.o.Store.UpdateSessionIf(ctx, row, StatusCreating)
 	if err == nil && ok {
-		if row.Kind == KindBot {
-			m.touchBot(row.ID)
-		}
 		return nil
 	}
 	// Stopped or removed meanwhile (or the row cannot be written): no
