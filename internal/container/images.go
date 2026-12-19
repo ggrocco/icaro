@@ -33,7 +33,7 @@ func (i *Images) Resolve(ctx context.Context, ref string) (string, error) {
 		if _, err := i.Engine.ImageDigest(ctx, p.Digest); err == nil {
 			return p.Digest, nil
 		}
-		if !isRepoDigest(p.Digest) {
+		if !IsRepoDigest(p.Digest) {
 			return "", fmt.Errorf("pinned image %s (%s) is gone and was built locally; re-run `icaro setup`", ref, p.Digest)
 		}
 		if err := i.Engine.PullImage(ctx, p.Digest); err != nil {
@@ -86,7 +86,7 @@ func (i *Images) Verify(ctx context.Context) ([]Problem, error) {
 			if !errors.Is(err, docker.ErrNotFound) {
 				reason = err.Error()
 			}
-			out = append(out, Problem{Ref: p.Ref, Digest: p.Digest, Reason: reason, Fixable: isRepoDigest(p.Digest)})
+			out = append(out, Problem{Ref: p.Ref, Digest: p.Digest, Reason: reason, Fixable: IsRepoDigest(p.Digest)})
 		}
 	}
 	return out, nil
@@ -100,4 +100,7 @@ func (i *Images) Repair(ctx context.Context, p Problem) error {
 	return i.Engine.PullImage(ctx, p.Digest)
 }
 
-func isRepoDigest(d string) bool { return strings.Contains(d, "@sha256:") }
+// IsRepoDigest reports whether d is a registry reference by digest
+// (repo@sha256:...), which can be pulled again and checked against the
+// image's signature; an image built locally has only its image id.
+func IsRepoDigest(d string) bool { return strings.Contains(d, "@sha256:") }

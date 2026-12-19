@@ -23,7 +23,7 @@ When several agents work on the same project, they need room to work independent
 | Write workflows faster | Describe what you want to the workflow assistant. It drafts and validates the YAML with your own Claude Code or Codex login, and you review each change as a diff before saving. |
 | Keep agents on call | Create bots: persistent agents with their own login, memory, workspace, and conversations. Message them from the web UI, the CLI, or a workflow step, and let them ask each other for help. |
 | Follow what is happening | Inspect workflow graphs, step outputs, live logs, and estimated usage in the web UI. Get desktop notifications when runs or messages to bots fail, or a bot needs you in its browser. |
-| Let agents use a browser | Give a profile a desktop, or a session or a bot its own computer: Google Chrome in a separate container, under gVisor or a Kata microVM where the host has one, that the agent drives through daemon browser tools and never reaches directly. Watch it or take control from the web UI. A session's computer opens its own preview and no other, and a bot can hand you a page it cannot finish, such as a sign-in, and wait for you to return control. |
+| Let agents use a browser | Give a profile a desktop, or a session or a bot its own computer: Google Chrome in a separate container, under gVisor or a Kata microVM where the host has one (`icaro doctor` says which), that the agent drives through daemon browser tools and never reaches directly. Watch it or take control from the web UI. A session's computer opens its own preview and no other, and a bot can hand you a page it cannot finish, such as a sign-in, and wait for you to return control. |
 | Control what agents can access | Use profile-based network allowlists, a strict mount policy, host-bound integration credentials, and a vault whose every read is granted and audited. |
 
 Built-in integrations connect workflows to **GitHub, GitLab, Slack, Jira, Linear, Sentry, and Datadog**. [Integration packs](docs/integrations.md) let you add more using YAML manifests.
@@ -138,7 +138,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | Guide | What you will find |
 | --- | --- |
 | [Sessions](docs/sessions.md) and [previews](docs/previews.md) | Profiles, worktrees, provider logins, network policy, isolation levels, and per-session preview URLs |
-| [Browser sessions](docs/browser.md) and the [vault](docs/vault.md) | A desktop with Chrome, in a computer of its own, that agents drive and you can take over, and audited logins and tokens for them |
+| [Browser sessions](docs/browser.md), [computers](docs/computers.md) and the [vault](docs/vault.md) | A desktop with Chrome, in a computer of its own, that agents drive and you can take over; the computers' settings, isolation, signed image and doctor checks; and audited logins and tokens for them |
 | [Workflows](docs/workflows.md) and [examples](examples/) | Steps, agent, call and bot steps, inputs and outputs, schedules, approvals, and runnable YAML |
 | [Workflow assistant](docs/assistant.md) | Draft workflows in a chat beside the editor, using your own agent CLI login |
 | [Bots](docs/bots.md) | Persistent agents you message from the web UI, the CLI or a workflow, each with its own login, memory, workspace and threads |
