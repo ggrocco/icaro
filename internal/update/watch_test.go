@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +115,11 @@ func TestWatchRollsBack(t *testing.T) {
 			reason: "did not start: exit 1", did: "start,stop,rollback,start", dbWant: "before"},
 		{name: "old daemon stays", rig: watchRig{locked: []bool{true}, health: func(int) (string, error) { return "", nil }},
 			reason: "the old daemon did not stop", did: "rollback", dbWant: "migrated"},
+		// Regression: an old daemon slower than the timeout exits 0
+		// after the rollback, which no service manager restarts, so the
+		// watcher starts it again once it lets go of the lock.
+		{name: "old daemon slow", rig: watchRig{locked: append(slices.Repeat([]bool{true}, 400), false), health: func(int) (string, error) { return "", nil }},
+			reason: "the old daemon did not stop", did: "rollback,start", dbWant: "migrated"},
 		{name: "lock unreadable", rig: watchRig{locked: []bool{false}, lockErr: errors.New("EIO"), health: func(int) (string, error) { return "", nil }},
 			reason: "cannot read the daemon lock: EIO", did: "rollback", dbWant: "migrated"},
 	} {
@@ -150,6 +157,34 @@ func TestWatchRollbackReportsEveryFailure(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
+	}
+}
+
+// An old daemon that never stops is left running and not started again;
+// one that stops after the rollback is started, and a start that fails
+// or a cancelled wait is reported.
+func TestWatchSlowStop(t *testing.T) {
+	stays := &watchRig{now: t0, locked: []bool{true}, health: func(int) (string, error) { return "", nil }}
+	if err := Watch(context.Background(), stays.config(t)); !strings.Contains(fmt.Sprint(err), "still holds the lock after 6m0s") || stays.started != 0 {
+		t.Fatalf("%v, %d starts", err, stays.started)
+	}
+	slow := &watchRig{now: t0, locked: append(slices.Repeat([]bool{true}, 300), false), startErr: errors.New("exit 1"), health: func(int) (string, error) { return "", nil }}
+	if err := Watch(context.Background(), slow.config(t)); !errors.Is(err, ErrRolledBack) || !strings.Contains(err.Error(), "start the previous daemon: exit 1") {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelled := &watchRig{now: t0, locked: []bool{true}, health: func(int) (string, error) { return "", nil }}
+	cfg := cancelled.config(t)
+	after := cfg.After
+	cfg.After = func(d time.Duration) <-chan time.Time {
+		if cancelled.now.After(t0.Add(HandoffTimeout)) {
+			cancel()
+			return make(chan time.Time)
+		}
+		return after(d)
+	}
+	if err := Watch(ctx, cfg); !errors.Is(err, ErrRolledBack) || !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }
 

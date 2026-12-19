@@ -52,6 +52,10 @@ func newServeCmd(opts *cli.Options) *cobra.Command {
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 			app.Version = currentVersion()
 			app.DaemonArgs = opts.DaemonArgs()
+			// Only this daemon reads the marker; its children (sessions,
+			// the watcher) must not inherit it.
+			app.Detached = os.Getenv(daemon.DetachedEnv) == "1"
+			_ = os.Unsetenv(daemon.DetachedEnv)
 			return app.Serve(cmd.Context(), cfg, log)
 		},
 	}

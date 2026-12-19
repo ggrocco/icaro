@@ -48,6 +48,11 @@ type HandoffConfig struct {
 	// copy's path, "" when the database cannot be snapshotted
 	// (Postgres).
 	Snapshot func(ctx context.Context, from string) (string, error)
+	// Check, when set, runs after the snapshot and right before the
+	// swap; an error undoes the handoff. The installer passes the quiet
+	// check, so work that started while the snapshot ran keeps the old
+	// daemon alive.
+	Check    func(ctx context.Context) error
 	Swap     func() error
 	Rollback func() error
 	// Spawn starts the watcher (`icaro update --watch-handoff`) from the
@@ -76,6 +81,11 @@ func Handoff(ctx context.Context, cfg HandoffConfig, from, to string) error {
 		return undo(fmt.Errorf("snapshot the database: %w", err))
 	}
 	rec.Snapshot = snap
+	if cfg.Check != nil {
+		if err := cfg.Check(ctx); err != nil {
+			return undo(err)
+		}
+	}
 	if err := cfg.Swap(); err != nil {
 		return undo(err)
 	}

@@ -33,6 +33,8 @@ If a daemon is running, `icaro update` hands it off to the new binary:
 3. It starts the new binary, through the service manager when one ran the daemon, and waits up to 60 seconds for it to answer with the new version.
 4. If the new daemon does not come up, it rolls back: it puts `icaro.prev` back, restores the snapshot (the new binary may have migrated the database), and starts the old daemon. That daemon records the version as rolled back, and it is not offered again.
 
+If the old daemon has not let go of its lock within 60 seconds, the new one is never started. The watcher puts `icaro.prev` back and waits up to 5 more minutes for the old daemon to stop, then starts it again, so the machine is not left without a daemon. One that still runs after that keeps running, and the watcher's log says so.
+
 Running sessions re-attach to their containers through the startup reconciliation pass ([ADR 0006](../blueprint/docs/adr/0006-session-persistence-recovery.md)). Pass `--no-restart` to restart the daemon yourself.
 
 An update writes only one thing under the state root (`~/.icaro`): the database snapshot under `backups/`. The config, the live database, profile homes, and worktrees stay as they are.
@@ -77,13 +79,14 @@ With `update.auto: install`, the daemon downloads, verifies and stages each rele
 
 Parked runs (approval, wait, call, bot), a bot waiting for a person to take over its browser, and running containers do not block: they re-attach after the restart. An attached terminal holds a lease on the daemon while it is open, and lets go when it closes, however it exits. A terminal still open when you run `icaro update --yes`, or when the install is started from the web UI, keeps working: the lease is taken again from the new daemon. A terminal opened by an older `icaro`, or a `docker exec` run by hand, is not seen. With `update.window` set, the install also waits for the window. `icaro update --check` and `icaro doctor` show what the staged release is waiting for.
 
-At the quiet moment the daemon writes the SQLite snapshot, swaps the binary, starts the handoff watcher from `icaro.prev`, and exits. The watcher runs as `icaro update --watch-handoff` (as a transient systemd unit when systemd runs the daemon) and logs to `~/.icaro/logs/update-watch.log`. It is the same watcher as `icaro update --yes`: it starts the new daemon, and rolls back if that daemon does not answer with the new version within 60 seconds.
+At the quiet moment the daemon writes the SQLite snapshot, looks again for work that started while the snapshot was written, swaps the binary, starts the handoff watcher from `icaro.prev`, and exits. The watcher runs as `icaro update --watch-handoff` (as a transient systemd unit when systemd runs the daemon) and logs to `~/.icaro/logs/update-watch.log`. It is the same watcher as `icaro update --yes`: it starts the new daemon, and rolls back if that daemon does not answer with the new version within 60 seconds. If work started during the snapshot, nothing is swapped and the install waits for the next quiet moment.
 
 Some releases are never installed automatically:
 
 - **No quiet moment within `update.max_defer`.** The staged install stops waiting, and `icaro doctor` warns. Install it with `icaro update --yes`, or with `POST /api/v1/update/install` (`admin`), which installs at once without waiting.
 - **The release's `release.json` sets `requires_manual: true`.** That file is listed in the signed `checksums.txt`. The daemon only notifies; install the release by hand after reading its notes.
 - **An install the daemon may not replace.** This covers a package manager's binary, an unwritable one, and Windows.
+- **A daemon nothing would bring back.** Only a daemon run by the login service (`icaro service install`), or started detached (`icaro serve --background`, the CLI's auto-start, the desktop app), installs on its own. A daemon in a terminal, as a container's main process, or under another supervisor would end with its process, and a supervisor that restarts on failure does not restart one that exits cleanly. Such a daemon only records that the release waits for a person: install it from the web UI or with `icaro update --yes`.
 
 On Postgres the daemon writes no snapshot: back the database up yourself. A rolled-back install shows in `icaro doctor`, `icaro update --check`, the web UI (until you dismiss it) and a desktop notification.
 

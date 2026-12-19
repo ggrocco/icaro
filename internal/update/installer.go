@@ -27,12 +27,18 @@ var ErrHandoff = errors.New("handing off to the new binary")
 // known, or the release must be installed by hand.
 var ErrNoInstall = errors.New("cannot install")
 
+// ErrBusy is returned by the quiet check a handoff runs right before the
+// swap when work started since the installer last looked: the handoff is
+// undone and the installer waits for the next quiet moment.
+var ErrBusy = errors.New("work started during the handoff")
+
 // Waiting reasons shown in State.Waiting.
 const (
 	WaitQuiet    = "a quiet moment"
 	WaitWindow   = "the update window"
 	WaitManual   = "a manual install: this release's notes say it cannot be installed automatically; run icaro update --yes"
 	WaitDeferred = "a person: no quiet moment came within update.max_defer; install it now from the UI or with icaro update --yes"
+	WaitAttached = "a person: this daemon runs in the foreground or under another supervisor, which would not bring it back after an automatic install; install it from the UI or with icaro update --yes"
 )
 
 // Stager downloads and stages releases (*Updater).
@@ -46,7 +52,11 @@ type InstallerConfig struct {
 	Monitor *Monitor
 	Auto    string  // AutoOff, AutoNotify or AutoInstall
 	Install Install // how this binary was installed
-	Stager  Stager
+	// AutoHandoff reports whether the daemon may hand off on its own:
+	// the login service runs it, or it was started detached. Otherwise
+	// update.auto: install only records that a person must install.
+	AutoHandoff bool
+	Stager      Stager
 	// Release locates a version's artifacts (Source.At).
 	Release func(version string) Release
 	// Quiet names the work in flight; none means a quiet moment.
@@ -56,9 +66,11 @@ type InstallerConfig struct {
 	MaxDefer time.Duration
 	// Poll is how often a staged install looks for a quiet moment.
 	Poll time.Duration
-	// Handoff snapshots the database, swaps the staged binary in and
-	// starts the watcher. After it returns nil the daemon must exit.
-	Handoff func(ctx context.Context, from, to string) error
+	// Handoff snapshots the database, runs check (nil when a person
+	// forced the install), swaps the staged binary in and starts the
+	// watcher (HandoffConfig.Check). After it returns nil the daemon must
+	// exit.
+	Handoff func(ctx context.Context, from, to string, check func(context.Context) error) error
 	// Handoffs and RunDir let Run settle the last handoff at startup
 	// (Reconcile); with Handoffs nil it is skipped.
 	Handoffs HandoffStore
@@ -163,10 +175,16 @@ func (in *Installer) Run(ctx context.Context) error {
 			l.poll = nil
 			l.tryHandoff()
 		case err := <-l.handed:
-			if err == nil {
+			switch {
+			case err == nil:
 				return ErrHandoff
+			case errors.Is(err, ErrBusy) && !l.force:
+				l.phase = phaseWaiting
+				l.edit(func(s *State) { s.Waiting = WaitQuiet + " (" + err.Error() + ")" })
+				l.poll = l.in.cfg.After(l.in.cfg.Poll)
+			default:
+				l.fail(l.version, err)
 			}
-			l.fail(l.version, err)
 		}
 	}
 }
@@ -187,6 +205,12 @@ func (l *installLoop) resume(st State) {
 func (l *installLoop) offer(st State) {
 	cfg := l.in.cfg
 	if cfg.Auto != AutoInstall || !cfg.Install.SelfInstall() || !st.Available || l.phase != phaseIdle || l.tried[st.Latest] {
+		return
+	}
+	if !cfg.AutoHandoff {
+		if st.Waiting != WaitAttached && !st.Manual {
+			l.edit(func(s *State) { s.Waiting = WaitAttached })
+		}
 		return
 	}
 	l.stage(st.Latest, false)
@@ -265,8 +289,27 @@ func (l *installLoop) tryHandoff() {
 	}
 	l.phase = phaseHanding
 	from, to, ctx := cfg.Monitor.cfg.Current, l.version, l.ctx
+	var check func(context.Context) error
+	if !l.force {
+		check = quietCheck(cfg.Quiet)
+	}
 	cfg.Log.Info("update: installing", "from", from, "to", to)
-	go func() { l.handed <- cfg.Handoff(ctx, from, to) }()
+	go func() { l.handed <- cfg.Handoff(ctx, from, to, check) }()
+}
+
+// quietCheck looks again, right before the swap, for work that started
+// since the quiet moment the installer saw.
+func quietCheck(quiet func(context.Context) ([]string, error)) func(context.Context) error {
+	return func(ctx context.Context) error {
+		busy, err := quiet(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: cannot tell what is running: %w", ErrBusy, err)
+		}
+		if len(busy) > 0 {
+			return fmt.Errorf("%w: %s", ErrBusy, strings.Join(busy, ", "))
+		}
+		return nil
+	}
 }
 
 // fail records an install that put nothing in place and goes idle. The

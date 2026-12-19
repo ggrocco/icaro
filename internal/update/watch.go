@@ -12,6 +12,10 @@ import (
 // HandoffTimeout is how long the watcher waits for the new daemon.
 const HandoffTimeout = 60 * time.Second
 
+// StopGrace is how long the watcher keeps waiting for an old daemon that
+// did not stop within HandoffTimeout, so it can start it again.
+const StopGrace = 5 * time.Minute
+
 // WatchConfig configures Watch. The functions are the edges to the
 // machine: the daemon lock, the service manager or the binary, and the
 // daemon's API.
@@ -32,10 +36,14 @@ type WatchConfig struct {
 	// Rollback puts the previous binary back (default: Rollback(Exe)).
 	Rollback func() error
 	Timeout  time.Duration // default HandoffTimeout
-	Interval time.Duration // between polls; default 250ms
-	Now      func() time.Time
-	After    func(time.Duration) <-chan time.Time
-	Log      *slog.Logger
+	// StopGrace is how long, after a rollback because the old daemon
+	// had not stopped, the watcher still waits for it to stop so it can
+	// start it again; default StopGrace.
+	StopGrace time.Duration
+	Interval  time.Duration // between polls; default 250ms
+	Now       func() time.Time
+	After     func(time.Duration) <-chan time.Time
+	Log       *slog.Logger
 }
 
 // ErrRolledBack is wrapped by Watch's error after a rollback.
@@ -53,6 +61,9 @@ func Watch(ctx context.Context, cfg WatchConfig) error {
 	}
 	if cfg.Interval <= 0 {
 		cfg.Interval = 250 * time.Millisecond
+	}
+	if cfg.StopGrace <= 0 {
+		cfg.StopGrace = StopGrace
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -74,13 +85,14 @@ func Watch(ctx context.Context, cfg WatchConfig) error {
 			break
 		}
 		if cfg.Now().After(deadline) {
-			// The old daemon still runs: put its binary back and leave
-			// it be. Its database was never touched.
-			reason := "the old daemon did not stop"
+			// The old daemon still runs: put its binary back. Its
+			// database was never touched. It is on its way out after the
+			// handoff and exits 0, which no service manager restarts, so
+			// once it lets go of the lock the watcher starts it again.
 			if err != nil {
-				reason = "cannot read the daemon lock: " + err.Error()
+				return rollback(ctx, cfg, "cannot read the daemon lock: "+err.Error(), false)
 			}
-			return rollback(ctx, cfg, reason, false)
+			return rollbackSlowStop(ctx, cfg)
 		}
 		if err := wait(ctx, cfg); err != nil {
 			return err
@@ -112,6 +124,31 @@ func Watch(ctx context.Context, cfg WatchConfig) error {
 			return err
 		}
 	}
+}
+
+// rollbackSlowStop rolls back for an old daemon that did not stop in
+// time, then waits up to StopGrace for it to stop and starts it again on
+// the restored binary.
+func rollbackSlowStop(ctx context.Context, cfg WatchConfig) error {
+	err := rollback(ctx, cfg, "the old daemon did not stop", false)
+	deadline := cfg.Now().Add(cfg.StopGrace)
+	for {
+		held, lerr := cfg.Locked()
+		if lerr == nil && !held {
+			break
+		}
+		if cfg.Now().After(deadline) {
+			return errors.Join(err, fmt.Errorf("the old daemon still holds the lock after %s; it was not started again", cfg.Timeout+cfg.StopGrace))
+		}
+		if werr := wait(ctx, cfg); werr != nil {
+			return errors.Join(err, werr)
+		}
+	}
+	cfg.Log.Info("the old daemon stopped; starting it again", "version", cfg.From)
+	if serr := cfg.Start(ctx); serr != nil {
+		return errors.Join(err, fmt.Errorf("start the previous daemon: %w", serr))
+	}
+	return err
 }
 
 func wait(ctx context.Context, cfg WatchConfig) error {

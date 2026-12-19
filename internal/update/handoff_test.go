@@ -53,6 +53,7 @@ func TestHandoff(t *testing.T) {
 			Snapshot: func(_ context.Context, from string) (string, error) {
 				return "/b/icaro-" + from + ".db", step("snapshot")
 			},
+			Check:    func(context.Context) error { return step("check") },
 			Swap:     func() error { return step("swap") },
 			Rollback: func() error { return step("rollback") },
 			Spawn:    func(rec HandoffRecord) error { spawned = rec; return step("spawn") },
@@ -68,7 +69,7 @@ func TestHandoff(t *testing.T) {
 	if err := json.Unmarshal([]byte(h.record), &rec); err != nil || h.state != HandoffActive || rec.To != "v1.1.0" || !rec.At.Equal(at) {
 		t.Fatalf("recorded: %q %q %v", h.state, h.record, err)
 	}
-	if strings.Join(calls, ",") != "snapshot,swap,spawn" || spawned.Snapshot != "/b/icaro-v1.0.0.db" || spawned.From != "v1.0.0" {
+	if strings.Join(calls, ",") != "snapshot,check,swap,spawn" || spawned.Snapshot != "/b/icaro-v1.0.0.db" || spawned.From != "v1.0.0" {
 		t.Fatalf("steps %v, spawned %+v", calls, spawned)
 	}
 
@@ -81,8 +82,9 @@ func TestHandoff(t *testing.T) {
 	// Each failure undoes what was done and clears the handoff.
 	for fail, want := range map[string]string{
 		"snapshot": "snapshot",
-		"swap":     "snapshot,swap",
-		"spawn":    "snapshot,swap,spawn,rollback",
+		"check":    "snapshot,check",
+		"swap":     "snapshot,check,swap",
+		"spawn":    "snapshot,check,swap,spawn,rollback",
 	} {
 		calls = nil
 		h := &memHandoffs{}
@@ -96,6 +98,13 @@ func TestHandoff(t *testing.T) {
 	c.Rollback = func() error { return errors.New("rollback failed") }
 	if err := Handoff(ctx, c, "v1", "v2"); err == nil || !strings.Contains(err.Error(), "rollback failed") {
 		t.Fatal(err)
+	}
+	// Without a check (a forced install) the swap follows the snapshot.
+	calls = nil
+	c = cfg(&memHandoffs{}, "")
+	c.Check = nil
+	if err := Handoff(ctx, c, "v1", "v2"); err != nil || strings.Join(calls, ",") != "snapshot,swap,spawn" {
+		t.Fatal(err, calls)
 	}
 	stuck := &memHandoffs{}
 	c = cfg(stuck, "swap")
