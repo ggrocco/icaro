@@ -40,6 +40,11 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"GitHub App unusable": "github app",
 	"GitHub App webhook URL differs from `<daemon.public_url>/hooks/github`, or cannot be read": "github app",
 	"A GitHub App installation suspended":                                                       "github app installations",
+	"Computer profile cannot start":                                                             "computer runtimes",
+	"Computer profile on a weak runtime":                                                        "computer runtimes",
+	"Computer image unverifiable":                                                               "computer images",
+	"Computer profile reaches any public host":                                                  "computer egress",
+	"Desktop profile on the agent-browser image":                                                "desktop images",
 }
 
 func TestDoctorCoversSecurityTable(t *testing.T) {

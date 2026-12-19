@@ -248,7 +248,7 @@ Exposing these tools *inside* agent containers, so a running agent can invoke or
 
 ## 11. Bots and computers
 
-*Decided in [ADR 0051](adr/0051-bots.md) and [ADR 0052](adr/0052-bot-inbox-and-delegation.md) (accepted) and proposed in [ADR 0053](adr/0053-computers.md) to [ADR 0056](adr/0056-computer-takeover.md). [Phase 22](phases/22-bots.md) built bots without computers; a bot's computer field, the browser tools and vault sign-in come with [Phases 23–24](04-roadmap.md#dependencies) once their ADRs are accepted. The user guide is [docs/bots.md](../../docs/bots.md). It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
+*Decided in [ADR 0051](adr/0051-bots.md) to [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) (accepted); vault sign-in is proposed in [ADR 0055](adr/0055-vault-sign-in.md). [Phase 22](phases/22-bots.md) built bots, and [Phase 23](phases/23-computers.md) built computers, the browser tools and takeover, for bots and for coding sessions; vault sign-in comes with [Phase 24](04-roadmap.md#dependencies) once ADR 0055 is accepted. The user guides are [docs/bots.md](../../docs/bots.md) and [docs/computers.md](../../docs/computers.md). It builds on the microVM runtime, the vault and the session desktop of [ADR 0048](adr/0048-microvm-runtime.md)–[0050](adr/0050-session-desktop.md).*
 
 A **bot** is a persistent agent identity: a name, standing instructions, a conversation that continues across days, its own files and memory, and optionally its own **computer** with a browser. Bots sit beside coding sessions and reuse the same spine. A bot runs in a session of kind `bot`, which has no worktree facet.
 
@@ -257,10 +257,10 @@ bot (bots table: name, profile, instructions, computer, status)
   ├── inbox        threads (each its own CLI conversation) + messages + deliveries; origin per message (ADR 0052)
   ├── bot session  long-lived agent container under a listed profile; kept home layer; /workspace (ADR 0051)
   │     └── MCP: memory (scope bot:<id>), bot tools, browser tools, vault_list/vault_get, sign_in
-  └── computer     its own container: desktop layers + Chrome, Kata where KVM works, own network
-        │          and address-guarded egress, CDP only over a pipe (ADR 0053)
+  └── computer     its own container: desktop layers + Chrome, Kata or gVisor by default, own network
+        │          and address-guarded egress, CDP only over a pipe, image pinned by digest (ADR 0053)
         ├── driven only by the daemon over a docker-exec bridge (ADR 0054)
-        ├── vault sign-in: values typed in an isolated world, never returned (ADR 0055)
+        ├── vault sign-in: values typed in an isolated world, never returned (ADR 0055, proposed)
         └── noVNC viewer through the daemon; control is a leased takeover (ADR 0056)
 ```
 
@@ -270,12 +270,13 @@ bot (bots table: name, profile, instructions, computer, status)
 - **Bots asking bots.** `send_message` posts to the other bot's thread for that request and returns. When the delivery ends, however it ends, the daemon posts the answer to the thread that asked, in the same transaction. The bot's MCP server takes the bot from its socket and checks the turn a call names against the bot's running turns, since all of them share one container.
 - **Authority follows the message's origin,** server-side. Text that did not come from a person is wrapped as untrusted data, may use only `unattended` vault grants, and cannot leave pending handoffs in memory.
 - **How a computer differs from ADR 0050's session desktop.** That desktop put Chrome and its DevTools endpoint in the agent's own container. A computer moves the browser into its own container, so the agent cannot read into it, and a session desktop is now one. It shares nothing with other bots or with the bot's agent container:
-  - its own network and egress proxy, which refuses private and metadata addresses after resolving;
-  - its own browser profile on a per-bot volume;
+  - its own network and egress proxy, which resolves each name and dials only its public addresses, on 443 and 80 unless an entry names a port; `*`, any public host, is written out in a computer profile, never implied;
+  - its own browser profile, in a directory of its owner's that only the computer mounts;
   - no port reachable from outside;
   - no credentials.
 
-  The agent drives it only through the daemon's browser tools, which return accessibility snapshots wrapped as untrusted data, check every action, and log it.
+  The agent drives it only through the daemon's browser tools, which return accessibility snapshots wrapped as untrusted data, check every action, and log it. Files cross only as the daemon's guarded copies: downloads into the owner's workspace, uploads staged from it.
+- **Runtime and image.** A computer runs on its profile's runtime, else Kata where its check passes, else gVisor where Docker registers it; `runc` only when set, or on Docker Desktop, which has neither. It pins `computers.image` by digest at its first start and keeps it until a reset. `icaro doctor` reports each computer profile's runtime, an image with no registry digest to verify, and the profiles that reach any public host.
 - **A coding session's computer.** A profile that names a computer profile, or has a `desktop`, gives its agent sessions and agent steps a computer built the same way; a desktop's has the profile's own egress list and runtime (settled question 3). Its directory lives under `~/.icaro/computers/<session id>` and goes with the session, and its proxy holds one route, from the session's preview address to that preview's service ([ADR 0053](adr/0053-computers.md), settled question 6). The session's desktop page shows it.
-- **Saved logins.** Logins with `sign_in` delivery cannot be read with `vault_get`. `sign_in` checks the grant, the page and frame origins and the field kinds, then the computer types the values with focus and document checks. The values are never returned and are redacted everywhere.
-- **Watching and taking over.** People watch a computer through the desktop viewer, and take control through a lease that the daemon enforces on the VNC stream.
+- **Saved logins** *(proposed, ADR 0055)*. Logins with `sign_in` delivery cannot be read with `vault_get`. `sign_in` checks the grant, the page and frame origins and the field kinds, then the computer types the values with focus and document checks. The values are never returned and are redacted everywhere.
+- **Watching and taking over.** People watch a computer through the desktop viewer, streamed through the daemon over `docker exec`, and take control through a lease that the daemon enforces on the VNC stream: it parses what each viewer sends and passes input only from the window holding the lease. A held computer refuses the agent's browser tools, and a bot's `browser_handoff` parks its delivery, like an approval, until a person hands the computer back or cancels.

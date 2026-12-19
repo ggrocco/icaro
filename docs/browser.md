@@ -1,6 +1,6 @@
 # Browser sessions
 
-Some agent work needs a real browser: signing in to a dashboard, reproducing a bug in a web app, checking a preview, filling a form that has no API. A profile with a **desktop** gives each of its coding sessions a **computer**: a small Linux desktop with Google Chrome, in a container of its own, apart from the agent's ([ADR 0050](../blueprint/docs/adr/0050-session-desktop.md), [ADR 0053](../blueprint/docs/adr/0053-computers.md)). The agent drives it through the daemon's browser tools, and you can watch it or take control from the web UI. Logins and tokens come from the [vault](vault.md), and every read is audited.
+Some agent work needs a real browser: signing in to a dashboard, reproducing a bug in a web app, checking a preview, filling a form that has no API. A profile with a **desktop** gives each of its coding sessions a **computer**: a small Linux desktop with Google Chrome, in a container of its own, apart from the agent's ([ADR 0050](../blueprint/docs/adr/0050-session-desktop.md), [ADR 0053](../blueprint/docs/adr/0053-computers.md)). The agent drives it through the daemon's browser tools, and you can watch it or take control from the web UI. [Computers](computers.md) covers what every computer shares: its settings, what it reaches, its isolation, its image and its doctor checks. Logins and tokens come from the [vault](vault.md), and every read is audited.
 
 > **Changed in this release.** A desktop used to put Chrome in the agent's own container, driven through Playwright MCP over a DevTools endpoint the agent could reach. It is now a computer, as described here. The agent's container runs the profile's ordinary image, with no Chrome, DevTools endpoint or Playwright MCP. See [Upgrading from the in-container browser](#upgrading-from-the-in-container-browser).
 
@@ -49,7 +49,7 @@ profiles:
 
 ## The computer image
 
-A computer runs `computers.image`, `ghcr.io/ggrocco/icaro-computer` by default: Google Chrome stable (Debian's Chromium on arm64, where Google ships no Linux Chrome), a light desktop (Xvfb, openbox, x11vnc and fonts), and the `icaro` binary that supervises the browser. It holds no agent CLIs and no Node.js. The daemon pulls it on a computer's first start and pins its digest. Build it locally with `make image-computer`; see [`images/computer`](../images/computer/Dockerfile).
+A computer runs `computers.image`, `ghcr.io/ggrocco/icaro-computer` by default: Google Chrome stable (Debian's Chromium on arm64, where Google ships no Linux Chrome), a light desktop (Xvfb, openbox, x11vnc and fonts), and the `icaro` binary that supervises the browser. It holds no agent CLIs and no Node.js. The daemon pulls it on a computer's first start and pins its digest. Build it locally with `make image-computer`; see [`images/computer`](../images/computer/Dockerfile). [The image](computers.md#the-image) says how to check a released image's signature, and why `icaro doctor` warns about one built locally.
 
 ## What the agent gets
 
@@ -72,7 +72,7 @@ The screen is streamed through the daemon (`docker exec … icaro tcp-relay 127.
 
 ## Isolation
 
-Chrome's own sandbox needs Linux namespaces that the [container baseline](security.md#what-you-can-rely-on) forbids, so Chrome runs with `--no-sandbox`. That is why it runs in a computer: a container with its own internal network and egress proxy, which mounts nothing of the agent's, under Kata Containers or gVisor by default. A page that exploits Chrome reaches neither the agent's container, its worktree and credentials, nor your LAN.
+Chrome's own sandbox needs Linux namespaces that the [container baseline](security.md#what-you-can-rely-on) forbids, so Chrome runs with `--no-sandbox`. That is why it runs in a computer: a container with its own internal network and egress proxy, which mounts nothing of the agent's, under Kata Containers or gVisor by default. A page that exploits Chrome reaches neither the agent's container, its worktree and credentials, nor your LAN. See [Isolation](computers.md#isolation) for the whole list, and [Doctor checks](computers.md#doctor-checks) for what `icaro doctor` reports about runtimes.
 
 ## Upgrading from the in-container browser
 
@@ -83,6 +83,6 @@ Chrome's own sandbox needs Linux namespaces that the [container baseline](securi
 ## Troubleshooting
 
 - **The desktop page says the session has no desktop.** The profile needs `desktop: {enabled: true}` or a `computer`. Restart the daemon after changing the profile.
-- **The computer does not start.** `icaro doctor` and the error say why: no free slot under `computers.max_active`, no runtime on this host (set the profile's `runtime`), or the image cannot be pulled.
+- **The computer does not start.** `icaro doctor` and the error say why: no free slot under `computers.max_active`, no runtime on this host (set the profile's `runtime`), or the image cannot be pulled. See [Troubleshooting computers](computers.md#troubleshooting).
 - **A page does not load.** Add its host to the profile's `egress` list (or the computer profile's) and stop and start the session. The browser tools' log, with each call and its outcome, is `~/.icaro/computers/<session id>/browser.log`.
 - **Chrome crashes on heavy pages.** Raise `desktop.shm_mb` (or the computer profile's `shm_mb`) or the computer's memory limit.

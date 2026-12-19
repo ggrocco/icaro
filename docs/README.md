@@ -13,6 +13,7 @@ These pages describe how to use what is built. The design (architecture, decisio
 - [Browser sessions](browser.md): a desktop with Chrome for agents, on a computer apart from their container, watching and taking over
 - [Vault](vault.md): logins and tokens agents may read, grants, and the audit trail
 - [Bots](bots.md): persistent agents with their own instructions and profile (in progress)
+- [Computers](computers.md): the browser desktops bots and sessions drive, their settings, isolation, image and doctor checks
 - [Workflows](workflows.md): the v1 format, steps, outputs, expressions, secrets, runs, concurrency, cron
 - [Integrations](integrations.md): built-in integrations, credentials, webhooks and deliveries, actions, packs
 - [Previews](previews.md): per-worktree preview URLs and the compose lint

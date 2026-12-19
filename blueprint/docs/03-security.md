@@ -8,7 +8,7 @@
 4. A Slack/email/DNS token exposed in a log or a world-readable file.
 5. A duplicate process competing for Docker, the DB, or previews.
 6. A malicious integration pack templating a stored credential into an attacker-controlled URL, or an action URL targeting the daemon/LAN (SSRF).
-7. *(Proposed, with bots: [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md).)* A web page a bot opens instructing the bot, or attacking its browser, to reach other bots, the host, the LAN or cloud metadata, or to act through a signed-in session.
+7. A web page an agent opens, in a bot's or a session's computer, instructing the agent, or attacking its browser, to reach other bots and sessions, the host, the LAN or cloud metadata, or to act through a signed-in session ([ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md), [ADR 0056](adr/0056-computer-takeover.md)).
 8. *(Proposed, with vault sign-in: [ADR 0055](adr/0055-vault-sign-in.md).)* A saved login reaching the model, a log, a viewer, a URL, a lookalike site or a frame of another origin.
 9. An agent writing a secret it read into shared project memory, which other sessions of the project read whatever their egress.
 10. Text another bot, a workflow or a webhook wrote steering a bot as if a person had asked: delegating without end, interrupting other work, or leaving standing instructions in the bot's memory ([ADR 0052](adr/0052-bot-inbox-and-delegation.md)).
@@ -75,15 +75,22 @@
 - **A bot's MCP server trusts no call more than the bot's least trusted work** ([ADR 0052's amendment](adr/0052-bot-inbox-and-delegation.md#amendment-the-bot-tools-as-built)). The socket, or the relay's session token, names the bot. The `X-Icaro-Turn` header only names a turn, since every turn of a bot shares one container. A call counts as a person's only while every delivery the bot runs is a person's. A call that names none of its running turns counts as the bot itself, untrusted, and cannot send or interrupt. The server has the bot's memory, `list_bots`, `send_message` and `interrupt`, and none of a coding session's tools. `interrupt` reaches only deliveries the caller sent in the request it works on. Delegation is capped by depth and by a per-request budget, and every request is answered when it ends, so no chain waits forever. Attachments are copied by the daemon through `os.Root`: regular files only, size-capped, with no link leaving either workspace.
 - **Interrupted work is not replayed.** A delivery a daemon restart caught mid-turn ends `interrupted`. Only a person retries it, and the thread's next turn is told how it ended.
 
-**Computers and vault sign-in** *(proposed: [ADR 0053](adr/0053-computers.md)–[ADR 0056](adr/0056-computer-takeover.md); these become mandatory when the ADRs are accepted)*
+**Computers** ([ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md), [ADR 0056](adr/0056-computer-takeover.md))
 
-- **A bot's browser is a computer, not part of its agent container,** and so is a coding session's when its profile names a computer profile. A computer:
-  - runs under the full baseline, on Kata where its check passes, else runsc, and on runc only when set (doctor reports it);
-  - sits on its own internal network, behind its own egress proxy. The proxy resolves each name, refuses the host if any answer is private, loopback, link-local, metadata, CGNAT or multicast, dials the checked address, and allows only ports 443 and 80 unless an entry names a port. Private targets need an explicit `private:` entry. A coding session's computer also has one route, from its preview's address to that preview's service, and never reaches the preview proxy or another session's preview ([ADR 0053](adr/0053-computers.md), settled question 6);
-  - exposes no CDP port;
+- **A browser is a computer, never part of an agent container:** a bot's, a coding session's or agent step's when its profile names a computer profile, and every session desktop. A computer:
+  - runs under the full baseline, with Chrome's own sandbox off (`--no-sandbox`) because the baseline forbids its namespaces. Its runtime is the profile's, else Kata where its check passes, else runsc where Docker registers it. `runc` only when set, or on Docker Desktop, which has neither; on any other host with neither, a computer whose profile sets no runtime does not start. Doctor reports each profile's runtime and warns about `runc` where a stronger one works;
+  - sits on its own internal network, behind its own egress proxy, with the agent proxy's address guard and port rules ([ADR 0057](adr/0057-egress-address-guard.md), [ADR 0058](adr/0058-egress-allowlist-ports.md)): each name is resolved by the proxy, only its public answers are dialed, and only ports 443 and 80 unless an entry names one. `*`, any public host, is accepted only in a computer profile and never implied; it still reaches no blocked range, and doctor reports it. Private targets need an explicit `private:` entry. A coding session's computer also has one route, from its preview's address to that preview's service, and never reaches the preview proxy or another session's preview ([ADR 0053](adr/0053-computers.md), settled question 6);
+  - exposes no port: Chrome speaks CDP over `--remote-debugging-pipe` to a supervisor, x11vnc listens on the computer's loopback, and X is not on TCP;
   - holds no profile home, `inject` token, worktree or secret;
-  - keeps a browser profile that belongs to one bot or one session.
-- **The agent never holds a browser connection to a computer.** The daemon drives the browser over a `docker exec` stdio bridge. Every tool result is untrusted data with secret-like URL parameters redacted. There is no page-script (`evaluate`) tool.
+  - keeps a browser profile that belongs to one bot or one session;
+  - runs the image pinned by digest at its first start, kept until a reset. Releases sign it with cosign; doctor warns about a local build, which has no registry digest to verify;
+  - starts Chrome under an enterprise policy that turns off the password manager, autofill, sync, sign-in, extensions and printing, denies device, clipboard and capture permissions, and blocks the non-web schemes and the DevTools UI.
+- **The agent never holds a browser connection to a computer.** The daemon drives the browser over a `docker exec` stdio bridge, sending only the CDP methods ADR 0054 lists. Every tool result is untrusted data, with secret values and secret-like URL parameters redacted. There is no page-script (`evaluate`) tool; typing into password, one-time-code and card fields is refused; an action that may have happened when contact was lost fences its tab instead of being repeated. Each call is a line in the computer's browser log, redacted as written.
+- **Files cross only through the daemon.** A download is saved under an id, then copied into the owner's workspace through an `os.Root`, never replacing a file. An upload is staged from the workspace into a directory the computer mounts read-only. Both take regular files only, never through a link, up to `computers.max_file_mb`.
+- **Control is a leased takeover** ([ADR 0056](adr/0056-computer-takeover.md)). A viewer opens only through the daemon's WebSocket, with `write` scope and the UI's origin, bridged to x11vnc with `docker exec … icaro tcp-relay`; no port is published. The daemon parses what each viewer sends and passes keys and the pointer only from the connection holding the lease; clipboard text and unknown messages end the view. A held computer refuses every agent tool. A bot's `browser_handoff` parks its delivery like an approval until a person hands back or cancels. Every open, close and lease is written to the vault audit trail first; if it cannot be, the view is refused.
+
+**Vault sign-in** *(proposed: [ADR 0055](adr/0055-vault-sign-in.md); mandatory when it is accepted)*
+
 - **Logins with `sign_in` delivery are never returned to an agent:**
   - `vault_get` refuses their password and TOTP seed;
   - only a computer types them, into fields of the right kind whose frame and form origins match the grant;
@@ -91,7 +98,7 @@
   - each use is claimed once, and a use interrupted after the first character is `uncertain` and never replayed;
   - URLs carrying a value are blocked, every encoded form of a value is redacted, and captures and viewers are refused while a value is visible;
   - entries are sealed with associated data that binds their name, kind, delivery and origins.
-- **Control of a desktop or computer is a leased takeover.** The daemon drops viewers' keyboard and pointer events unless their connection holds the lease, and a held computer refuses every agent tool. Viewers are closed during a sign-in.
+- **Viewers are closed during a sign-in,** and a person's lease ends with them.
 
 **Operations**
 
@@ -127,3 +134,8 @@
 | A bot's profile not in `bots.profiles` (its session refuses to start, so its messages fail) | warning | move the bot with `icaro bot edit NAME --profile P` to a listed profile, list its profile, or archive the bot ([ADR 0051](adr/0051-bots.md)) |
 | Bot profile not ready (a profile in `bots.profiles` is not signed in and injects no key, or its allowlist does not reach the provider) | warning | `icaro login <profile>`, or fix the allowlist ([ADR 0051](adr/0051-bots.md)) |
 | Bot home fell back to a copy (overlays are expected, but a bot's home layer is a copy, which keeps its form and does not see a new login of its profile) | warning | after each `icaro login <profile>`, run `icaro bot reset-login NAME --yes`; fix overlay support so new bots get an overlay ([ADR 0051](adr/0051-bots.md), [ADR 0012](adr/0012-egress-proxy-and-home-layers.md)) |
+| Computer profile cannot start (no runtime set on a host with neither Kata nor gVisor, outside Docker Desktop, or a runtime Docker has not registered or that cannot start here) | error | install gVisor (`sudo runsc install -- --host-uds=open`) or Kata, or set `runtime: runc` to accept a plain container ([ADR 0053](adr/0053-computers.md)) |
+| Computer profile on a weak runtime (`runc` where Kata or gVisor works, or on a host with neither; Docker Desktop is reported, not warned about) | warning | remove the profile's `runtime` setting, or install gVisor or Kata ([ADR 0053](adr/0053-computers.md)) |
+| Computer image unverifiable (`computers.image`, or an image a computer pinned, is a local build with no registry digest; a pinned local build that is gone is an error, since its computer cannot start) | warning/error | set `computers.image` to the released image or one in a registry, and reset the computers named ([ADR 0053](adr/0053-computers.md)) |
+| Computer profile reaches any public host (its `egress` holds `*`) | information | nothing if intended; otherwise list the hosts its browser needs ([ADR 0053](adr/0053-computers.md)) |
+| Desktop profile on the agent-browser image (an agent profile whose desktop still names it) | warning | remove the profile's `image` setting; the desktop is a computer ([ADR 0050](adr/0050-session-desktop.md), amended by [ADR 0053](adr/0053-computers.md)) |

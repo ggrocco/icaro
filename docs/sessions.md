@@ -72,7 +72,7 @@ The `claude` allowlist leaves out `sentry.io`, Claude Code's error reporting: Se
 
 ## A session's computer
 
-A coding session can have its own **computer**: a desktop and browser in a container of its own, apart from the agent's container, built like a [bot's computer](bots.md#a-bots-computer) ([ADR 0053](../blueprint/docs/adr/0053-computers.md)). A profile with a [desktop](browser.md) gets one with the profile's own `egress` list and `runtime`. Or name a computer profile in the agent profile:
+A coding session can have its own **computer**: a desktop and browser in a container of its own, apart from the agent's container, built like a [bot's computer](bots.md#a-bots-computer) ([ADR 0053](../blueprint/docs/adr/0053-computers.md)); [Computers](computers.md) covers what they share. A profile with a [desktop](browser.md) gets one with the profile's own `egress` list and `runtime`. Or name a computer profile in the agent profile:
 
 ```yaml
 computers:
