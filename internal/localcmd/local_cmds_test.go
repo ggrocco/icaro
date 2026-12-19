@@ -504,7 +504,11 @@ func TestPrintDaemonUpdate(t *testing.T) {
 			Install: apiclient.UpdateInstall{Mode: apiclient.UpdateModePackageManager, Command: "brew upgrade --cask icaro"}},
 			[]string{"v1 -> v2", "run brew upgrade --cask icaro"}},
 		{apiclient.UpdateStatus{Current: "v2", Latest: "v2", LastError: "offline"}, []string{"v2 is up to date", "the last check failed: offline"}},
-		{apiclient.UpdateStatus{Current: "v1", Latest: "v2", Failed: "v2"}, []string{"v2 is not offered"}},
+		{apiclient.UpdateStatus{Current: "v1", Latest: "v2", Failed: "v2",
+			LastInstall: apiclient.UpdateInstallRecord{Version: "v2", Outcome: apiclient.UpdateRolledBack, Error: "no answer"}},
+			[]string{"v2 is not offered", "the install of v2 was rolled back: no answer"}},
+		{apiclient.UpdateStatus{Current: "v1", Latest: "v2", Available: true, Pending: "v2", Waiting: "a quiet moment"},
+			[]string{"v2 is staged, waiting for a quiet moment"}},
 	} {
 		var b strings.Builder
 		printDaemonUpdate(&b, &tc.st)

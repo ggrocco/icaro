@@ -121,6 +121,7 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.UpdateStatus{}, updatesvc.Status{}},
 		{apiclient.UpdatePolicy{}, updatesvc.Policy{}},
 		{apiclient.UpdateInstall{}, update.Install{}},
+		{apiclient.UpdateInstallRecord{}, update.InstallRecord{}},
 		{apiclient.UsageAlert{}, usage.Alert{}},
 		{apiclient.UsageRecord{}, usage.Record{}},
 		{apiclient.UsageReport{}, usage.Report{}},
@@ -318,6 +319,9 @@ func TestWireEnumsMatchDomain(t *testing.T) {
 		{"UpdateModeSelf", apiclient.UpdateModeSelf, update.ModeSelf},
 		{"UpdateModePackageManager", apiclient.UpdateModePackageManager, update.ModePackageManager},
 		{"UpdateModeUnsupported", apiclient.UpdateModeUnsupported, update.ModeUnsupported},
+		{"UpdateInstalled", apiclient.UpdateInstalled, update.OutcomeInstalled},
+		{"UpdateRolledBack", apiclient.UpdateRolledBack, update.OutcomeRolledBack},
+		{"UpdateFailed", apiclient.UpdateFailed, update.OutcomeFailed},
 	}
 	for _, e := range enums {
 		if e.wire != e.domain {

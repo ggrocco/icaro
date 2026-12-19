@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"sync/atomic"
 
 	"icaro/internal/config"
 	"icaro/internal/container"
@@ -85,10 +86,37 @@ type Deps struct {
 }
 
 // Service serves sessions, projects and profiles.
-type Service struct{ d Deps }
+type Service struct {
+	d Deps
+	// terminals counts the attached terminals holding a lease: `icaro sh`,
+	// `icaro claude` and the like run docker exec themselves, so this is
+	// how the daemon knows they are open (ADR 0060).
+	terminals atomic.Int64
+}
 
 // New returns the service.
 func New(d Deps) *Service { return &Service{d: d} }
+
+// AcquireTerminal takes a terminal's lease on a running session; it
+// counts as attached until release is called, which the route does when
+// its client goes away. A session that is not running is an error and
+// takes nothing. release may be called more than once.
+func (s *Service) AcquireTerminal(ctx context.Context, id string) (release func(), err error) {
+	if _, err := s.d.Sessions.Exec(ctx, id); err != nil {
+		return nil, mapErr(err)
+	}
+	s.terminals.Add(1)
+	var once atomic.Bool
+	return func() {
+		if once.CompareAndSwap(false, true) {
+			s.terminals.Add(-1)
+		}
+	}, nil
+}
+
+// Terminals returns how many attached terminals hold a lease: an
+// automatic update waits for them to close.
+func (s *Service) Terminals() int { return int(s.terminals.Load()) }
 
 // Projects lists the known projects.
 func (s *Service) Projects(ctx context.Context) ([]Project, error) {

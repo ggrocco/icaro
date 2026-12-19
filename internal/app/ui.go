@@ -6,20 +6,37 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"icaro/internal/api"
 )
 
+// uiReopenFile, in the run directory, asks the next daemon to open the UI
+// listener at start: an update handoff writes it when the listener is
+// open, so a browser that clicked Install now reconnects to the new
+// daemon, or to the old one after a rollback. It counts only for
+// uiReopenWithin, which covers the watcher's wait and its rollback.
+const (
+	uiReopenFile   = "ui-reopen"
+	uiReopenWithin = 3 * time.Minute
+)
+
+// uiWait is how long a call waits for the listener's goroutine.
+var uiWait = 5 * time.Second
+
 func init() {
 	RegisterWirer(75, "ui", func(_ context.Context, a *App) error {
-		ui := &uiListener{addr: a.Cfg.Daemon.UIListen, handler: a.Handler, log: a, reqs: make(chan chan uiResult), connContext: ConnContext}
+		ui := &uiListener{addr: a.Cfg.Daemon.UIListen, handler: a.Handler, log: a, reqs: make(chan chan uiResult), keep: make(chan chan error),
+			connContext: ConnContext, reopen: filepath.Join(a.Layout.RunDir(), uiReopenFile), now: time.Now}
 		if a.Cfg.Daemon.UITrustLoopback {
 			ui.connContext = api.TrustLoopbackConnContext
 			a.Log.Warn("daemon.ui_trust_loopback is on: the UI listener needs no sign-in, so every process and user on this machine can use it", "addr", a.Cfg.Daemon.UIListen)
 		}
 		a.API.RegisterUI(api.UIOptions{Open: ui.Open, TrustLoopback: a.Cfg.Daemon.UITrustLoopback})
 		a.Add(ui)
+		a.ui = ui
 		return nil
 	})
 }
@@ -37,6 +54,10 @@ type uiListener struct {
 	handler func() http.Handler
 	log     *App
 	reqs    chan chan uiResult
+	keep    chan chan error
+	// reopen is the uiReopenFile path; empty turns reopening off.
+	reopen string
+	now    func() time.Time
 	// connContext marks connections; api.TrustLoopbackConnContext under
 	// daemon.ui_trust_loopback (ADR 0034).
 	connContext func(context.Context, net.Conn) context.Context
@@ -52,16 +73,56 @@ func (u *uiListener) Open() (string, error) {
 	reply := make(chan uiResult, 1)
 	select {
 	case u.reqs <- reply:
-	case <-time.After(5 * time.Second):
+	case <-time.After(uiWait):
 		return "", errors.New("ui listener is not running")
 	}
 	r := <-reply
 	return r.url, r.err
 }
 
+// KeepOpen asks the next daemon to open the listener too, if it is open
+// now. The update handoff calls it just before the daemon exits.
+func (u *uiListener) KeepOpen() error {
+	reply := make(chan error, 1)
+	select {
+	case u.keep <- reply:
+	case <-time.After(uiWait):
+		return errors.New("ui listener is not running")
+	}
+	return <-reply
+}
+
 func (u *uiListener) Run(ctx context.Context) error {
 	var srv *http.Server
 	var url string
+	open := func() (string, error) {
+		if srv != nil {
+			return url, nil
+		}
+		ln, err := net.Listen("tcp", u.addr)
+		if err != nil {
+			return "", fmt.Errorf("open UI listener on %s: %w", u.addr, err)
+		}
+		srv = &http.Server{
+			Handler:           u.handler(),
+			ReadHeaderTimeout: 10 * time.Second,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
+			ConnContext:       u.connContext,
+		}
+		go func(s *http.Server) {
+			if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				u.log.Log.Error("ui listener", "err", err)
+			}
+		}(srv)
+		url = "http://" + ln.Addr().String()
+		u.log.Log.Info("ui listening", "url", url)
+		return url, nil
+	}
+	if u.reopenAsked() {
+		if _, err := open(); err != nil {
+			u.log.Log.Warn("ui listener not reopened after the update", "err", err)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -72,29 +133,32 @@ func (u *uiListener) Run(ctx context.Context) error {
 			}
 			return nil
 		case reply := <-u.reqs:
-			if srv != nil {
-				reply <- uiResult{url: url}
-				continue
+			got, err := open()
+			reply <- uiResult{url: got, err: err}
+		case reply := <-u.keep:
+			var err error
+			if srv != nil && u.reopen != "" {
+				err = os.WriteFile(u.reopen, []byte(u.now().UTC().Format(time.RFC3339)), 0o600)
 			}
-			ln, err := net.Listen("tcp", u.addr)
-			if err != nil {
-				reply <- uiResult{err: fmt.Errorf("open UI listener on %s: %w", u.addr, err)}
-				continue
-			}
-			srv = &http.Server{
-				Handler:           u.handler(),
-				ReadHeaderTimeout: 10 * time.Second,
-				BaseContext:       func(net.Listener) context.Context { return ctx },
-				ConnContext:       u.connContext,
-			}
-			go func(s *http.Server) {
-				if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					u.log.Log.Error("ui listener", "err", err)
-				}
-			}(srv)
-			url = "http://" + ln.Addr().String()
-			u.log.Log.Info("ui listening", "url", url)
-			reply <- uiResult{url: url}
+			reply <- err
 		}
 	}
+}
+
+// reopenAsked reports whether a recent handoff asked this daemon to open
+// the listener at start. A stale request is removed.
+func (u *uiListener) reopenAsked() bool {
+	if u.reopen == "" || u.addr == "" {
+		return false
+	}
+	b, err := os.ReadFile(u.reopen)
+	if err != nil {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, string(b))
+	if err == nil && u.now().Sub(at) < uiReopenWithin {
+		return true
+	}
+	_ = os.Remove(u.reopen)
+	return false
 }

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"icaro/internal/bots"
@@ -70,6 +71,7 @@ type Service struct {
 	bots      Bots
 	computers Computers
 	leases    Leases
+	views     atomic.Int64 // views not yet closed
 }
 
 // New returns the service. Until SetLeases, every view is view-only;
@@ -92,6 +94,9 @@ type View struct {
 	// viewer is the connection's place in the hub; nil when it is
 	// view-only for good.
 	viewer *computer.Viewer
+	// counted is set once the view counts as open; closed once Close
+	// took it off the count.
+	counted, closed atomic.Bool
 }
 
 // Open starts session id's computer, its desktop (ADR 0053, settled
@@ -162,6 +167,8 @@ func (s *Service) open(ctx context.Context, v *View, screen computer.Screen, vie
 		return errors.Join(errors.New("audit the desktop open"), err)
 	}
 	v.started = time.Now()
+	v.counted.Store(true)
+	s.views.Add(1)
 	if viewer == "" || s.leases == nil {
 		return nil
 	}
@@ -208,6 +215,9 @@ func (v *View) Stream(ctx context.Context, in io.Reader, out io.Writer) error {
 // releases the lease its connection holds.
 func (v *View) Close(ctx context.Context, err error) {
 	ctx = context.WithoutCancel(ctx)
+	if v.counted.Load() && v.closed.CompareAndSwap(false, true) {
+		v.s.views.Add(-1)
+	}
 	if v.viewer != nil {
 		v.viewer.Close(ctx)
 	}
@@ -221,6 +231,10 @@ func (v *View) Close(ctx context.Context, err error) {
 	}
 	_ = v.s.audit.Record(ctx, v.who, vault.ActionDesktopClose, outcome, reason)
 }
+
+// Viewers returns how many desktop views are open, a person's takeover
+// among them: an automatic update waits for them to close (ADR 0060).
+func (s *Service) Viewers() int { return int(s.views.Load()) }
 
 // viewOnly is the control of a connection that never takes the lease.
 type viewOnly struct{}

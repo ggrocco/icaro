@@ -64,3 +64,40 @@ func (s *Store) MoveUpdateHandoff(ctx context.Context, from, to, pending string)
 	}
 	return nil
 }
+
+// UpdateBusy counts the work an automatic update waits for (ADR 0060):
+// what a daemon restart would cut rather than re-attach.
+type UpdateBusy struct {
+	ChatTurns  int // assistant turns queued or running
+	BotTurns   int // bot turns starting or running
+	AgentSteps int // agent steps running
+	YoungSteps int // other steps that started after the cut-off
+}
+
+// UpdateBusy counts in-flight work; steps that started at or after
+// youngSince count as young.
+func (s *Store) UpdateBusy(ctx context.Context, youngSince time.Time) (UpdateBusy, error) {
+	var b UpdateBusy
+	err := s.queryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM chat_messages WHERE status IN (?, ?)),
+		(SELECT COUNT(*) FROM bot_deliveries WHERE status IN (?, ?)),
+		(SELECT COUNT(*) FROM step_runs WHERE status = ? AND kind = 'agent'),
+		(SELECT COUNT(*) FROM step_runs WHERE status = ? AND kind <> 'agent' AND started_at IS NOT NULL AND started_at >= ?)`,
+		TurnQueued, TurnRunning, DeliveryStarting, DeliveryRunning, StepRunning, StepRunning, ts(youngSince)).
+		Scan(&b.ChatTurns, &b.BotTurns, &b.AgentSteps, &b.YoungSteps)
+	return b, err
+}
+
+// ErrNoSnapshot is returned by VacuumInto on a database that cannot be
+// copied to a file (Postgres).
+var ErrNoSnapshot = errors.New("only a SQLite database can be snapshotted")
+
+// VacuumInto writes a consistent copy of a live SQLite database to path,
+// which must not exist.
+func (s *Store) VacuumInto(ctx context.Context, path string) error {
+	if s.dialect != SQLite {
+		return ErrNoSnapshot
+	}
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path)
+	return err
+}

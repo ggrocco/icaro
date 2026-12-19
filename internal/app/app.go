@@ -32,6 +32,7 @@ import (
 	"icaro/internal/service"
 	"icaro/internal/service/botsvc"
 	"icaro/internal/service/desktopsvc"
+	"icaro/internal/service/sessionsvc"
 	"icaro/internal/session"
 	"icaro/internal/store"
 	"icaro/internal/vault"
@@ -82,6 +83,12 @@ type App struct {
 	// builds it, and the computers wirer hands it the computers and the
 	// viewers' hub (ADR 0056).
 	Desktops *desktopsvc.Service
+	// SessionSvc serves the session routes and counts the attached
+	// terminals an automatic update waits for; nil without sessions.
+	SessionSvc *sessionsvc.Service
+	// ui is the loopback UI listener, which an update handoff asks to
+	// open again in the next daemon.
+	ui *uiListener
 	// SessionMCP is the MCP server each session kind is served, keyed by
 	// kind. The wirers record a server where they hand it to the session
 	// spine; a kind served none (a run session) is absent.

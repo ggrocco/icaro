@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -41,16 +42,30 @@ func TestHelperDaemon(t *testing.T) {
 		os.Exit(2)
 	}
 	defer func() { _ = inst.Close() }()
+	if os.Getenv("ICARO_TEST_HELPER_IGNORE_TERM") != "" {
+		signal.Ignore(syscall.SIGTERM)
+	}
 	_, _ = os.Stdout.WriteString("ready\n")
 	time.Sleep(time.Minute)
 	os.Exit(1)
 }
 
+// TestHelperSession is not a test: it is the watcher SpawnWatcher
+// starts, writing its pid and process group.
+func TestHelperSession(t *testing.T) {
+	out := os.Getenv("ICARO_TEST_HELPER_SESSION")
+	if out == "" {
+		t.Skip("helper process only")
+	}
+	_ = os.WriteFile(out, []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(syscall.Getpgrp())), 0o600)
+	os.Exit(0)
+}
+
 // startDaemon runs a helper that holds l's lock and waits for SIGTERM.
-func startDaemon(t *testing.T, l paths.Layout) *exec.Cmd {
+func startDaemon(t *testing.T, l paths.Layout, env ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperDaemon$") //nolint:gosec // the test binary itself
-	cmd.Env = append(os.Environ(), "ICARO_TEST_HELPER_ROOT="+l.Root)
+	cmd.Env = append(append(os.Environ(), "ICARO_TEST_HELPER_ROOT="+l.Root), env...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -230,5 +245,109 @@ func TestRestartDaemonInactiveServiceFallsBack(t *testing.T) {
 				t.Fatalf("the daemon must be stopped by SIGTERM: %v", err)
 			}
 		})
+	}
+}
+
+func TestStopDaemon(t *testing.T) {
+	ctx := context.Background()
+	// No daemon: nothing to stop.
+	if err := StopDaemon(ctx, paths.New(filepath.Join(t.TempDir(), "r")), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// A daemon that stops on SIGTERM.
+	l := paths.New(filepath.Join(t.TempDir(), "r"))
+	cmd := startDaemon(t, l)
+	if err := StopDaemon(ctx, l, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil || !strings.Contains(err.Error(), "terminated") {
+		t.Fatalf("SIGTERM: %v", err)
+	}
+	// One that ignores it is killed after the grace period.
+	l = paths.New(filepath.Join(t.TempDir(), "r"))
+	cmd = startDaemon(t, l, "ICARO_TEST_HELPER_IGNORE_TERM=1")
+	if err := StopDaemon(ctx, l, 100*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil || !strings.Contains(err.Error(), "killed") {
+		t.Fatalf("SIGKILL: %v", err)
+	}
+	// The lock held with no known pid.
+	l = paths.New(filepath.Join(t.TempDir(), "r"))
+	holdLock(t, l, 0)
+	if err := StopDaemon(ctx, l, time.Second); err == nil || !strings.Contains(err.Error(), "pid is unknown") {
+		t.Fatal(err)
+	}
+	// A cancelled wait.
+	l = paths.New(filepath.Join(t.TempDir(), "r"))
+	startDaemon(t, l, "ICARO_TEST_HELPER_IGNORE_TERM=1")
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := StopDaemon(cctx, l, time.Minute); err == nil {
+		t.Fatal("cancelled")
+	}
+}
+
+func TestStartDaemon(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	if err := StartDaemon(context.Background(), script(t, `echo "$@" > `+argsFile), []string{"--home", "/h"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(argsFile); strings.TrimSpace(string(got)) != "--home /h serve --background" {
+		t.Fatalf("args %q", got)
+	}
+	if err := StartDaemon(context.Background(), script(t, "echo no; exit 1"), nil); err == nil || !strings.Contains(err.Error(), "no") {
+		t.Fatal(err)
+	}
+}
+
+func TestSpawnWatcher(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	log := filepath.Join(dir, "watch.log")
+	// Detached: in its own session (its own process group), output to
+	// the log.
+	t.Setenv("ICARO_TEST_HELPER_SESSION", out)
+	if err := SpawnWatcher(os.Args[0], []string{"-test.run=^TestHelperSession$"}, log, false); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b, _ := os.ReadFile(out)
+		if f := strings.Fields(string(b)); len(f) == 2 {
+			if f[0] != f[1] {
+				t.Fatalf("the watcher must lead its own session: pid, pgrp = %v", f)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("watcher did not run: %q", b)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	prev := script(t, "true")
+	if err := SpawnWatcher(filepath.Join(dir, "missing"), nil, log, false); err == nil {
+		t.Fatal("missing binary")
+	}
+	if err := SpawnWatcher(prev, nil, filepath.Join(dir, "no", "log"), false); err == nil {
+		t.Fatal("unwritable log")
+	}
+
+	// Under systemd: a transient unit of its own.
+	saved := spawnSystemdRun
+	t.Cleanup(func() { spawnSystemdRun = saved })
+	argsFile := filepath.Join(dir, "systemd-run-args")
+	spawnSystemdRun = script(t, `echo "$@" > `+argsFile)
+	if err := SpawnWatcher("/bin/icaro.prev", []string{"update", "--watch-handoff"}, log, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(argsFile)
+	if !strings.HasPrefix(string(got), "--user --collect --quiet --unit icaro-update-watch-") ||
+		!strings.HasSuffix(strings.TrimSpace(string(got)), "-- /bin/icaro.prev update --watch-handoff") {
+		t.Fatalf("systemd-run args %q", got)
+	}
+	spawnSystemdRun = script(t, "echo no user manager; exit 1")
+	if err := SpawnWatcher("/bin/icaro.prev", nil, log, true); err == nil || !strings.Contains(err.Error(), "no user manager") {
+		t.Fatal(err)
 	}
 }
