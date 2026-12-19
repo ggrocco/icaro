@@ -515,3 +515,19 @@ func TestSessionComputerLease(t *testing.T) {
 		t.Fatalf("nothing to release: %v", err)
 	}
 }
+
+// TestStreamReportsARefusalTheRelayEndedOn is a regression test: the
+// filter used to close the relay's input before it handed Stream its
+// error, so a relay that returned at once on that close let Stream poll
+// for the error too early and report the refused view as a clean end.
+func TestStreamReportsARefusalTheRelayEndedOn(t *testing.T) {
+	for i := range 2000 {
+		v := &View{stream: func(_ context.Context, in io.Reader, _ io.Writer) error {
+			_, _ = io.Copy(io.Discard, in)
+			return nil // the relay ends quietly when its input does
+		}}
+		if err := v.Stream(context.Background(), strings.NewReader(hello+"\x06"), io.Discard); !errors.Is(err, ErrRefused) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+}
