@@ -243,6 +243,7 @@ func printRun(w io.Writer, run *apiclient.Run) {
 	if run.Error != "" {
 		fmt.Fprintf(w, "error: %s\n", run.Error)
 	}
+	defer printChecks(w, run.Checks)
 	if len(run.Steps) == 0 {
 		return
 	}
@@ -285,6 +286,30 @@ func printRun(w io.Writer, run *apiclient.Run) {
 			fmt.Fprintln(w)
 		}
 	}
+}
+
+// printChecks shows the commit checks a run reports (ADR 0061).
+func printChecks(w io.Writer, checks []apiclient.RunCheck) {
+	if len(checks) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nchecks:")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  CHECK\tVIA\tSTATE\tNOTE")
+	for _, c := range checks {
+		state, note := c.State, ""
+		switch {
+		case c.Off != "":
+			state, note = "off", c.Off
+		case c.Error != "":
+			note = fmt.Sprintf("last report failed (%d attempts): %s", c.Attempts, c.Error)
+		}
+		if state == "" {
+			state = "pending"
+		}
+		fmt.Fprintf(tw, "  %s\t%s.%s\t%s\t%s\n", c.Name, c.Integration, c.Reporter, state, note)
+	}
+	_ = tw.Flush()
 }
 
 // printCallStep shows the child run a call step started (ADR 0038).

@@ -3,7 +3,8 @@
 An integration is a declarative YAML **manifest**, not code ([ADR 0007](../blueprint/docs/adr/0007-integration-manifests.md)). A manifest declares:
 
 - **triggers:** how to verify an inbound webhook, which events it carries, and how to normalize each event's payload into `${{ trigger.* }}`;
-- **actions:** typed inputs, an HTTP request template, an auth reference, and the outputs to extract from the response.
+- **actions:** typed inputs, an HTTP request template, an auth reference, and the outputs to extract from the response;
+- **checks:** reporters, which say how the daemon reports a run's state to a commit through those actions ([Commit checks](#commit-checks)).
 
 Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <integration>.<action>` steps. Manifests execute no code.
 
@@ -12,7 +13,7 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 | Integration | Events | Actions |
 |---|---|---|
 | `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `push`, `check_suite.completed`, `issue_comment.created` | `create-issue-comment`, `create-issue`, `create-commit-status` |
-| `gitlab` | `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.merge_request` | `create-mr-note` |
+| `gitlab` | `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.merge_request`, `pipeline.updated` | `create-mr-note`, `create-commit-status` |
 | `slack` | `app_mention`, `message` | `post-message`, `post-reply`, `update-message` |
 | `jira` | `issue.created`, `issue.updated` | `create-issue`, `add-comment`, `transition` |
 | `linear` | `issue.created`, `issue.updated`, `comment.created` | `create-issue`, `create-comment` |
@@ -32,6 +33,8 @@ verify: hmac-sha256
 event  pull_request.opened: trigger.{action, author, base_ref, draft, head_ref, head_sha, merged, pr_number, repo, sender, title, url}
 ...
 action github.create-issue-comment(body:string!, number:number!, repo:string!) -> id, url
+...
+checks github.statuses (default): target{repo:string!, sha:string!}
 ```
 
 The built-in manifests were checked against example payloads written from each provider's documentation. Checking them against the live APIs (spike S8) is still open.
@@ -125,6 +128,45 @@ integrations:
     base_url: https://gitlab.internal.example
     allow_private: true
 ```
+
+## Commit checks
+
+A workflow's [`checks` block](workflows.md#commit-checks) reports its runs to commits through a manifest's **reporters** ([ADR 0061](../blueprint/docs/adr/0061-commit-checks.md)). The bundled `github` and `gitlab` manifests each have one, `statuses`, over their `create-commit-status` action. A third-party pack adds reporting for another forge with YAML alone:
+
+```yaml
+checks:
+  statuses:
+    description: Commit statuses.
+    default: true                 # the reporter a workflow gets when it names none
+    target:                       # the fields the workflow's checks block gives
+      project_id: { type: number, required: true }
+      sha: { type: string, required: true }
+      ref: { type: string }
+    create: create-commit-status  # called for every report; add `update` for later ones
+    inputs:                       # the action's inputs, as templates over check.*
+      project_id: "${{ check.target.project_id }}"
+      sha: "${{ check.target.sha }}"
+      ref: "${{ check.target.ref }}"
+      name: "${{ check.name }}"
+      state: "${{ check.state }}"
+      description: "${{ check.title }}"
+      target_url: "${{ check.details_url }}"
+    states:                       # every Ícaro state, mapped to the provider's
+      queued: pending
+      running: running
+      waiting: running
+      succeeded: success
+      failed: failed
+      cancelled: canceled
+      skipped: skipped
+    limits: { title: 255 }        # cut title and summary to the provider's maxima
+    ignore: "error.status == 400 && contains(error.message, 'Cannot transition status')"
+```
+
+- `check.*` holds `target.<field>` (null when the workflow did not give it), `name`, `step` (null for the run's own check), `state` (the mapped value), `title`, `summary`, `details_url` (null without `daemon.public_url`), `external_id` (`icaro:<run>[:<step>]`) and `id` (the `id` output of an earlier `create`, null before it).
+- Each action gets only the inputs it declares. In an action's `body.json`, a member that is exactly `${{ input.<name> }}` is left out when that optional input was not given and has no default, so an unset `ref` is not sent as an empty string.
+- `ignore` is a condition over `error.status` and `error.message`: an action error it matches counts as sent. GitLab answers `400` when a status is posted again in the state it already has, which a restart can cause.
+- Validation checks that the actions exist, that the inputs cover the actions' required inputs and belong to one of them, that `check.*` references are known fields and declared target fields, that all seven states are mapped, and that a manifest with several reporters marks one `default`.
 
 ## Packs
 

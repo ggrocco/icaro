@@ -40,9 +40,66 @@
       "type": "object",
       "propertyNames": {"pattern": "^[a-z][a-z0-9-]{1,62}$"},
       "additionalProperties": {"$ref": "#/$defs/action"}
+    },
+    "checks": {
+      "type": "object",
+      "description": "Reporters that publish workflow runs' status to this integration (ADR 0061), by name. Each maps Icaro's check states to the integration's actions; the daemon renders inputs over ${{ check.* }}.",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{1,62}$"},
+      "additionalProperties": {"$ref": "#/$defs/reporter"}
     }
   },
   "$defs": {
+    "reporter": {
+      "type": "object",
+      "required": ["target", "create", "inputs", "states"],
+      "additionalProperties": false,
+      "properties": {
+        "description": {"type": "string", "maxLength": 500},
+        "default": {"type": "boolean", "description": "The reporter of a workflow checks block that names none."},
+        "target": {
+          "type": "object",
+          "description": "What a workflow's checks block gives, read as ${{ check.target.<field> }}.",
+          "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,62}$"},
+          "additionalProperties": {"$ref": "#/$defs/input"}
+        },
+        "create": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "The action called for a check's first report (and every report without update). Its output id, if any, becomes ${{ check.id }}."},
+        "update": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "The action called for later reports."},
+        "inputs": {
+          "type": "object",
+          "description": "The actions' inputs, as templates over ${{ check.* }}.",
+          "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,62}$"}
+        },
+        "states": {
+          "type": "object",
+          "description": "Maps every check state to ${{ check.state }} (a string or an object).",
+          "required": ["queued", "running", "waiting", "succeeded", "failed", "cancelled", "skipped"],
+          "additionalProperties": false,
+          "properties": {
+            "queued": {}, "running": {}, "waiting": {}, "succeeded": {}, "failed": {}, "cancelled": {}, "skipped": {}
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "summary": {"type": "integer", "minimum": 1, "maximum": 1048576}
+          }
+        },
+        "ignore": {"type": "string", "maxLength": 2000, "description": "Condition over error.status and error.message: an action error it matches counts as sent."}
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["string", "number", "boolean", "object", "array"]},
+        "required": {"type": "boolean"},
+        "description": {"type": "string", "maxLength": 500},
+        "default": {}
+      }
+    },
     "authRef": {
       "type": "object",
       "required": ["kind"],
@@ -128,17 +185,7 @@
         "inputs": {
           "type": "object",
           "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,62}$"},
-          "additionalProperties": {
-            "type": "object",
-            "required": ["type"],
-            "additionalProperties": false,
-            "properties": {
-              "type": {"enum": ["string", "number", "boolean", "object", "array"]},
-              "required": {"type": "boolean"},
-              "description": {"type": "string", "maxLength": 500},
-              "default": {}
-            }
-          }
+          "additionalProperties": {"$ref": "#/$defs/input"}
         },
         "request": {
           "type": "object",

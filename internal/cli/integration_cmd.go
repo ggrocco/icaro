@@ -123,6 +123,26 @@ func newIntegrationCmd(opts *Options) *cobra.Command {
 				}
 				fmt.Fprintf(w, "action %s.%s(%s) -> %s\n", in.Name, a, strings.Join(intgSorted(inputs), ", "), strings.Join(ai.Outputs, ", "))
 			}
+			var reporters []string
+			for r := range in.ReportersFull {
+				reporters = append(reporters, r)
+			}
+			for _, r := range intgSorted(reporters) {
+				ri := in.ReportersFull[r]
+				var target []string
+				for k, v := range ri.Target {
+					s := k + ":" + v.Type
+					if v.Required {
+						s += "!"
+					}
+					target = append(target, s)
+				}
+				def := ""
+				if ri.Default {
+					def = " (default)"
+				}
+				fmt.Fprintf(w, "checks %s.%s%s: target{%s}\n", in.Name, r, def, strings.Join(intgSorted(target), ", "))
+			}
 			return nil
 		},
 	}

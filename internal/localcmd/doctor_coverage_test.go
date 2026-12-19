@@ -36,11 +36,12 @@ var doctorTableChecks = map[string]string{ //nolint:gosec // doctor check names,
 	"Bot profile not ready":                  "bot logins",
 	"Bot home fell back to a copy":           "bot homes",
 	"An egress allowlist entry that resolves only to private, loopback, link-local or reserved addresses": "egress private hosts",
-	"Computer profile cannot start":              "computer runtimes",
-	"Computer profile on a weak runtime":         "computer runtimes",
-	"Computer image unverifiable":                "computer images",
-	"Computer profile reaches any public host":   "computer egress",
-	"Desktop profile on the agent-browser image": "desktop images",
+	"Commit check reports failing for over an hour":                                                       "check reports",
+	"Computer profile cannot start":                                                                       "computer runtimes",
+	"Computer profile on a weak runtime":                                                                  "computer runtimes",
+	"Computer image unverifiable":                                                                         "computer images",
+	"Computer profile reaches any public host":                                                            "computer egress",
+	"Desktop profile on the agent-browser image":                                                          "desktop images",
 }
 
 func TestDoctorCoversSecurityTable(t *testing.T) {

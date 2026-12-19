@@ -1002,6 +1002,14 @@ h1 .badge {
   box-shadow: var(--shadow-sm);
 }
 
+/* Commit checks under a run (ADR 0061). */
+.commit-checks {
+  margin-top: 24px;
+}
+.commit-checks .error-text {
+  color: var(--bad);
+}
+
 /* ---------- Layout helpers ---------- */
 .split {
   display: grid;

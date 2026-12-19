@@ -306,6 +306,9 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 		{"gitlab", "gitlab_note_mr.json", "note.merge_request", func(s string, b []byte) map[string]string {
 			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event-UUID": "g2"}
 		}, map[string]any{"mr_iid": float64(12), "note": "LGTM"}},
+		{"gitlab", "gitlab_pipeline.json", "pipeline.updated", func(s string, b []byte) map[string]string {
+			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Pipeline Hook", "X-Gitlab-Event-UUID": "g3"}
+		}, map[string]any{"pipeline_id": float64(31), "project_id": float64(1), "status": "success", "ref": "feature-x", "sha": "bcbb5ec396a2c0f828686f14fac9b80b780504f2", "source": "merge_request_event", "user": "root"}},
 		{"jira", "jira_issue_created.json", "issue.created", hmacHeader("X-Hub-Signature", "sha256="),
 			map[string]any{"issue_key": "ENG-12", "issue_type": "Bug", "project": "ENG"}},
 		{"linear", "linear_issue_create.json", "issue.created", hmacHeader("Linear-Signature", ""),

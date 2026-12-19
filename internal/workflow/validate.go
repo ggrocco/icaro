@@ -178,6 +178,7 @@ func (s *Spec) Validate(opts Options) Issues {
 	v.checkSteps()
 	v.checkCallGraph()
 	v.checkWorkflowOutputs()
+	v.checkChecks()
 	v.checkTriggers()
 	v.checkWorkflowEnv()
 	v.checkExpressions()

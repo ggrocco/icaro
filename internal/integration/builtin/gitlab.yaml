@@ -3,7 +3,7 @@
 # token, bound to gitlab.com or your instance).
 version: 1
 name: gitlab
-description: GitLab merge requests, pushes and notes.
+description: GitLab merge requests, pushes, notes, pipelines and commit statuses.
 hosts: [gitlab.com]
 config:
   base_url:
@@ -62,6 +62,18 @@ triggers:
         note: "${{ body.object_attributes.note }}"
         author: "${{ body.user.username }}"
         url: "${{ body.object_attributes.url }}"
+    pipeline.updated:
+      description: A pipeline was created or changed status; see trigger.status.
+      match: "body.object_kind == 'pipeline'"
+      payload:
+        project: "${{ body.project.path_with_namespace }}"
+        project_id: "${{ body.project.id }}"
+        pipeline_id: "${{ body.object_attributes.id }}"
+        status: "${{ body.object_attributes.status }}"
+        ref: "${{ body.object_attributes.ref }}"
+        sha: "${{ body.object_attributes.sha }}"
+        source: "${{ body.object_attributes.source }}"
+        user: "${{ body.user.username }}"
     note.merge_request:
       description: A comment was added to a merge request.
       match: "body.object_kind == 'note' && body.object_attributes.noteable_type == 'MergeRequest'"
@@ -88,3 +100,58 @@ actions:
     expect_status: [201]
     outputs:
       id: "${{ response.body.id }}"
+  create-commit-status:
+    description: Set a commit status (pending, running, success, failed, canceled, skipped).
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id (trigger.project_id). }
+      sha: { type: string, required: true }
+      state: { type: string, required: true, description: "pending | running | success | failed | canceled | skipped" }
+      name: { type: string, default: icaro, description: Label that tells this status from other systems'. }
+      ref: { type: string, description: Branch or tag of the commit; GitLab guesses when omitted. }
+      target_url: { type: string, description: Link shown with the status. }
+      description: { type: string, description: At most 255 characters. }
+      coverage: { type: number, description: "Total code coverage, in percent." }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/statuses/${{ input.sha }}"
+      auth: token
+      body:
+        json:
+          state: "${{ input.state }}"
+          name: "${{ input.name }}"
+          ref: "${{ input.ref }}"
+          target_url: "${{ input.target_url }}"
+          description: "${{ input.description }}"
+          coverage: "${{ input.coverage }}"
+    expect_status: [200, 201]
+    outputs:
+      id: "${{ response.body.id }}"
+      status: "${{ response.body.status }}"
+checks:
+  statuses:
+    description: Commit statuses, shown on the merge request and in the commit's external pipeline.
+    default: true
+    target:
+      project_id: { type: number, required: true, description: Numeric project id (trigger.project_id). }
+      sha: { type: string, required: true, description: Commit SHA (trigger.sha or trigger.after). }
+      ref: { type: string, description: "Branch of the commit (trigger.source_branch); GitLab guesses when omitted." }
+    create: create-commit-status
+    inputs:
+      project_id: "${{ check.target.project_id }}"
+      sha: "${{ check.target.sha }}"
+      ref: "${{ check.target.ref }}"
+      name: "${{ check.name }}"
+      state: "${{ check.state }}"
+      description: "${{ check.title }}"
+      target_url: "${{ check.details_url }}"
+    states:
+      queued: pending
+      running: running
+      waiting: running
+      succeeded: success
+      failed: failed
+      cancelled: canceled
+      skipped: skipped
+    limits: { title: 255 }
+    # A status already in the state sent (after a restart) answers 400.
+    ignore: "error.status == 400 && contains(error.message, 'Cannot transition status')"

@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -84,7 +86,10 @@ actions:
     request: { method: POST, url: "https://api.beta.dev/f", body: { form: { x: "${{ input.opt }}" } } }
   in-json:
     inputs: { opt: { type: string } }
-    request: { method: POST, url: "https://api.beta.dev/j", body: { json: { x: "${{ input.opt }}" } } }
+    request: { method: POST, url: "https://api.beta.dev/j", body: { json: { x: "a ${{ input.opt }}" } } }
+  omit-json:
+    inputs: { opt: { type: string }, other: { type: string, default: d } }
+    request: { method: POST, url: "https://api.beta.dev/o", body: { json: { keep: "${{ input.other }}", x: "${{ input.opt }}", nested: { y: "${{ input.opt }}" }, list: ["${{ input.other }}"] } } }
   in-raw:
     inputs: { opt: { type: string } }
     request: { method: POST, url: "https://api.beta.dev/r", body: { raw: "${{ input.opt }}" } }
@@ -220,7 +225,8 @@ func TestExecuteReportsRenderErrors(t *testing.T) {
 	_ = f.secrets.Set(ctx, "beta.pass", "p-123456789", []string{"api.beta.dev"})
 	f.respond = func(w http.ResponseWriter, r *http.Request) { t.Errorf("no request may be sent, got %s", r.URL) }
 	// An optional input without a default is undefined when omitted; using
-	// it anywhere in the request is an error, not an empty string.
+	// it anywhere in the request is an error, not an empty string, except
+	// as a whole JSON body member, which is left out (ADR 0061).
 	for action, want := range map[string]string{
 		"in-url":      "render url",
 		"in-query":    "render query x",
@@ -234,6 +240,31 @@ func TestExecuteReportsRenderErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want %q, got %v", action, want, err)
 		}
+	}
+}
+
+func TestExecuteOmitsAbsentOptionalJSONMembers(t *testing.T) {
+	f := betaFixture(t)
+	ctx := context.Background()
+	var got []map[string]any
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body)
+		w.WriteHeader(200)
+	}
+	if _, err := f.exec.Execute(ctx, "beta.omit-json", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.exec.Execute(ctx, "beta.omit-json", map[string]any{"opt": "v"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"keep": "d", "nested": map[string]any{}, "list": []any{"d"}},
+		{"keep": "d", "x": "v", "nested": map[string]any{"y": "v"}, "list": []any{"d"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("bodies = %v, want %v", got, want)
 	}
 }
 

@@ -230,3 +230,18 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestRenderLenient(t *testing.T) {
+	tpl, err := ParseTemplate("a=${{ x.y }} b=${{ x.missing }} c=${{ nope.z }}!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tpl.RenderLenient(Env{"x": map[string]any{"y": 1.0}})
+	if err != nil || got != "a=1 b= c=!" {
+		t.Fatalf("%q %v", got, err)
+	}
+	bad, _ := ParseTemplate("${{ fromJSON('{') }}")
+	if _, err := bad.RenderLenient(Env{}); err == nil {
+		t.Fatal("other errors still fail")
+	}
+}

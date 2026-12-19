@@ -373,6 +373,33 @@ func (s *Snapshot) EventNames(integration string) []string {
 // Integrations lists loaded integrations.
 func (s *Snapshot) Integrations() []string { return s.Names() }
 
+// Reporter resolves a checks reporter; an empty name is the default one,
+// or the only one.
+func (s *Snapshot) Reporter(integration, name string) (workflow.ReporterInfo, bool) {
+	l, ok := s.byName[integration]
+	if !ok {
+		return workflow.ReporterInfo{}, false
+	}
+	name, r, ok := l.Manifest.reporter(name)
+	if !ok {
+		return workflow.ReporterInfo{}, false
+	}
+	info := workflow.ReporterInfo{Integration: integration, Name: name, Description: r.Description, Default: r.Default, Target: map[string]workflow.InputInfo{}}
+	for k, in := range r.Target {
+		info.Target[k] = workflow.InputInfo{Type: in.Type, Required: in.Required, Description: in.Description, Default: in.Default}
+	}
+	return info, true
+}
+
+// Reporters lists an integration's checks reporters.
+func (s *Snapshot) Reporters(integration string) []string {
+	l, ok := s.byName[integration]
+	if !ok {
+		return nil
+	}
+	return sortedKeys(l.Manifest.Checks)
+}
+
 // Catalog adapts a registry to workflow.Catalog, always reading the
 // latest snapshot.
 type Catalog struct{ R *Registry }
@@ -384,6 +411,10 @@ func (c Catalog) Event(i, e string) (workflow.EventInfo, bool) {
 func (c Catalog) ActionRefs() []string         { return c.R.Snapshot().ActionRefs() }
 func (c Catalog) EventNames(i string) []string { return c.R.Snapshot().EventNames(i) }
 func (c Catalog) Integrations() []string       { return c.R.Snapshot().Integrations() }
+func (c Catalog) Reporter(i, n string) (workflow.ReporterInfo, bool) {
+	return c.R.Snapshot().Reporter(i, n)
+}
+func (c Catalog) Reporters(i string) []string { return c.R.Snapshot().Reporters(i) }
 
 var _ workflow.Catalog = Catalog{}
 var _ workflow.Catalog = (*Snapshot)(nil)

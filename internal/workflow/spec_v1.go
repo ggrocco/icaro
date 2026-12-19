@@ -23,8 +23,40 @@ type Spec struct {
 	// steps, evaluated when a run succeeds, and the outputs of a call step
 	// that calls it.
 	Outputs map[string]string `json:"outputs,omitempty" yaml:"outputs,omitempty"`
-	Steps   []StepSpec        `json:"steps" yaml:"steps"`
+	// Checks report the run's status, and listed steps', to the commit it
+	// is about (ADR 0061). The daemon publishes them outside the step
+	// graph, so a failed or cancelled run still reports.
+	Checks []CheckSpec `json:"checks,omitempty" yaml:"checks,omitempty"`
+	Steps  []StepSpec  `json:"steps" yaml:"steps"`
 }
+
+// CheckSpec is one commit check (ADR 0061), published through an
+// integration's checks reporter.
+type CheckSpec struct {
+	Integration string `json:"integration" yaml:"integration"`
+	// Reporter names the integration's reporter; empty is its default.
+	Reporter string `json:"reporter,omitempty" yaml:"reporter,omitempty"`
+	// Name labels the check on the provider; it is rendered when the run
+	// starts. A step's check is named "<name> / <step id>".
+	Name string `json:"name" yaml:"name"`
+	// Target is what the reporter needs to find the commit (repository,
+	// SHA, ...), rendered when the run starts from trigger, env, run and
+	// workflow.
+	Target map[string]any `json:"target" yaml:"target"`
+	// Steps get a check of their own each.
+	Steps []string `json:"steps,omitempty" yaml:"steps,omitempty"`
+	// Summary is Markdown appended to the run's check when it ends; it may
+	// read steps.*, and a step that did not run renders as empty.
+	Summary string `json:"summary,omitempty" yaml:"summary,omitempty"`
+}
+
+// RootsCheck are the names a checks block's name and target may
+// reference, and RootsCheckSummary the names its summary may: none is a
+// secret, since all are sent to the provider and stored.
+var (
+	RootsCheck        = []string{"trigger", "env", "run", "workflow"}
+	RootsCheckSummary = []string{"steps", "trigger", "env", "run", "workflow"}
+)
 
 // Concurrency policies (architecture §6).
 const (
@@ -213,6 +245,20 @@ type Catalog interface {
 	ActionRefs() []string
 	EventNames(integration string) []string
 	Integrations() []string
+	// Reporter resolves an integration's checks reporter (ADR 0061); an
+	// empty name is the integration's default reporter.
+	Reporter(integration, name string) (ReporterInfo, bool)
+	// Reporters lists an integration's reporters.
+	Reporters(integration string) []string
+}
+
+// ReporterInfo describes an integration's checks reporter (ADR 0061).
+type ReporterInfo struct {
+	Integration string               `json:"integration"`
+	Name        string               `json:"name"`
+	Description string               `json:"description,omitempty"`
+	Default     bool                 `json:"default,omitempty"`
+	Target      map[string]InputInfo `json:"target"`
 }
 
 // ActionExecutor runs a `uses:` step in-process (integration package).

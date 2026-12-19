@@ -53,7 +53,9 @@ type Integration struct {
 	Shadows     bool                      `json:"shadows_builtin,omitempty"`
 	EventsFull  map[string]WorkflowEvent  `json:"event_details,omitempty"`
 	ActionsFull map[string]WorkflowAction `json:"action_details,omitempty"`
-	Manifest    string                    `json:"manifest,omitempty"`
+	// ReportersFull are the manifest's checks reporters (ADR 0061).
+	ReportersFull map[string]WorkflowReporter `json:"reporter_details,omitempty"`
+	Manifest      string                      `json:"manifest,omitempty"`
 }
 
 // DeliveryOutcome summarizes a processed delivery.

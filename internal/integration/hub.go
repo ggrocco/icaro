@@ -356,7 +356,9 @@ type IntegrationInfo struct {
 	Shadows     bool                           `json:"shadows_builtin,omitempty"`
 	EventsFull  map[string]workflow.EventInfo  `json:"event_details,omitempty"`
 	ActionsFull map[string]workflow.ActionInfo `json:"action_details,omitempty"`
-	Manifest    string                         `json:"manifest,omitempty"`
+	// ReportersFull are the manifest's checks reporters (ADR 0061).
+	ReportersFull map[string]workflow.ReporterInfo `json:"reporter_details,omitempty"`
+	Manifest      string                           `json:"manifest,omitempty"`
 }
 
 // Integrations lists loaded integrations.
@@ -391,6 +393,12 @@ func (h *Hub) info(snap *Snapshot, name string, full bool) IntegrationInfo {
 		info.ActionsFull = map[string]workflow.ActionInfo{}
 		for a := range l.Manifest.Actions {
 			info.ActionsFull[a], _ = snap.Action(name + "." + a)
+		}
+		for _, r := range snap.Reporters(name) {
+			if info.ReportersFull == nil {
+				info.ReportersFull = map[string]workflow.ReporterInfo{}
+			}
+			info.ReportersFull[r], _ = snap.Reporter(name, r)
 		}
 	}
 	return info

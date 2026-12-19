@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, appendLog, subscribeRun, terminal, type RunInfo, type StepInfo, type StepLog } from "../api";
+import { api, appendLog, subscribeRun, terminal, type RunCheck, type RunInfo, type StepInfo, type StepLog } from "../api";
+import { checkNote, checkState, checksSettling } from "../checks";
 import { RunGraph } from "../components/lazy";
 import { Deadline, ErrorBox, Loading, PageHeader, Status, When, duration } from "../components/common";
 import { Icon } from "../components/icons";
@@ -19,6 +20,7 @@ export function RunDetail({ id }: { id: string }) {
   // Once the stream reports the final state, late responses (e.g. to a
   // Cancel click) must not overwrite it with an earlier status.
   const finalRef = useRef(false);
+  const settleRef = useRef(0);
   const apply = (r: RunInfo, final = false) => {
     if (finalRef.current && !final) return;
     if (final || terminal(r.status)) finalRef.current = true;
@@ -28,6 +30,7 @@ export function RunDetail({ id }: { id: string }) {
   useEffect(() => {
     let closed = false;
     finalRef.current = false;
+    settleRef.current = 0;
     api
       .getRun(id)
       .then((r) => {
@@ -60,6 +63,20 @@ export function RunDetail({ id }: { id: string }) {
       stop();
     };
   }, [id]);
+
+  // A finished run's checks get their final report just after its last
+  // event; fetch the run a few more times until they show it.
+  useEffect(() => {
+    if (!run || !checksSettling(run) || settleRef.current >= 20) return;
+    const t = setTimeout(() => {
+      settleRef.current++;
+      api
+        .getRun(id)
+        .then((r) => apply(r, true))
+        .catch(() => {});
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [run, id]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -223,7 +240,42 @@ export function RunDetail({ id }: { id: string }) {
           )}
         </div>
       </div>
+      {!!run.checks?.length && <CommitChecks checks={run.checks} />}
     </section>
+  );
+}
+
+// CommitChecks lists the checks the run reports to its commit (ADR 0061):
+// what the forge was last told, and why a check is off or failing.
+function CommitChecks({ checks }: { checks: RunCheck[] }) {
+  return (
+    <div className="commit-checks">
+      <h2 className="h3">Commit checks</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Check</th>
+            <th>Via</th>
+            <th>State</th>
+            <th>Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          {checks.map((c) => (
+            <tr key={`${c.name}/${c.step ?? ""}`}>
+              <td>{c.name}</td>
+              <td>
+                <code>{`${c.integration}.${c.reporter}`}</code>
+              </td>
+              <td>
+                <Status status={checkState(c)} />
+              </td>
+              <td className={c.off || c.error ? "error-text" : "muted"}>{checkNote(c)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

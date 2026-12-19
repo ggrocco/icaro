@@ -17,7 +17,64 @@ type Manifest struct {
 	Auth        map[string]AuthRef     `json:"auth,omitempty" yaml:"auth,omitempty"`
 	Triggers    *Triggers              `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 	Actions     map[string]Action      `json:"actions,omitempty" yaml:"actions,omitempty"`
+	// Checks are the reporters that publish workflow runs' status to
+	// this integration (ADR 0061).
+	Checks map[string]Reporter `json:"checks,omitempty" yaml:"checks,omitempty"`
 }
+
+// Reporter maps a run's or a step's state to this integration's actions
+// (ADR 0061). The daemon renders Inputs over the check.* root and calls
+// Create for the first report and Update, when set, for later ones.
+type Reporter struct {
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	// Default makes this the reporter of a workflow checks block that
+	// names none.
+	Default bool `json:"default,omitempty" yaml:"default,omitempty"`
+	// Target declares what the workflow's checks block gives, as
+	// check.target.<field>.
+	Target map[string]Input `json:"target" yaml:"target"`
+	Create string           `json:"create" yaml:"create"`
+	Update string           `json:"update,omitempty" yaml:"update,omitempty"`
+	// Inputs are the actions' inputs, as templates over check.*.
+	Inputs map[string]any `json:"inputs" yaml:"inputs"`
+	// States maps every check state to check.state.
+	States map[string]any  `json:"states" yaml:"states"`
+	Limits *ReporterLimits `json:"limits,omitempty" yaml:"limits,omitempty"`
+	// Ignore is a condition over error.status and error.message: an
+	// action error it matches counts as sent.
+	Ignore string `json:"ignore,omitempty" yaml:"ignore,omitempty"`
+}
+
+// ReporterLimits cut a check's title and summary to a provider's maxima,
+// in characters.
+type ReporterLimits struct {
+	Title   int `json:"title,omitempty" yaml:"title,omitempty"`
+	Summary int `json:"summary,omitempty" yaml:"summary,omitempty"`
+}
+
+// Check states, the vocabulary a reporter's states map covers.
+const (
+	CheckQueued    = "queued"
+	CheckRunning   = "running"
+	CheckWaiting   = "waiting"
+	CheckSucceeded = "succeeded"
+	CheckFailed    = "failed"
+	CheckCancelled = "cancelled"
+	CheckSkipped   = "skipped"
+)
+
+// CheckStates lists every check state.
+var CheckStates = []string{CheckQueued, CheckRunning, CheckWaiting, CheckSucceeded, CheckFailed, CheckCancelled, CheckSkipped}
+
+// CheckFields are the fields of the check.* root a reporter's inputs may
+// read; target holds the workflow's target fields.
+var CheckFields = []string{"details_url", "external_id", "id", "name", "state", "step", "summary", "target", "title"}
+
+// Default reporter limits.
+const (
+	DefaultTitleLimit   = 1000
+	DefaultSummaryLimit = 65535
+)
 
 // ConfigField is a setting with a default. Only `base_url` can be
 // overridden by the user (config integrations.<name>.base_url).
@@ -157,4 +214,23 @@ var (
 	RootsTrigger = []string{"headers", "body", "query", "raw_body"}
 	RootsRequest = []string{"input", "config"}
 	RootsOutput  = []string{"input", "config", "response"}
+	// RootsCheck are the names a reporter's inputs may reference, and
+	// RootsIgnore the names its ignore condition may.
+	RootsCheck  = []string{"check"}
+	RootsIgnore = []string{"error"}
 )
+
+// reporter returns the named reporter, or with an empty name the default
+// one (the only one when there is just one).
+func (m *Manifest) reporter(name string) (string, Reporter, bool) {
+	if name != "" {
+		r, ok := m.Checks[name]
+		return name, r, ok
+	}
+	for _, n := range sortedKeys(m.Checks) {
+		if m.Checks[n].Default || len(m.Checks) == 1 {
+			return n, m.Checks[n], true
+		}
+	}
+	return "", Reporter{}, false
+}

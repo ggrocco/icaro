@@ -31,6 +31,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 20 + 22 + ADRs 0053, 0054, 0056 accepted + S15 ──> 23  (post-GA)
 21 + 23 + ADR 0055 accepted + S17 ──> 24  (post-GA)
 8 + ADR 0060 accepted ──> 25  (post-GA)
+3 + ADR 0061 accepted (+ 18 Part A for check runs) ──> 26  (post-GA)
 ```
 
 | Phase | Track | Depends on |
@@ -59,6 +60,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 | [23 — Computers, browser tools and takeover](phases/23-computers.md) | Bots (post-GA) | 20, 22; [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) accepted; the resolved-address guard in the egress proxy; spike S15 |
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Bots (post-GA) | 21, 23; [ADR 0055](adr/0055-vault-sign-in.md) accepted; spike S17 |
 | [25 — Automatic updates](phases/25-auto-update.md) | Platform (post-GA) | 8; [ADR 0060](adr/0060-automatic-updates.md) accepted |
+| [26 — Commit checks](phases/26-commit-checks.md) | Automation (post-GA) | 3; [ADR 0061](adr/0061-commit-checks.md) accepted; Phase 18 Part A before GitHub check runs |
 
 ## Rules for every phase
 
@@ -101,6 +103,7 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [23 — Computers](phases/23-computers.md) | Started | [ADR 0053](adr/0053-computers.md), [ADR 0054](adr/0054-browser-tools.md) and [ADR 0056](adr/0056-computer-takeover.md) are accepted, with coding-session computers, session desktops on computers, snapshot images and `browser_steps` in scope. Built and tested on runc and runsc, with the Bots page's computer panel, takeover cards, the desktop app's handoff notifications, the computer doctor checks and [docs/computers.md](../../docs/computers.md). Open: the acceptance tests, and spike S15, which needs a KVM host and Docker Desktop for macOS, and must pass before computers are released |
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
 | [25 — Automatic updates](phases/25-auto-update.md) | Done | [ADR 0060](adr/0060-automatic-updates.md) is accepted. The checker, notices, background install, quiet moments (takeovers included, through Phase 23's desktop viewers), handoff watcher, rollback, web UI, desktop app and `release.json` in the release pipeline are built, and the acceptance runs pass in `hack/e2e` |
+| [26 — Commit checks](phases/26-commit-checks.md) | In progress | Part A (reporter, GitLab and GitHub commit statuses) built; Part B (GitHub check runs, annotations, rerun) waits on Phase 18 Part A |
 
 Open spikes:
 

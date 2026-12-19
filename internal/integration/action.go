@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,6 +53,8 @@ type ActionError struct {
 	Ref    string
 	Status int
 	Msg    string
+	// RetryAfter is the provider's Retry-After, when it sent one.
+	RetryAfter time.Duration
 }
 
 func (e *ActionError) Error() string {
@@ -242,7 +245,7 @@ func (e *Executor) execute(ctx context.Context, ref string, rawInput map[string]
 		}
 	}
 	if !statusOK(resp.StatusCode, act.ExpectStatus) {
-		return nil, &ActionError{Ref: ref, Status: resp.StatusCode, Msg: snippet(raw)}
+		return nil, &ActionError{Ref: ref, Status: resp.StatusCode, Msg: snippet(raw), RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	env["response"] = map[string]any{"status": float64(resp.StatusCode), "headers": respHeaders, "body": respBody}
 	if act.Success != "" {
@@ -303,6 +306,21 @@ func (e *Executor) client(allowPrivate bool) *http.Client {
 	}
 }
 
+// retryAfter reads a Retry-After header: delay seconds or an HTTP date.
+func retryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
+}
+
 func configuredHost(baseURL, host string) bool {
 	if baseURL == "" {
 		return false
@@ -337,7 +355,8 @@ func snippet(b []byte) string {
 func renderBody(b *Body, env expr.Env) ([]byte, string, error) {
 	switch {
 	case b.JSON != nil:
-		v, err := expr.EvalValue(b.JSON, env)
+		given, _ := env["input"].(map[string]any)
+		v, err := expr.EvalValue(omitAbsent(b.JSON, given), env)
 		if err != nil {
 			return nil, "", fmt.Errorf("render body: %w", err)
 		}
@@ -365,6 +384,37 @@ func renderBody(b *Body, env expr.Env) ([]byte, string, error) {
 		}
 		return []byte(s), ct, err
 	}
+}
+
+// wholeInput matches a template that is exactly one input reference.
+var wholeInput = regexp.MustCompile(`^\$\{\{\s*input\.([a-z][a-z0-9_]*)\s*\}\}$`)
+
+// omitAbsent leaves out of a JSON body template every object member whose
+// value is exactly ${{ input.<name> }} for an input that was not given
+// and has no default (ADR 0061), instead of failing on a missing key.
+func omitAbsent(v any, given map[string]any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			if s, ok := val.(string); ok {
+				if m := wholeInput.FindStringSubmatch(s); m != nil {
+					if _, ok := given[m[1]]; !ok {
+						continue
+					}
+				}
+			}
+			out[k] = omitAbsent(val, given)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, val := range v {
+			out[i] = omitAbsent(val, given)
+		}
+		return out
+	}
+	return v
 }
 
 // CheckInputs validates input against typed declarations: unknown names

@@ -149,6 +149,52 @@
       ],
       "type": "object"
     },
+    "check": {
+      "additionalProperties": false,
+      "description": "A commit check (ADR 0061): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter.",
+      "properties": {
+        "integration": {
+          "description": "Integration manifest name; its manifest must declare a checks reporter.",
+          "pattern": "^[a-z][a-z0-9-]{1,62}$",
+          "type": "string"
+        },
+        "name": {
+          "description": "The check's label on the provider, rendered when the run starts over trigger, env, run and workflow. A step's check is named <name> / <step id>.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reporter": {
+          "description": "The manifest's reporter to use; defaults to its default reporter.",
+          "pattern": "^[a-z][a-z0-9-]{1,62}$",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Steps that get a check of their own.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9-]{1,62}$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "summary": {
+          "description": "Markdown added to the run's check when it ends, after the table of steps. A template over steps, trigger, env, run and workflow; a step that did not run renders as empty. Not secrets: it is sent to the provider.",
+          "maxLength": 20000,
+          "type": "string"
+        },
+        "target": {
+          "description": "What the reporter needs to find the commit (for GitHub repo and sha, for GitLab project_id, sha and ref), as values or templates over trigger, env, run and workflow, rendered when the run starts. A run whose required target renders empty reports nothing.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "integration",
+        "name",
+        "target"
+      ],
+      "type": "object"
+    },
     "integrationTrigger": {
       "additionalProperties": false,
       "description": "Subscribes the workflow to an event defined by an integration manifest (e.g. integration: github, event: pull_request.opened). The manifest verifies the inbound webhook and normalizes its payload into the ${{ trigger.* }} context. Manual runs prompt for the payload fields.",
@@ -348,6 +394,14 @@
   "additionalProperties": false,
   "description": "A workflow orchestrates sessions (ADR 0002). It is not general-purpose CI. Data flow between steps is part of the contract: steps expose `outputs`, later steps reference them via ${{ steps.<id>.outputs.<key> }} interpolation. Runs started by an integration trigger also expose the normalized event payload as ${{ trigger.<key> }} (ADR 0007).",
   "properties": {
+    "checks": {
+      "description": "Commit checks (ADR 0061): the daemon reports the run's status, and listed steps', to the commit it is about through an integration's checks reporter (GitHub and GitLab commit statuses). Reporting happens outside the step graph, so failures, cancellations and waits show, and it never fails or delays the run.",
+      "items": {
+        "$ref": "#/$defs/check"
+      },
+      "maxItems": 10,
+      "type": "array"
+    },
     "concurrency": {
       "enum": [
         "forbid",

@@ -43,6 +43,24 @@ type RunInfo struct {
 	StartedAt  *string         `json:"started_at,omitempty"`
 	FinishedAt *string         `json:"finished_at,omitempty"`
 	Steps      []StepInfo      `json:"steps,omitempty"`
+	// Checks are the commit checks the run reports (ADR 0061).
+	Checks []CheckInfo `json:"checks,omitempty"`
+}
+
+// CheckInfo is the API view of a run's commit check (ADR 0061): where it
+// reports, the last state the provider accepted ("" before the first),
+// why it reports nothing (off), and the last failed report.
+type CheckInfo struct {
+	Integration  string  `json:"integration"`
+	Reporter     string  `json:"reporter"`
+	Name         string  `json:"name"`
+	Step         string  `json:"step,omitempty"`
+	State        string  `json:"state"`
+	Off          string  `json:"off,omitempty"`
+	Error        string  `json:"error,omitempty"`
+	FailingSince *string `json:"failing_since,omitempty"`
+	Attempts     int     `json:"attempts,omitempty"`
+	UpdatedAt    string  `json:"updated_at"`
 }
 
 // StepInfo is the API view of a step of a run.
@@ -507,6 +525,15 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 				Deadline: a.Deadline.UTC().Format(time.RFC3339), DeliveryID: a.DeliveryID, Actor: a.Actor, DecidedAt: tsp(a.DecidedAt)}
 		}
 		info.Steps = append(info.Steps, si)
+	}
+	checks, err := s.store.ListRunChecks(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range checks {
+		info.Checks = append(info.Checks, CheckInfo{Integration: c.Integration, Reporter: c.Reporter, Name: c.Name, Step: c.StepID,
+			State: c.State, Off: c.OffReason, Error: c.Error, FailingSince: tsp(c.FailingSince), Attempts: c.Attempts,
+			UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339)})
 	}
 	return info, nil
 }

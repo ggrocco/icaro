@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -148,6 +149,7 @@ func (m *Manifest) Validate() Issues {
 	for _, name := range sortedKeys(m.Actions) {
 		v.action(name, m.Actions[name])
 	}
+	v.reporters()
 	return v.issues
 }
 
@@ -279,6 +281,105 @@ func (v *validator) action(name string, a Action) {
 	}
 	if a.Success != "" {
 		v.condition(p+"/success", a.Success, RootsOutput)
+	}
+}
+
+// reporters checks the checks section (ADR 0061): the actions exist and
+// take the inputs, every check.* reference is known, and one reporter is
+// the default when there are several.
+func (v *validator) reporters() {
+	var defaults []string
+	for _, name := range sortedKeys(v.m.Checks) {
+		r := v.m.Checks[name]
+		p := "/checks/" + name
+		if r.Default {
+			defaults = append(defaults, name)
+		}
+		for _, f := range sortedKeys(r.Target) {
+			if def := r.Target[f].Default; def != nil && !typeMatches(r.Target[f].Type, def) {
+				v.add(p+"/target/"+f+"/default", fmt.Sprintf("default does not match type %s", r.Target[f].Type))
+			}
+		}
+		var acts []Action
+		var refs []string
+		for _, field := range []string{"create", "update"} {
+			ref := r.Create
+			if field == "update" {
+				ref = r.Update
+			}
+			if ref == "" {
+				continue
+			}
+			a, ok := v.m.Actions[ref]
+			if !ok {
+				is := Issue{Path: p + "/" + field, Message: fmt.Sprintf("unknown action %q", ref)}
+				if h := expr.Nearest(ref, sortedKeys(v.m.Actions)); h != "" {
+					is.Hint = fmt.Sprintf("did you mean %q?", h)
+				}
+				v.issues = append(v.issues, is)
+				continue
+			}
+			acts = append(acts, a)
+			refs = append(refs, ref)
+			for _, in := range sortedKeys(a.Inputs) {
+				if _, given := r.Inputs[in]; a.Inputs[in].Required && a.Inputs[in].Default == nil && !given {
+					v.add(p+"/inputs", fmt.Sprintf("action %s needs input %q", ref, in))
+				}
+			}
+		}
+		for _, in := range sortedKeys(r.Inputs) {
+			// Each action gets the inputs it declares; an input no action
+			// takes is a mistake.
+			taken := len(acts) == 0
+			for _, a := range acts {
+				if _, ok := a.Inputs[in]; ok {
+					taken = true
+				}
+			}
+			if !taken {
+				v.add(p+"/inputs/"+in, fmt.Sprintf("no action of the reporter (%s) has input %q", strings.Join(refs, ", "), in))
+			}
+			expr.WalkTemplates(r.Inputs[in], func(ptr, s string) {
+				v.template(p+"/inputs/"+in+ptr, s, RootsCheck, func(path string, ref expr.Ref) {
+					v.checkRef(path, ref, r)
+				})
+			})
+		}
+		if r.Ignore != "" {
+			v.condition(p+"/ignore", r.Ignore, RootsIgnore)
+		}
+	}
+	switch {
+	case len(defaults) > 1:
+		v.add("/checks", fmt.Sprintf("only one reporter may be the default, not %s", strings.Join(defaults, ", ")))
+	case len(defaults) == 0 && len(v.m.Checks) > 1:
+		v.add("/checks", "with several reporters, mark one default: true")
+	}
+}
+
+// checkRef checks one check.* reference of a reporter's inputs.
+func (v *validator) checkRef(path string, r expr.Ref, rep Reporter) {
+	if len(r.Path) < 2 {
+		return
+	}
+	field := r.Path[1]
+	if !slices.Contains(CheckFields, field) {
+		is := Issue{Path: path, Message: fmt.Sprintf("check.%s is not a check field", field), Hint: "fields: " + strings.Join(CheckFields, ", ")}
+		if h := expr.Nearest(field, CheckFields); h != "" {
+			is.Hint = "did you mean check." + h + "?"
+		}
+		v.issues = append(v.issues, is)
+		return
+	}
+	if field != "target" || len(r.Path) < 3 {
+		return
+	}
+	if _, ok := rep.Target[r.Path[2]]; !ok {
+		is := Issue{Path: path, Message: fmt.Sprintf("check.target.%s is not a declared target field", r.Path[2])}
+		if h := expr.Nearest(r.Path[2], sortedKeys(rep.Target)); h != "" {
+			is.Hint = "did you mean check.target." + h + "?"
+		}
+		v.issues = append(v.issues, is)
 	}
 }
 

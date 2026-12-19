@@ -131,3 +131,27 @@ actions:
     outputs:
       id: "${{ response.body.id }}"
       state: "${{ response.body.state }}"
+checks:
+  statuses:
+    description: Commit statuses, which a token can write. No annotations and no rerun.
+    default: true
+    target:
+      repo: { type: string, required: true, description: "owner/name (trigger.repo)" }
+      sha: { type: string, required: true, description: Commit SHA (trigger.head_sha or trigger.after). }
+    create: create-commit-status
+    inputs:
+      repo: "${{ check.target.repo }}"
+      sha: "${{ check.target.sha }}"
+      context: "${{ check.name }}"
+      state: "${{ check.state }}"
+      description: "${{ check.title }}"
+      target_url: "${{ check.details_url }}"
+    states:
+      queued: pending
+      running: pending
+      waiting: pending
+      succeeded: success
+      failed: failure
+      cancelled: error
+      skipped: success
+    limits: { title: 140 }

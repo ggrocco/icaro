@@ -30,6 +30,25 @@ type Run struct {
 	StartedAt  *string         `json:"started_at,omitempty"`
 	FinishedAt *string         `json:"finished_at,omitempty"`
 	Steps      []Step          `json:"steps,omitempty"`
+	// Checks are the commit checks the run reports (ADR 0061).
+	Checks []RunCheck `json:"checks,omitempty"`
+}
+
+// RunCheck is a run's commit check (ADR 0061): where it reports, the last
+// state the provider accepted ("" before the first), why it reports
+// nothing (Off), and the last failed report.
+// It mirrors the JSON of service.CheckInfo.
+type RunCheck struct {
+	Integration  string  `json:"integration"`
+	Reporter     string  `json:"reporter"`
+	Name         string  `json:"name"`
+	Step         string  `json:"step,omitempty"`
+	State        string  `json:"state"`
+	Off          string  `json:"off,omitempty"`
+	Error        string  `json:"error,omitempty"`
+	FailingSince *string `json:"failing_since,omitempty"`
+	Attempts     int     `json:"attempts,omitempty"`
+	UpdatedAt    string  `json:"updated_at"`
 }
 
 // UILink is a sign-in link to the web UI (POST /api/v1/ui/link).
