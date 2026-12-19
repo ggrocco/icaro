@@ -195,6 +195,26 @@ func (m *Manager) Restart(ctx context.Context) error {
 	return nil
 }
 
+// Stop stops the daemon through the service manager, which then does not
+// restart it until it is started again.
+func (m *Manager) Stop(ctx context.Context) error {
+	var name string
+	var args []string
+	switch m.GOOS {
+	case "darwin":
+		// KeepAlive restarts only an unsuccessful exit; SIGTERM exits 0.
+		name, args = "launchctl", []string{"kill", "SIGTERM", m.domain() + "/" + Label}
+	case "linux":
+		name, args = "systemctl", []string{"--user", "stop", SystemdUnit}
+	default:
+		return ErrUnsupported
+	}
+	if out, err := m.Run(ctx, name, args...); err != nil {
+		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, out)
+	}
+	return nil
+}
+
 func (m *Manager) domain() string { return fmt.Sprintf("gui/%d", m.UID) }
 
 // systemdQuote quotes one ExecStart/Environment word.

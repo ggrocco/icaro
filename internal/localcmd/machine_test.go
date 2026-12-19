@@ -165,8 +165,16 @@ func TestAgentCommandRunsTheProfilesAgent(t *testing.T) {
 	if strings.Join(args[len(args)-4:], " ") != "claude --resume --model x" {
 		t.Errorf("claude: %v", args)
 	}
-	if got := seen(); len(got) != 2 || got[0] != "POST /api/v1/sessions/ensure" {
-		t.Errorf("requests: %v", got)
+	// The terminal lease is taken in the background and may or may not
+	// have reached the daemon before docker failed; it is left out.
+	var got []string
+	for _, r := range seen() {
+		if r != "POST /api/v1/sessions/s1/terminal" {
+			got = append(got, r)
+		}
+	}
+	if strings.Join(got, ", ") != "POST /api/v1/sessions/ensure, GET /api/v1/sessions/s1/exec" {
+		t.Errorf("requests: %v", seen())
 	}
 }
 

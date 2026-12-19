@@ -5,11 +5,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"time"
 
 	"icaro/internal/autostart"
 	"icaro/internal/cli"
 	"icaro/internal/container"
 	"icaro/internal/container/docker"
+	"icaro/internal/paths"
+	"icaro/internal/platform"
 	"icaro/internal/update"
 )
 
@@ -40,6 +43,12 @@ type machine struct {
 	services autostart.Runner
 	// images opens the image engine setup pins profile images with.
 	images func(ctx context.Context, dockerHost string, pins container.PinStore) (imagePinner, error)
+	// watch runs an update handoff (update.Watch); startDaemon,
+	// stopDaemon and locked are the daemon edges it is given.
+	watch       func(ctx context.Context, cfg update.WatchConfig) error
+	startDaemon func(ctx context.Context, exe string, globalArgs []string) error
+	stopDaemon  func(ctx context.Context, l paths.Layout, grace time.Duration) error
+	locked      func(path string) (bool, error)
 	// proc is the process filesystem, where `icaro mcp` inside a bot's
 	// container finds the turn it runs under.
 	proc string
@@ -55,15 +64,19 @@ type imagePinner interface {
 
 // host is the real machine.
 var host = machine{
-	run:        runAttached,
-	isTerminal: cli.IsTerminal,
-	readSecret: cli.ReadSecret,
-	executable: update.Executable,
-	self:       os.Executable,
-	userHome:   os.UserHomeDir,
-	services:   autostart.ExecRunner,
-	images:     dockerImages,
-	proc:       "/proc",
+	run:         runAttached,
+	isTerminal:  cli.IsTerminal,
+	readSecret:  cli.ReadSecret,
+	executable:  update.Executable,
+	self:        os.Executable,
+	userHome:    os.UserHomeDir,
+	services:    autostart.ExecRunner,
+	images:      dockerImages,
+	watch:       update.Watch,
+	startDaemon: update.StartDaemon,
+	stopDaemon:  update.StopDaemon,
+	locked:      platform.IsLocked,
+	proc:        "/proc",
 }
 
 // runAttached runs name with this process's stdio and env appended to the

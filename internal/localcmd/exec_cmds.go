@@ -13,9 +13,11 @@ import (
 	"icaro/internal/container/sandbox"
 	"icaro/internal/doctor"
 	"icaro/internal/store"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -33,12 +35,14 @@ func init() {
 }
 
 // execInSession runs argv in the session container with TTY passthrough
-// and propagates the exit code.
-func execInSession(ctx context.Context, opts *cli.Options, info *apiclient.SessionExec, argv []string) error {
+// and propagates the exit code. While it runs, it holds a terminal lease,
+// so an automatic update does not restart the daemon under it.
+func execInSession(ctx context.Context, opts *cli.Options, c *apiclient.Client, info *apiclient.SessionExec, argv []string) error {
 	cfg, err := loadConfig(opts)
 	if err != nil {
 		return err
 	}
+	defer holdTerminal(ctx, c, info.SessionID)()
 	if len(argv) == 0 {
 		argv = container.ShellCommand
 	}
@@ -47,6 +51,45 @@ func execInSession(ctx context.Context, opts *cli.Options, info *apiclient.Sessi
 		Container: info.ContainerID, User: info.User, Workdir: info.Workdir, TTY: tty, Interactive: true, Cmd: argv,
 	})
 	return runDockerCLI(ctx, cfg.Docker.Host, args)
+}
+
+// leaseRetry is the first wait before a terminal lease is taken again;
+// it doubles up to leaseRetryMax.
+var (
+	leaseRetry    = time.Second
+	leaseRetryMax = 10 * time.Second
+)
+
+// holdTerminal holds the session's terminal lease in the background until
+// the returned stop is called (ADR 0060). A lease the daemon drops, as it
+// does when it restarts for an update, is taken again, so the new daemon
+// sees the terminal too. A daemon that does not know the session, or the
+// route (an older daemon), or refuses the token is not asked again: the
+// terminal works without a lease.
+func holdTerminal(ctx context.Context, c *apiclient.Client, id string) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait := leaseRetry
+		for {
+			err := c.HoldTerminal(ctx, id, func() { wait = leaseRetry })
+			var ae *apiclient.Error
+			if ctx.Err() != nil || errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusUnauthorized || ae.Status == http.StatusForbidden) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, leaseRetryMax)
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // runDockerCLI runs the docker CLI attached to our stdio, against
@@ -106,7 +149,7 @@ func newShCmd(opts *cli.Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return execInSession(cmd.Context(), opts, info, args)
+			return execInSession(cmd.Context(), opts, c, info, args)
 		},
 	}
 	cmd.Flags().StringVar(&profile, "profile", "", "profile for a new session (default: sessions.default_profile)")
@@ -136,7 +179,7 @@ func newAgentCmd(opts *cli.Options, agent string) *cobra.Command {
 			if len(info.AgentCmd) == 0 {
 				return fmt.Errorf("profile %s has no agent; use `icaro sh`", profile)
 			}
-			return execInSession(cmd.Context(), opts, info, append(append([]string{}, info.AgentCmd...), args...))
+			return execInSession(cmd.Context(), opts, c, info, append(append([]string{}, info.AgentCmd...), args...))
 		},
 	}
 }
@@ -219,7 +262,7 @@ func newSessionAttachCmd(opts *cli.Options) *cobra.Command {
 			if len(run) == 0 {
 				run = info.AgentCmd
 			}
-			return execInSession(cmd.Context(), opts, info, run)
+			return execInSession(cmd.Context(), opts, c, info, run)
 		},
 	}
 }

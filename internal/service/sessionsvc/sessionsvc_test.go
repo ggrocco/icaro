@@ -178,3 +178,27 @@ func TestBeginLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalLeases(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeSessions{}
+	s := newSvc(f)
+	r1, err := s.AcquireTerminal(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := s.AcquireTerminal(ctx, "s2")
+	if err != nil || s.Terminals() != 2 {
+		t.Fatalf("%v %d", err, s.Terminals())
+	}
+	r1()
+	r1() // a second release counts once
+	if s.Terminals() != 1 {
+		t.Fatalf("after one release: %d", s.Terminals())
+	}
+	r2()
+	f.err = session.ErrNotFound
+	if _, err := s.AcquireTerminal(ctx, "gone"); !errors.Is(err, service.ErrNotFound) || s.Terminals() != 0 {
+		t.Fatalf("%v %d", err, s.Terminals())
+	}
+}

@@ -40,6 +40,7 @@ const DefaultRepo = "ggrocco/icaro"
 const (
 	ChecksumsFile = "checksums.txt"
 	SignatureFile = "checksums.txt.sig"
+	ManifestFile  = "release.json"
 	binaryName    = "icaro"
 	maxDownload   = 256 << 20
 )
@@ -227,25 +228,32 @@ func PrevPath(exe string) string { return exe + ".prev" }
 // Apply downloads, verifies, stages, smoke-tests and swaps in rel. Any
 // verification failure leaves the current binary untouched.
 func (u *Updater) Apply(ctx context.Context, rel Release) error {
-	if u.PublicKey == nil {
-		return errors.New("no release public key: refusing to install an unsigned update")
+	if err := u.Stage(ctx, rel); err != nil {
+		return err
+	}
+	return u.Swap()
+}
+
+// Manifest fetches and verifies the release's signed checksums and reads
+// its release.json (ADR 0060). A release without release.json has a
+// manifest with RequiresManual false.
+func (u *Updater) Manifest(ctx context.Context, rel Release) (Manifest, error) {
+	table, err := u.verified(ctx, rel)
+	if err != nil {
+		return Manifest{}, err
+	}
+	return u.manifest(ctx, rel, table)
+}
+
+// Stage downloads, verifies, writes and smoke-tests rel as the staged
+// binary next to Exe, without swapping it in. Any verification failure
+// leaves nothing staged.
+func (u *Updater) Stage(ctx context.Context, rel Release) error {
+	table, err := u.verified(ctx, rel)
+	if err != nil {
+		return err
 	}
 	goos, goarch := orDefault(u.GOOS, runtime.GOOS), orDefault(u.GOARCH, runtime.GOARCH)
-	sums, err := u.fetch(ctx, rel, ChecksumsFile, 1<<20)
-	if err != nil {
-		return err
-	}
-	sig, err := u.fetch(ctx, rel, SignatureFile, 4096)
-	if err != nil {
-		return err
-	}
-	if err := VerifySignature(u.PublicKey, sums, sig); err != nil {
-		return err
-	}
-	table, err := ParseChecksums(sums)
-	if err != nil {
-		return err
-	}
 	name := ArchiveName(rel.Version, goos, goarch)
 	archive, err := u.fetch(ctx, rel, name, maxDownload)
 	if err != nil {
@@ -270,7 +278,37 @@ func (u *Updater) Apply(ctx context.Context, rel Release) error {
 		_ = os.Remove(staged)
 		return fmt.Errorf("staged binary failed its smoke test: %v (%s)", err, strings.TrimSpace(out))
 	}
+	return nil
+}
+
+// Swap moves the staged binary over Exe, keeping the current one as
+// PrevPath.
+func (u *Updater) Swap() error {
+	staged := StagedPath(u.Exe)
+	if _, err := os.Stat(staged); err != nil {
+		return fmt.Errorf("nothing staged (%s): %w", staged, err)
+	}
 	return swap(u.Exe, staged)
+}
+
+// verified fetches checksums.txt and its signature, verifies the
+// signature and returns the checksum table.
+func (u *Updater) verified(ctx context.Context, rel Release) (map[string]string, error) {
+	if u.PublicKey == nil {
+		return nil, errors.New("no release public key: refusing to install an unsigned update")
+	}
+	sums, err := u.fetch(ctx, rel, ChecksumsFile, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := u.fetch(ctx, rel, SignatureFile, 4096)
+	if err != nil {
+		return nil, err
+	}
+	if err := VerifySignature(u.PublicKey, sums, sig); err != nil {
+		return nil, err
+	}
+	return ParseChecksums(sums)
 }
 
 func (u *Updater) fetch(ctx context.Context, rel Release, name string, limit int64) ([]byte, error) {

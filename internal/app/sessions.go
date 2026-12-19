@@ -32,9 +32,10 @@ func init() {
 			Store: a.Store, Config: a.Cfg, Engine: a.Docker, Egress: a.Egress, Homes: a.Homes, Images: a.Images, Log: a.Log,
 			Execer: a.Docker, // assistant turns (ADR 0035)
 		})
-		a.API.RegisterSessions(sessionsvc.New(sessionsvc.Deps{
+		a.SessionSvc = sessionsvc.New(sessionsvc.Deps{
 			Sessions: a.Sessions, Egress: a.Egress, Images: a.Images, Homes: a.Homes, Config: a.Cfg,
-		}), secretsvc.New(a.Secrets))
+		})
+		a.API.RegisterSessions(a.SessionSvc, secretsvc.New(a.Secrets))
 		a.Add(&dockerGated{name: "sessions", docker: a.Docker, log: a.Log, run: a.Sessions.Run})
 		for _, c := range SessionChecks(a.Cfg, a.Store, a.Docker) {
 			a.AddCheck(c)

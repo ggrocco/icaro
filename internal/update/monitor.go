@@ -38,6 +38,33 @@ type State struct {
 	// a later release is.
 	Skipped string `json:"skipped,omitempty"`
 	Failed  string `json:"failed,omitempty"`
+	// Pending is the version staged next to the binary and waiting to be
+	// swapped in; PendingSince when it was staged, and Waiting what it
+	// waits for (a quiet moment, update.window, a person).
+	Pending      string    `json:"pending,omitempty"`
+	PendingSince time.Time `json:"pending_since,omitzero"`
+	Waiting      string    `json:"waiting,omitempty"`
+	// Manual is set when the release.json of Latest says it must be
+	// installed by hand: it is only notified.
+	Manual bool `json:"manual,omitempty"`
+	// LastInstall is the outcome of the last install the daemon tried.
+	LastInstall InstallRecord `json:"last_install,omitzero"`
+}
+
+// Install outcomes.
+const (
+	OutcomeInstalled  = "installed"
+	OutcomeRolledBack = "rolled_back"
+	OutcomeFailed     = "failed" // nothing was swapped in
+)
+
+// InstallRecord is one install's outcome.
+type InstallRecord struct {
+	Version string    `json:"version"`
+	From    string    `json:"from,omitempty"`
+	Outcome string    `json:"outcome"`
+	Error   string    `json:"error,omitempty"`
+	At      time.Time `json:"at,omitzero"`
 }
 
 // offered reports whether the state offers its latest release to the
@@ -56,9 +83,10 @@ func (s State) offered(channel string) bool {
 }
 
 // visible is the part of the state clients are told about when it
-// changes.
-func (s State) visible() [4]string {
-	return [4]string{s.Latest, fmt.Sprint(s.Available), s.Skipped, s.Failed}
+// changes: everything but the record of the last check attempt.
+func (s State) visible() State {
+	s.CheckedAt, s.LastSuccess, s.LastError = time.Time{}, time.Time{}, ""
+	return s
 }
 
 // StateStore persists the state's JSON (the update_state row).
@@ -314,6 +342,12 @@ func (m *Monitor) Skip(ctx context.Context, version string) (State, error) {
 // so it is not offered again.
 func (m *Monitor) MarkFailed(ctx context.Context, version string) (State, error) {
 	return m.mutate(ctx, func(st *State) { st.Failed = version })
+}
+
+// Edit changes the state with f, saves it, and tells subscribers when
+// what they see changed. The installer records its progress with it.
+func (m *Monitor) Edit(ctx context.Context, f func(*State)) (State, error) {
+	return m.mutate(ctx, f)
 }
 
 func (m *Monitor) mutate(ctx context.Context, f func(*State)) (State, error) {

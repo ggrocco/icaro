@@ -51,6 +51,7 @@ func newServeCmd(opts *cli.Options) *cobra.Command {
 			}
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 			app.Version = currentVersion()
+			app.DaemonArgs = opts.DaemonArgs()
 			return app.Serve(cmd.Context(), cfg, log)
 		},
 	}

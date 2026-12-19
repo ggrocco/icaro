@@ -49,6 +49,7 @@ func TestLayout(t *testing.T) {
 		l.Secrets():              "/r/secrets",
 		l.Previews():             "/r/previews",
 		l.Skills():               "/r/skills",
+		l.Backups():              "/r/backups",
 		l.Bots():                 "/r/bots",
 		l.Bot("b_1"):             "/r/bots/b_1",
 		l.BotBrowser("b_1"):      "/r/bots/b_1/browser",
