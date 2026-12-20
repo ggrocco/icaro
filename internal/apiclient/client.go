@@ -156,6 +156,9 @@ func (c *Client) ListRunsQuery(ctx context.Context, rq RunQuery) ([]*Run, error)
 	if rq.Root != "" {
 		q.Set("root", rq.Root)
 	}
+	if rq.Key != "" {
+		q.Set("key", rq.Key)
+	}
 	if rq.Limit > 0 {
 		q.Set("limit", strconv.Itoa(rq.Limit))
 	}

@@ -45,6 +45,9 @@ finally:
 	if err != nil || info.ConcurrencyKey != "o/r#1" {
 		t.Fatalf("%+v %v", info, err)
 	}
+	if runs, err := svc.ListRunsFiltered(ctx, RunQuery{Key: "o/r#2"}); err != nil || len(runs) != 1 || runs[0].ID != b.RunID {
+		t.Fatalf("list by key: %v %+v", err, runs)
+	}
 	if len(info.Steps) != 2 || info.Steps[0].Finally || !info.Steps[1].Finally || info.Steps[1].ID != "f1" {
 		t.Fatalf("steps %+v", info.Steps)
 	}

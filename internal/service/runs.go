@@ -713,16 +713,17 @@ func (s *Service) ListRuns(ctx context.Context, workflowName, status string, lim
 }
 
 // RunQuery filters ListRunsFiltered. Root lists one run tree
-// (ADR 0038): the root and every run that shares it.
+// (ADR 0038): the root and every run that shares it. Key lists the runs
+// of one concurrency key (ADR 0062).
 type RunQuery struct {
-	Workflow, Status, Root string
-	Limit                  int
+	Workflow, Status, Root, Key string
+	Limit                       int
 }
 
 // ListRunsFiltered returns run summaries (no steps), newest first.
 func (s *Service) ListRunsFiltered(ctx context.Context, q RunQuery) ([]*RunInfo, error) {
 	workflowName := q.Workflow
-	f := store.RunFilter{Status: q.Status, RootRunID: q.Root, Limit: q.Limit}
+	f := store.RunFilter{Status: q.Status, RootRunID: q.Root, ConcurrencyKey: q.Key, Limit: q.Limit}
 	if workflowName != "" {
 		w, err := s.lookup(ctx, workflowName)
 		if err != nil {

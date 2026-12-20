@@ -285,6 +285,10 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]*Run, error) {
 		where = append(where, "root_run_id = ?")
 		args = append(args, f.RootRunID)
 	}
+	if f.ConcurrencyKey != "" {
+		where = append(where, "concurrency_key = ?")
+		args = append(args, f.ConcurrencyKey)
+	}
 	q := `SELECT ` + runCols + ` FROM runs`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")

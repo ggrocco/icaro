@@ -104,6 +104,21 @@ export interface StepInfo {
   call?: CallStepInfo;
   await?: AwaitInfo;
   bot?: BotStepInfo;
+  // ADR 0062: a step of the finally graph, and the step's recoveries.
+  finally?: boolean;
+  recoveries?: Recovery[];
+}
+
+// One recovery of a step (ADR 0062): the failed attempt an agent read,
+// what it decided and why, and why the recovery itself failed, if it
+// did. Its log is kept under log_attempt.
+export interface Recovery {
+  attempt: number;
+  decision: "retry" | "fail";
+  note?: string;
+  error?: string;
+  at: string;
+  log_attempt?: number;
 }
 
 // A bot step (ADR 0052): the bot it messages, its thread key, and the
@@ -178,6 +193,8 @@ export interface RunInfo {
   status: string;
   trigger_kind: string;
   trigger?: Record<string, unknown>;
+  // The rendered concurrency key (ADR 0062); absent covers the workflow.
+  concurrency_key?: string;
   rerun_of?: string;
   // Lineage (ADR 0038): a child of a call step names its parent; depth is
   // 0 for a root. outputs are the workflow outputs of a succeeded run.
@@ -524,7 +541,8 @@ export const api = {
   // Resolve a waiting await step by hand with an event payload.
   deliver: (id: string, step: string, payload: Record<string, unknown>) =>
     request<RunInfo>("POST", `/api/v1/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}/deliver`, { payload }),
-  stepLogs: (id: string, step: string) => request<string>("GET", `/api/v1/runs/${id}/steps/${encodeURIComponent(step)}/logs`, undefined, true),
+  stepLogs: (id: string, step: string, attempt?: number) =>
+    request<string>("GET", `/api/v1/runs/${id}/steps/${encodeURIComponent(step)}/logs${attempt ? `?attempt=${attempt}` : ""}`, undefined, true),
 
   integrations: () => request<{ integrations: IntegrationInfo[] }>("GET", "/api/v1/integrations").then((r) => r.integrations ?? []),
   agentProfiles: () => request<{ profiles: AgentProfileInfo[] }>("GET", "/api/v1/agent-profiles").then((r) => r.profiles ?? []),

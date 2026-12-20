@@ -30,6 +30,9 @@ func TestEnqueueRunConcurrencyKey(t *testing.T) {
 		if got, _ := s.GetRun(ctx, a1.ID); got.ConcurrencyKey != "acme/app#7" {
 			t.Fatalf("key stored: %q", got.ConcurrencyKey)
 		}
+		if runs, err := s.ListRuns(ctx, RunFilter{ConcurrencyKey: "acme/app#7"}); err != nil || len(runs) != 1 || runs[0].ID != a1.ID {
+			t.Fatalf("list by key: %v %d", err, len(runs))
+		}
 		if _, out := enq("forbid", "acme/app#7", 0); out.Blocking == nil || out.Blocking.ID != a1.ID {
 			t.Fatalf("same key is forbidden: %+v", out)
 		}

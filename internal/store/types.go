@@ -180,7 +180,9 @@ type RunFilter struct {
 	// RootRunID lists one run tree (ADR 0038): the root and every run
 	// that shares it.
 	RootRunID string
-	Limit     int
+	// ConcurrencyKey lists the runs of one key (ADR 0062).
+	ConcurrencyKey string
+	Limit          int
 }
 
 // Approval decisions (ADR 0030).

@@ -127,6 +127,11 @@ export function RunDetail({ id }: { id: string }) {
         <span>
           Trigger <strong>{run.trigger_kind}</strong>
         </span>
+        {run.concurrency_key && (
+          <span title="Runs with the same key follow the workflow's concurrency policy together">
+            Key <code>{run.concurrency_key}</code>
+          </span>
+        )}
         {run.rerun_of && (
           <span>
             Re-run of <a href={href("runs", run.rerun_of)}>{run.rerun_of.slice(-10)}</a>
@@ -176,14 +181,18 @@ export function RunDetail({ id }: { id: string }) {
         <div className="pane">
           <h2 className="h3">Steps</h2>
           <ul className="steps">
-            {(run.steps ?? []).map((s) => {
+            {(run.steps ?? []).map((s, i, all) => {
               // A skipped or cancelled step never ran; it has no duration.
               const took = s.status === "skipped" || s.status === "cancelled" ? undefined : duration(s.started_at, s.finished_at);
+              // Finally steps (ADR 0062) follow the main graph under a heading.
+              const first = s.finally && !all[i - 1]?.finally;
               return (
                 <li key={s.id}>
+                  {first && <h3 className="h4 steps-finally">Finally</h3>}
                   <button className={focus === s.id ? "step active" : "step"} onClick={() => setSelected(s.id)} aria-pressed={focus === s.id}>
                     <Status status={s.status} /> {s.id}
                     {s.attempt > 1 && <span className="muted small"> attempt {s.attempt}</span>}
+                    {!!s.recoveries?.length && <span className="muted small"> · recovered {s.recoveries.length}×</span>}
                     {took && <span className="step-time muted small">{took}</span>}
                   </button>
                 </li>
@@ -204,6 +213,7 @@ export function RunDetail({ id }: { id: string }) {
               {step.call && <CallFacts call={step.call} />}
               {step.await && <AwaitFacts await={step.await} />}
               {step.bot && <BotFacts bot={step.bot} />}
+              {!!step.recoveries?.length && <Recoveries runId={run.id} step={step} />}
               <dl className="kv">
                 <dt>Attempts</dt>
                 <dd>{step.attempt}</dd>
@@ -515,6 +525,47 @@ function BotFacts({ bot: b }: { bot: NonNullable<StepInfo["bot"]> }) {
         </>
       )}
     </dl>
+  );
+}
+
+// Recoveries lists the agent turns that decided whether a failed step was
+// retried (ADR 0062), oldest first, each with a link to its log.
+function Recoveries({ runId, step }: { runId: string; step: StepInfo }) {
+  return (
+    <div aria-label="Recoveries">
+      <h3 className="h4">Recoveries</h3>
+      <ol className="recoveries">
+        {step.recoveries!.map((r, i) => (
+          <li key={i}>
+            After attempt {r.attempt}: <Status status={r.decision === "retry" ? "retry" : "failed"} /> {r.decision}
+            {r.at && (
+              <span className="muted small">
+                {" "}
+                <When ts={r.at} />
+              </span>
+            )}
+            {r.note && <p className="recovery-note">{r.note}</p>}
+            {r.error && <p className="error-text small">{r.error}</p>}
+            {r.log_attempt ? <RecoveryLog runId={runId} step={step.id} attempt={r.log_attempt} /> : null}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+// RecoveryLog loads a recovery's log when it is opened.
+function RecoveryLog({ runId, step, attempt }: { runId: string; step: string; attempt: number }) {
+  const [text, setText] = useState<string | undefined>();
+  const [error, setError] = useState<Error | undefined>();
+  const load = (open: boolean) => {
+    if (open && text === undefined) api.stepLogs(runId, step, attempt).then(setText).catch(setError);
+  };
+  return (
+    <details onToggle={(e) => load((e.target as HTMLDetailsElement).open)}>
+      <summary className="small">Log</summary>
+      {error ? <ErrorBox error={error} /> : <pre className="code logs">{text ?? "…"}</pre>}
+    </details>
   );
 }
 

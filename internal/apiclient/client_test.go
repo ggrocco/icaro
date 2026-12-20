@@ -71,6 +71,10 @@ func TestEndpoints(t *testing.T) {
 			_, err := c.ListRunsQuery(ctx, RunQuery{Root: "r1"})
 			return err
 		}, "GET", "/api/v1/runs?root=r1", ""},
+		{"ListRuns key", func(ctx context.Context, c *Client) error {
+			_, err := c.ListRunsQuery(ctx, RunQuery{Key: "acme/app#7"})
+			return err
+		}, "GET", "/api/v1/runs?key=acme%2Fapp%237", ""},
 		{"CancelRun", func(ctx context.Context, c *Client) error { _, err := c.CancelRun(ctx, "r1"); return err }, "POST", "/api/v1/runs/r1/cancel", ""},
 		{"Rerun", func(ctx context.Context, c *Client) error { _, err := c.Rerun(ctx, "r1"); return err }, "POST", "/api/v1/runs/r1/rerun", ""},
 		{"StepLogs", func(ctx context.Context, c *Client) error { _, err := c.StepLogs(ctx, "r1", "s", 2, 100); return err }, "GET", "/api/v1/runs/r1/steps/s/logs?attempt=2&tail=100", ""},

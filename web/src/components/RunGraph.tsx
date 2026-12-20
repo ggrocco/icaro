@@ -52,8 +52,11 @@ export function RunGraph({ spec, steps, selected, onSelect, vertical }: Props) {
         position: { x: p.x, y: p.y },
         data: {
           label: (
-            <div className={`node ${state} kind-${p.kind}`} aria-label={`${p.id} ${state}`}>
-              <strong title={p.id}>{p.id}</strong>
+            <div className={`node ${state} kind-${p.kind}${p.finally ? " finally" : ""}`} aria-label={`${p.id} ${state}`}>
+              <strong title={p.id}>
+                {p.id}
+                {p.finally && <span className="muted small"> · finally</span>}
+              </strong>
               <span className="muted small" title={p.label}>
                 {label}
               </span>
@@ -72,7 +75,7 @@ export function RunGraph({ spec, steps, selected, onSelect, vertical }: Props) {
           ),
         },
         selected: p.id === selected,
-        className: state ? `st-${state}` : undefined,
+        className: [state ? `st-${state}` : "", p.finally ? "finally" : ""].filter(Boolean).join(" ") || undefined,
         // Edges leave and enter along the layout's direction.
         sourcePosition: vertical ? Position.Bottom : Position.Right,
         targetPosition: vertical ? Position.Top : Position.Left,
