@@ -9,7 +9,7 @@
 Relations:
 - Extends [ADR 0007](0007-integration-manifests.md) and [ADR 0015](0015-manifest-schema-webhook-pipeline.md): the bundled `github` and `gitlab` manifests gain issue and review events and label, pull-request and merge-request actions. Manifests still execute no code.
 - Amends [ADR 0009](0009-expression-language.md): two list functions, `pluck` and `without`.
-- Amends [ADR 0013](0013-workflow-execution-semantics.md): a workflow gains `concurrency_key`, `limits.runs_per_key` and `finally` steps.
+- Amends [ADR 0013](0013-workflow-execution-semantics.md): a workflow gains `concurrency_key`, `limits.runs_per_key` and `finally` steps, and a step gains `recover`, an agent that decides whether a failed step is retried.
 - Amends [ADR 0037](0037-agent-steps.md): an agent step gains `untrusted`, text the engine wraps in the untrusted-data envelope of `internal/origin`.
 - Extends [ADR 0041](0041-github-app-mode.md) (Phase 18 Part C, step access): the `github` step field is allowed on agent steps, gains `push`, a list of branches the relay lets the step push to, and gives `contents: write` to git only.
 - Uses [ADR 0061](0061-commit-checks.md) unchanged: the pull requests the factory opens get commit checks like any other.
@@ -28,10 +28,11 @@ What is missing:
 1. **Issue events.** `github.yaml` has no `issues.*` events and `gitlab.yaml` has no issue events at all, so a label cannot start a workflow. There are no review events either.
 2. **Actions.** No action adds or removes labels, creates a label, or opens a pull or merge request.
 3. **One run per issue.** `concurrency` applies to the whole workflow. A factory wants issues to run in parallel but one run per issue at a time. Without that, two quick label changes start two agents on the same issue.
-4. **Reporting failure.** A step runs only when its `needs` succeeded (ADR 0013), so a workflow cannot set an `icaro:blocked` label or comment when its agent step fails. Commit checks report on a commit, but before a pull request exists there is no commit to report to.
-5. **Pushing code.** An agent step cannot push a branch. Step access through the relay (Phase 18 Part C) is designed but unbuilt, waits on spike S13, and is for image steps only. Nothing limits which branches a step may push to.
-6. **Untrusted text.** Issue bodies and comments are written by anyone who can open an issue. Validation warns when an agent prompt reads `trigger.*`, but gives the author no way to mark that text as data.
-7. **Runaway loops.** A workflow that changes a label can trigger itself, or another workflow, again. Each run spends tokens.
+4. **Reacting to failure.** A failed step is retried blindly (`retry`) or fails; nothing can look at why it failed, fix the cause and try again.
+5. **Reporting failure.** A step runs only when its `needs` succeeded (ADR 0013), so a workflow cannot set an `icaro:blocked` label or comment when its agent step fails. Commit checks report on a commit, but before a pull request exists there is no commit to report to.
+6. **Pushing code.** An agent step cannot push a branch. Step access through the relay (Phase 18 Part C) is designed but unbuilt, waits on spike S13, and is for image steps only. Nothing limits which branches a step may push to.
+7. **Untrusted text.** Issue bodies and comments are written by anyone who can open an issue. Validation warns when an agent prompt reads `trigger.*`, but gives the author no way to mark that text as data.
+8. **Runaway loops.** A workflow that changes a label can trigger itself, or another workflow, again. Each run spends tokens.
 
 ## Decision
 
@@ -48,7 +49,7 @@ issue ──► (agent writes a plan) ──► (a person reads it) ──► (a
 
 - **People move the work past every gate.** Adding `icaro:ready` approves the plan. The factory moves an issue forward only inside one run (from `icaro:ready` to `icaro:in-progress` to `icaro:review`). It never sets a label that starts the next stage without a person.
 - **Each stage is its own workflow**, started by a label event with a `filter`. Small workflows are retried, edited and reasoned about on their own.
-- **Labels are already permission-checked.** GitHub lets only people with triage access or more change labels, and GitLab only members with at least the Planner (or Reporter) role. A label trigger therefore starts work only for people the repository trusts. Comments are not: anyone can comment, so a comment command checks the author first (§2, §8).
+- **Labels are already permission-checked.** GitHub lets only people with triage access or more change labels, and GitLab only members with at least the Planner (or Reporter) role. A label trigger therefore starts work only for people the repository trusts. Comments are not: anyone can comment, so a comment command checks the author first (§2, §9).
 - **The tracker is GitHub or GitLab first.** Jira and Linear can use the same pattern later through their own manifests, but their issues are not tied to the repository, so they are out of scope here.
 
 ### 2. Events and actions in the bundled manifests
@@ -97,7 +98,34 @@ finally:
 
 This is what [ADR 0061](0061-commit-checks.md) chose not to add for reporting to a commit. That reason holds: reporting a run's state is still the daemon's job. `finally` is for side effects the workflow owns, such as labels and comments on an issue.
 
-### 5. Untrusted input in agent steps
+### 5. Recovery: an agent decides before a step fails
+
+```yaml
+- id: test
+  image: ghcr.io/acme/ci@sha256:…
+  command: make test
+  retry: 1
+  recover:
+    profile: claude
+    max: 2                       # recoveries per step run (1 to 3, default 1)
+    prompt: |                    # optional, added to the built-in instructions
+      Flaky network tests may be retried as they are. Never change a test to make it pass.
+```
+
+A step whose last attempt fails is not failed yet when it has `recover`. The engine first runs a **recovery**: one headless turn of the named agent profile, like an `agent` step, that reads why the step failed and decides what happens next.
+
+- **What it sees.** The built-in instructions, the workflow's `prompt` if any, and, as untrusted input (§6): the step's definition as rendered, the error, the last 64 KiB of the failed attempt's log, its attempt number and the notes of earlier recoveries of this step run. Step output can be written by anything the step ran, so none of it is trusted.
+- **What it can change.** It runs in the run's workspace, with the step's checkout writable, under its profile's egress allowlist and home layer, as an agent step does. It can fix a file, a config or a cache before a retry. It gets no `github` access, no secrets and no workflow tools, so it cannot push, merge or change the workflow.
+- **What it decides.** It writes `/icaro/output.json` with `decision` (`retry` or `fail`) and `note` (Markdown, at most 4 KiB). `retry` gives the step one more attempt; `fail` lets it fail as it would have. A missing or malformed file, a recovery that fails, times out, or needs a sign-in, all count as `fail`, with the reason on the step.
+- **What the retry knows.** The next attempt reads `run.recovery_note` (empty on the first attempt) and `run.recoveries`. An agent step also gets the note as untrusted input named `recovery`, so it can act on "the build failed because X; I changed Y".
+- **Bounds.** At most `max` recoveries per step run, each within the step's `timeout`. A recovered attempt can still fail and be recovered again until `max` is spent. A cancelled run, a daemon shutdown and a pause are never recovered. The recovery's tokens count on the step in `icaro usage`.
+- **Where it is allowed.** On `image`, `uses` and `agent` steps of the main graph. Not on pause steps (`approval`, `wait`, `await`, `call`, `bot`), whose failures are decisions or timeouts, and not on `finally` steps. `recover.profile` must be in `workflows.agent_profiles`, as for agent steps.
+- **Restart.** The step run records each recovery (attempt, decision, note, log path) before acting on it. A recovery in flight when the daemon stops is run again from the start after the restart, and counts once.
+- **Visibility.** The run page, `get_run` and `icaro runs get` show each recovery with its decision, note and log. A step that passed after a recovery shows that it was recovered.
+
+`retry` repeats a step blindly; `recover` asks first, and can change something before trying again. `finally` (§4) still runs after the main graph, whatever the recoveries decided.
+
+### 6. Untrusted input in agent steps
 
 ```yaml
 - id: plan
@@ -111,9 +139,9 @@ This is what [ADR 0061](0061-commit-checks.md) chose not to add for reporting to
 
 - `untrusted` maps a name to a template with the same roots as `prompt`. The engine renders each value, cuts it to 64 KiB with a note, wraps it with `origin.Wrap` (source `<workflow>/<step>/<name>`), and adds the wrapped values after the prompt, in key order, under a fixed heading that says they are data.
 - The warning about `trigger.*` in an agent prompt (ADR 0037) is not raised for references inside `untrusted`. It is still raised for references in `prompt`, with a hint that names `untrusted`.
-- This does not make prompt injection impossible. It gives the model a clear line between the workflow's instructions and outside text, as bots already do ([ADR 0052](0052-bot-inbox-and-delegation.md)). The real limits are still the profile's egress allowlist, the step's GitHub permissions (§6) and the human gates (§1).
+- This does not make prompt injection impossible. It gives the model a clear line between the workflow's instructions and outside text, as bots already do ([ADR 0052](0052-bot-inbox-and-delegation.md)). The real limits are still the profile's egress allowlist, the step's GitHub permissions (§7) and the human gates (§1).
 
-### 6. Pushing from an agent step
+### 7. Pushing from an agent step
 
 Phase 18 Part C gives image steps scoped GitHub access through the injection relay, without a token in the container. The factory needs it on agent steps, with a tighter limit on writes:
 
@@ -140,14 +168,14 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
 - The pull request is opened by the `create-pull-request` action after the step, not by the agent. The step needs no `pull_requests` permission, and the pull request's body comes from the step's `result`, which a person reads before merging.
 - **GitLab steps get no push access** in this ADR. GitLab has no installation tokens, and a relay target for project access tokens needs its own amendment to [ADR 0028](0028-credential-injection.md). Until then, a GitLab factory runs triage and planning only.
 
-### 7. Brakes
+### 8. Brakes
 
 - **Self-triggering.** Every payload carries `sender` and `sender_type`. The shipped workflows filter on `trigger.sender_type != 'Bot'` for every gate a person must pass, so the factory's own label changes never open a gate. The daemon does not ignore the App's own events: a hidden rule would surprise a workflow that wants them.
 - **Cost.** `limits.runs_per_key` (§3), the agent step's `max_turns` param and step `timeout` bound one issue. `sessions.max_active` bounds the whole daemon. `icaro usage` counts tokens per run and step.
-- **No automatic retries of a stage.** A failed run sets `icaro:blocked` in `finally`. A person relabels the issue or comments `/icaro retry` to run it again.
+- **No automatic retries of a stage.** Inside a run, `recover` (§5) may retry a step up to its `max`. A failed run sets `icaro:blocked` in `finally`. A person relabels the issue or comments `/icaro retry` to run it again.
 - **Merging stays with people.** No shipped workflow merges, approves a pull request, or closes an issue. "Closes #N" in the pull request's body closes the issue when a person merges it.
 
-### 8. The factory workflows
+### 9. The factory workflows
 
 Ícaro ships them as examples under `examples/factory/`, validated by `hack/docscheck` and documented in `docs/factory.md`. They move to the workflow library when [ADR 0033](0033-workflow-library.md) is accepted. Each sets `concurrency: forbid` and a `concurrency_key` for its issue or pull request:
 
@@ -184,8 +212,8 @@ Webhooks need the daemon to be reachable. On a laptop without `daemon.public_url
 
 - An issue moves from triage to a reviewed pull request through labels that people set in their tracker, with Ícaro's agents doing the work in hardened containers. No one has to open Ícaro unless a run fails.
 - Implementing needs Phase 18 Part C, so spike S13 now gates the factory too. Planning and triage work without it, on GitHub and GitLab.
-- The workflow schema gains `concurrency_key`, `limits.runs_per_key`, `finally` and the agent step's `untrusted`. The `github` step field gains `push`. The manifests gain events and actions. Both schemas, their published copies, the drift tests and the `FuzzParse` targets change together.
-- The store gains `runs.concurrency_key` in both dialects, and step runs record whether a step is in `finally`.
+- The workflow schema gains `concurrency_key`, `limits.runs_per_key`, `finally`, a step's `recover` and the agent step's `untrusted`. The `github` step field gains `push`. The manifests gain events and actions. Both schemas, their published copies, the drift tests and the `FuzzParse` targets change together.
+- The store gains `runs.concurrency_key` in both dialects; step runs record whether a step is in `finally`, and their recoveries.
 - The relay's `git-receive-pack` parser is security-boundary code ([03-security](../03-security.md)) and is reviewed as such.
 - Prompt injection through issue text is reduced, not removed. The egress allowlist, the step's GitHub permissions, the push limit and the human gates are the boundaries that hold if the model follows injected text.
 - Implementation is [Phase 27](../phases/27-software-factory.md).

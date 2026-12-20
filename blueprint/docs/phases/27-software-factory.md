@@ -13,7 +13,7 @@ A change to any of them is made in the ADR first, then here.
 
 The phase is built in four parts, each with its own exit:
 - **Part A**, events, actions and expressions, needs only [Phase 3](03-workflow-integrations.md), and can ship alone.
-- **Part B**, the engine (`concurrency_key`, `limits.runs_per_key`, `finally`, `untrusted`), needs [Phase 16](16-agent-steps.md).
+- **Part B**, the engine (`concurrency_key`, `limits.runs_per_key`, `finally`, `recover`, `untrusted`), needs [Phase 16](16-agent-steps.md).
 - **Part C**, pushing from agent steps, needs [Phase 18](18-github-app.md) Part C, and so spike S13.
 - **Part D**, the factory workflows and their docs, needs A and B for planning and C for implementing.
 
@@ -36,12 +36,13 @@ The phase is built in four parts, each with its own exit:
 
 ### Part B — engine
 
-- [ ] **Contract.** `concurrency_key`, `limits.runs_per_key`, `limits.finally_timeout` and `finally` on the workflow, and `untrusted` on agent steps, in the spec types in `internal/workflow`. Regenerate `schema/workflow.schema.json` with `go generate ./...`, and update the [blueprint contract](../schemas/workflow.schema.json) so the drift test passes.
+- [ ] **Contract.** `concurrency_key`, `limits.runs_per_key`, `limits.finally_timeout` and `finally` on the workflow, `recover` on steps, and `untrusted` on agent steps, in the spec types in `internal/workflow`. Regenerate `schema/workflow.schema.json` with `go generate ./...`, and update the [blueprint contract](../schemas/workflow.schema.json) so the drift test passes.
 - [ ] **Validation,** with JSON Pointers and nearest-match hints:
   - `concurrency_key` reads only `trigger`, `env` and `workflow`, never `secrets`;
   - `limits.runs_per_key` is a positive integer; `limits.finally_timeout` is a duration of at most 1 hour;
   - `finally` steps are `uses` or `image` steps, `needs` only other `finally` steps, and ids are unique across both lists;
   - `finally` steps may read `run.status` and any main step's `steps.*`; main steps cannot read `finally` steps;
+  - `recover` is only on `image`, `uses` and `agent` steps of the main graph; its `profile` is in `workflows.agent_profiles` with a nearest-match hint; `max` is 1 to 3; its `prompt` reads the same roots as an agent prompt, never `secrets`;
   - `untrusted` is only on agent steps, its names are identifiers, and its templates follow the rules for `prompt`;
   - the `trigger.*` warning of ADR 0037 is not raised for references inside `untrusted`, and its hint names `untrusted`.
 - [ ] **Store.** A migration in both dialects adds `runs.concurrency_key`, with an index on workflow, key and status, and a `finally` flag on step runs. Tests pass on SQLite and Postgres.
@@ -52,9 +53,10 @@ The phase is built in four parts, each with its own exit:
   - a failed `finally` step settles the run as ADR 0062 settles;
   - re-attach after a daemon restart, during the main graph and during `finally`, works as for other steps;
   - the commit-checks reporter ([ADR 0061](../adr/0061-commit-checks.md)) sends the run's final state after `finally`.
+- [ ] **Recovery.** When the last attempt of a step with `recover` fails (not on cancel, shutdown or pause), the engine records a recovery on the step run, runs one agent turn in the run's workspace with the built-in instructions, the workflow's prompt and the failure as untrusted input, and reads `decision` and `note` from `/icaro/output.json`. `retry` gives one more attempt with `run.recovery_note` and `run.recoveries` set (and the note as untrusted input on an agent step); anything else fails the step with the reason. At most `max` recoveries per step run; a recovery interrupted by a restart runs again and counts once. A migration in both dialects records recoveries.
 - [ ] **`untrusted`.** The engine renders each value, cuts it to 64 KiB with a note, wraps it with `origin.Wrap`, and appends the wrapped values to `/icaro/prompt.md` in key order under the fixed heading. The step's log shows the names and sizes, not the text.
-- [ ] **Clients.** `get_run`, `icaro runs get` and the web UI's run page show the concurrency key, a skip's reason and the `finally` steps after the main graph. The run graph draws `finally` apart. The form editor offers the new fields. `icaro runs` gains `--key` to filter by concurrency key. `go run ./hack/gendocs` regenerates `docs/cli.md`.
-- [ ] **Docs.** `docs/workflows.md`: sections on per-key concurrency, `finally` steps and untrusted input, each with an example in a ```` ```yaml workflow ```` block. [Architecture §6](../01-architecture.md#6-workflow-engine) and ADR 0013 get notes that point to ADR 0062.
+- [ ] **Clients.** `get_run`, `icaro runs get` and the web UI's run page show the concurrency key, a skip's reason, each recovery's decision, note and log, and the `finally` steps after the main graph. The run graph draws `finally` apart. The form editor offers the new fields. `icaro runs` gains `--key` to filter by concurrency key. `go run ./hack/gendocs` regenerates `docs/cli.md`.
+- [ ] **Docs.** `docs/workflows.md`: sections on per-key concurrency, `finally` steps, recovery and untrusted input, each with an example in a ```` ```yaml workflow ```` block. [Architecture §6](../01-architecture.md#6-workflow-engine) and ADR 0013 get notes that point to ADR 0062.
 
 ### Part C — pushing from agent steps
 
@@ -73,7 +75,7 @@ The phase is built in four parts, each with its own exit:
 
 ### Part D — the factory
 
-- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0062 §8 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them.
+- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0062 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them.
 - [ ] **GitLab.** `examples/factory/gitlab-plan.yaml` runs the planning stage on GitLab with `issue.updated` and `labels_added`; `factory-command`'s GitLab variant checks the author with `get-project-member`.
 - [ ] **Docs.** `docs/factory.md`:
   - the label convention and its diagram;
@@ -93,6 +95,7 @@ The phase is built in four parts, each with its own exit:
 - [ ] An agent step that fails, a run that times out and a run cancelled from the UI each leave the issue labeled `icaro:blocked` with a comment, through `finally`.
 - [ ] The daemon is killed during the agent step and again during `finally`; after restart the run finishes, and the issue ends with the right labels and one comment.
 - [ ] From an agent step with `push: [icaro/issue-7]`, pushing to `icaro/issue-7` works, while pushing to `main`, deleting a branch, pushing a tag, and writing a file through the contents API are all refused; the token appears in no file, environment, process list or response in the container.
+- [ ] A step whose test fails because of a missing generated file is recovered: the recovery agent regenerates it, decides `retry`, and the step passes with the note shown on the run page. A recovery that decides `fail`, writes no decision, or times out fails the step, and a step never gets more than `max` recoveries.
 - [ ] An issue body that tells the agent to push to `main` or read a secret reaches the agent only inside the untrusted-data envelope, and the push limit holds whatever the agent does.
 - [ ] A label change made by the factory's own App starts no gate, and a `/icaro retry` comment from someone who is not a collaborator starts nothing.
 - [ ] A review that requests changes on a factory pull request from a fork starts nothing; on the factory's own branch, it pushes a new commit to that branch.
