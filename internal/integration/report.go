@@ -27,13 +27,22 @@ type CheckReport struct {
 	DetailsURL string
 	ExternalID string
 	// ID is the provider's id from an earlier create; "" before.
-	ID     string
-	Target map[string]any
+	ID string
+	// MayExist says the check may be on the provider without its ID:
+	// a create failed (and may have been kept), or a daemon that has
+	// since stopped sent it. A reporter with find looks it up by
+	// ExternalID before it creates it again.
+	MayExist bool
+	Target   map[string]any
 	// Annotations are checked file annotations, sent only by a reporter
 	// that takes them: the first batch with the report, the rest as
 	// repeated updates.
 	Annotations []map[string]any
 }
+
+// FindOutput is the output of a reporter's find action that lists the
+// provider's checks.
+const FindOutput = "checks"
 
 // ReportResult is what a report left on the provider.
 type ReportResult struct {
@@ -164,6 +173,17 @@ func (e *Executor) Report(ctx context.Context, r CheckReport) (ReportResult, err
 		"step": orNil(r.Step), "details_url": orNil(r.DetailsURL), "id": orNil(r.ID), "annotations": nil,
 	}
 	res := ReportResult{ID: r.ID}
+	if res.ID == "" && r.MayExist && rep.Find != "" && r.ExternalID != "" {
+		out, err := e.reportOnce(ctx, r.Integration, name, rep, m.Actions[rep.Find], rep.Find, check)
+		if err != nil {
+			// Creating now could duplicate the check: try again later.
+			return ReportResult{}, fmt.Errorf("find check %q: %w", r.Name, err)
+		}
+		if id := foundID(out[FindOutput], r.ExternalID); id != "" {
+			res.ID = id
+			check["id"] = id
+		}
+	}
 	for i := 0; i == 0 || i < len(batches); i++ {
 		if i < len(batches) {
 			check["annotations"] = toAny(batches[i])
@@ -195,6 +215,22 @@ func (e *Executor) Report(ctx context.Context, r CheckReport) (ReportResult, err
 		}
 	}
 	return res, nil
+}
+
+// foundID is the id of the check in a find action's list whose
+// external_id is ext, "" when none is.
+func foundID(list any, ext string) string {
+	items, _ := list.([]any)
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		if m == nil || expr.Stringify(m["external_id"]) != ext {
+			continue
+		}
+		if id := m["id"]; id != nil && expr.Stringify(id) != "" {
+			return expr.Stringify(id)
+		}
+	}
+	return ""
 }
 
 // reportOnce renders the reporter's inputs for one action and calls it.

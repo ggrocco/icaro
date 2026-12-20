@@ -270,6 +270,36 @@ func TestChecksSurviveADaemonKill(t *testing.T) {
 	}
 }
 
+func TestChecksSurviveACrashDuringCreate(t *testing.T) {
+	f := newForge(t)
+	d := newChecksDaemon(t, f, credsApp, 1)
+	d.apply("pr-crash", checksWorkflow("pr-crash", "github", "pull_request.opened", "", `  - id: work
+    image: `+busybox+`
+    command: sleep 10; echo done
+`))
+	// GitHub keeps the check run, but the daemon dies before it hears its id.
+	release := f.holdCreates()
+	d.hook("github", "pull_request", pullRequest("opened", ghSHA))
+	id := d.runOf("pr-crash", 1)
+	waitFor(t, "the check run to be created", func() bool { return len(f.checkRunsNamed("icaro / pr-crash")) == 1 })
+	pid := daemonPID(t, d.harness)
+	if err := command("kill", "-9", pid).Run(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the daemon to die", func() bool { return command("kill", "-0", pid).Run() != nil })
+	release()
+	d.icaro(context.Background(), "serve", "--background")
+
+	d.waitRun(id, "succeeded")
+	c := waitCheck(t, f, "icaro / pr-crash", "completed/success")
+	if got := f.checkRunsNamed("icaro / pr-crash"); len(got) != 1 {
+		t.Fatalf("%d check runs on the provider, want 1: %+v", len(got), got)
+	}
+	if c.ExternalID != "icaro:"+id {
+		t.Fatalf("check run %+v", c)
+	}
+}
+
 // lintSteps writes 120 warnings on src/app.go, one per line.
 const lintSteps = `  - id: lint
     image: ` + busybox + `

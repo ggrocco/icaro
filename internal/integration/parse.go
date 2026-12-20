@@ -349,11 +349,8 @@ func (v *validator) reporters() {
 		}
 		var acts []Action
 		var refs []string
-		for _, field := range []string{"create", "update"} {
-			ref := r.Create
-			if field == "update" {
-				ref = r.Update
-			}
+		for _, field := range []string{"create", "update", "find"} {
+			ref := map[string]string{"create": r.Create, "update": r.Update, "find": r.Find}[field]
 			if ref == "" {
 				continue
 			}
@@ -405,7 +402,7 @@ func (v *validator) reporters() {
 	}
 }
 
-// reporterExtras checks a reporter's fallback, annotations and link.
+// reporterExtras checks a reporter's fallback, find, annotations and link.
 func (v *validator) reporterExtras(p, name string, r Reporter) {
 	if r.Fallback != "" {
 		fb, ok := v.m.Checks[r.Fallback]
@@ -436,6 +433,16 @@ func (v *validator) reporterExtras(p, name string, r Reporter) {
 		}
 		if a.Max < a.PerRequest {
 			v.add(p+"/annotations/max", fmt.Sprintf("max (%d) is below per_request (%d)", a.Max, a.PerRequest))
+		}
+	}
+	if r.Find != "" {
+		if r.Update == "" {
+			v.add(p+"/find", "a check that find returns is updated: the reporter needs an update action")
+		}
+		if a, ok := v.m.Actions[r.Find]; ok {
+			if _, ok := a.Outputs[FindOutput]; !ok {
+				v.add(p+"/find", fmt.Sprintf("action %s has no output %q", r.Find, FindOutput))
+			}
 		}
 	}
 	if r.Link != "" {

@@ -241,6 +241,22 @@ actions:
       id: "${{ response.body.id }}"
       url: "${{ response.body.html_url }}"
       status: "${{ response.body.status }}"
+  find-check-runs:
+    description: List a commit's check runs with a name, with their external ids. The check-runs reporter uses it to find a check run it may have created before a restart or a failed request, instead of creating a second one.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      head_sha: { type: string, required: true }
+      name: { type: string, required: true, description: The check run name. }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/commits/${{ input.head_sha }}/check-runs"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      query: { check_name: "${{ input.name }}", filter: all, per_page: "100" }
+      auth: app
+    app: { repository: "${{ input.repo }}", permissions: { checks: read } }
+    expect_status: [200]
+    outputs:
+      checks: "${{ response.body.check_runs }}"
   create-commit-status:
     description: Set a commit status (pending, success, failure, error).
     inputs:
@@ -276,6 +292,7 @@ checks:
       sha: { type: string, required: true, description: Commit SHA (trigger.head_sha or trigger.after). }
     create: create-check-run
     update: update-check-run
+    find: find-check-runs
     inputs:
       repo: "${{ check.target.repo }}"
       head_sha: "${{ check.target.sha }}"

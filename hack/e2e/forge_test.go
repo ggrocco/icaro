@@ -55,6 +55,7 @@ type forge struct {
 
 	mu       sync.Mutex
 	fail     bool
+	hold     chan struct{} // while set, a created check run's answer waits for it to close
 	nextID   int64
 	tokens   map[string]bool
 	runs     map[int64]*fakeCheckRun
@@ -105,7 +106,48 @@ func (f *forge) failReports(on bool) {
 	f.fail = on
 }
 
+// holdCreates makes the forge keep each new check run but hold back its
+// answer until release is called, or the caller hangs up: a daemon that
+// dies meanwhile never learns the check run's id.
+func (f *forge) holdCreates() (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold = make(chan struct{})
+	h := f.hold
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.hold == h {
+			f.hold = nil
+		}
+		close(h)
+	}
+}
+
 func (f *forge) serve(w http.ResponseWriter, r *http.Request) {
+	rec := httptest.NewRecorder()
+	f.handle(rec, r)
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if r.Method == http.MethodPost && len(parts) == 4 && parts[3] == "check-runs" && rec.Code == http.StatusCreated {
+		f.mu.Lock()
+		hold := f.hold
+		f.mu.Unlock()
+		if hold != nil {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}
+	for k, v := range rec.Header() {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(rec.Code)
+	_, _ = w.Write(rec.Body.Bytes())
+}
+
+func (f *forge) handle(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	if b, _ := io.ReadAll(r.Body); len(b) > 0 {
 		if err := json.Unmarshal(b, &body); err != nil {
@@ -138,6 +180,21 @@ func (f *forge) serve(w http.ResponseWriter, r *http.Request) {
 		tok := fmt.Sprintf("ghs_e2e%032d", len(f.tokens)+1)
 		f.tokens[tok] = true
 		answer(http.StatusCreated, map[string]any{"token": tok, "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	// GET /repos/{owner}/{repo}/commits/{sha}/check-runs?check_name= (installation token)
+	case r.Method == http.MethodGet && len(parts) == 6 && parts[0] == "repos" && parts[3] == "commits" && parts[5] == "check-runs":
+		if !f.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] {
+			answer(http.StatusUnauthorized, map[string]string{"message": "Bad credentials"})
+			return
+		}
+		repo, name := parts[1]+"/"+parts[2], r.URL.Query().Get("check_name")
+		list := []map[string]any{}
+		for _, id := range f.order {
+			if c := f.runs[id]; c.Repo == repo && c.SHA == parts[4] && (name == "" || c.Name == name) {
+				list = append(list, map[string]any{"id": c.ID, "name": c.Name, "external_id": c.ExternalID,
+					"head_sha": c.SHA, "html_url": fmt.Sprintf("https://github.test/%s/runs/%d", repo, c.ID)})
+			}
+		}
+		answer(http.StatusOK, map[string]any{"total_count": len(list), "check_runs": list})
 	// POST and PATCH /repos/{owner}/{repo}/check-runs[/{id}] (installation token)
 	case len(parts) >= 4 && parts[0] == "repos" && parts[3] == "check-runs":
 		f.reports++
