@@ -39,7 +39,7 @@ The phase is built in two parts:
 
   A run is never blocked, failed or delayed by reporting; a fake provider that hangs or answers `500` proves it.
 - [x] **Store.** A migration in both dialects adds `run_checks` (run id, step id or null, integration, external id, check id, last state, last error, updated). Tests pass on SQLite and Postgres.
-- [x] **Restart.** After a restart, every check not yet `completed` on the provider is sent its current state once; a check created just before a crash is found again by `external_id`, not duplicated.
+- [ ] **Restart.** After a restart, every check not yet `completed` on the provider is sent its current state once (built); a check created just before a crash is found again by `external_id`, not duplicated (open: nothing looks a check up by `external_id` yet, so a crash between the provider accepting a create and the daemon recording the id creates a second check).
 - [x] **Surfacing.** The run's page and `icaro runs get` show each check, its last state and its last error; `icaro doctor` warns when an integration's reports have failed for longer than an hour. Mirror the new fields in `internal/apiclient` so `TestWireMatchesDomain` passes.
 - [x] **Docs.** `docs/integrations.md` and `docs/workflows.md` describe the `checks` block and the two manifests' reporting, with a ```` ```yaml workflow ```` example that `hack/docscheck` validates.
 
@@ -60,11 +60,13 @@ The phase is built in two parts:
 
 ## Acceptance criteria
 
-- [ ] A workflow triggered by `pull_request.opened` with a `checks` block shows `queued`, then `in_progress`, then `failure` on the pull request when its second step fails, with the step table in the summary; the same against a GitLab merge request shows `pending`, `running`, `failed`.
-- [ ] A run cancelled from the UI, a run that times out, and a run parked on an approval each show their state on the provider.
-- [ ] The daemon is killed while a run is in progress; after restart the check reaches its final state, and the provider holds one check, not two.
-- [ ] A lint step's annotations appear on the pull request's changed lines; 120 annotations arrive in three requests.
-- [ ] Pressing **Re-run** on GitHub starts a new run on the same workflow version and trigger payload, and a forged `check_run.rerequested` (another App, another SHA, an unknown run) starts nothing.
-- [ ] With only a PAT, the same workflow sets a commit status instead, and the run succeeds.
-- [ ] A provider that answers `500` for every report leaves the run's own result and duration unchanged, and doctor warns.
-- [ ] 95% statement coverage holds for `internal/checks` and the changed packages; mutation testing passes on the diff ([ADR 0059](../adr/0059-mutation-testing.md)).
+The criteria run as `hack/e2e/checks_accept_test.go`, against the built binary and Docker, with the `github` and `gitlab` integrations' `base_url` pointed at a fake forge (`hack/e2e/forge_test.go`). The forge speaks the REST endpoints the reporters call, with their authentication: it checks the App's RS256 JWT, mints installation tokens and accepts only those on check runs, takes a personal token for commit statuses and a `PRIVATE-TOKEN` on GitLab, and answers GitLab's `400` to a repeated transition. Webhooks are signed with the configured secret and posted to `/hooks/<integration>`. A run against live GitHub and GitLab is not part of CI. Two criteria hold only as far as an emulator can show them: annotations are checked as sent (paths, lines, levels, three requests), not as GitHub draws them on the diff, and the doctor's one-hour threshold is reached by backdating the failure in the database.
+
+- [x] A workflow triggered by `pull_request.opened` with a `checks` block shows `queued`, then `in_progress`, then `failure` on the pull request when its second step fails, with the step table in the summary; the same against a GitLab merge request shows `pending`, `running`, `failed`.
+- [x] A run cancelled from the UI, a run that times out, and a run parked on an approval each show their state on the provider.
+- [x] The daemon is killed while a run is in progress; after restart the check reaches its final state, and the provider holds one check, not two.
+- [x] A lint step's annotations appear on the pull request's changed lines; 120 annotations arrive in three requests.
+- [x] Pressing **Re-run** on GitHub starts a new run on the same workflow version and trigger payload, and a forged `check_run.rerequested` (another App, another SHA, an unknown run) starts nothing.
+- [x] With only a PAT, the same workflow sets a commit status instead, and the run succeeds.
+- [x] A provider that answers `500` for every report leaves the run's own result and duration unchanged, and doctor warns.
+- [x] 95% statement coverage holds for `internal/checks` and the changed packages; mutation testing passes on the diff ([ADR 0059](../adr/0059-mutation-testing.md)).
