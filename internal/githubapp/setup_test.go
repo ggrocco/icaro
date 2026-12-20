@@ -72,7 +72,7 @@ func newSetupGitHub(t *testing.T) *setupGitHub {
 				_, _ = io.WriteString(w, g.appBody)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"id":%d,"slug":"icaro-x","html_url":"https://github.com/apps/icaro-x","owner":{"login":"acme"}}`, g.appID)
+			_, _ = fmt.Fprintf(w, `{"id":%d,"slug":"icaro-x","html_url":"https://github.com/apps/icaro-x","owner":{"login":"acme"},"permissions":{"metadata":"read","issues":"write","contents":"read"},"events":["push","issues"]}`, g.appID)
 		case r.Method == http.MethodGet && r.URL.Path == "/app/hook/config":
 			if g.hookURL == "" {
 				w.WriteHeader(http.StatusNotFound)
@@ -548,6 +548,15 @@ func TestDoctorChecks(t *testing.T) {
 	check(doctor.Error, "github.app_id is 776, but the key belongs to App 777")
 	f.sec.vals["github.app_id"] = "777"
 	check(doctor.OK, "App icaro-x (id 777) accepts the key; no daemon.public_url")
+	// An App made before the manifest grew lacks what the new actions
+	// and events need (ADR 0062); admin counts as write.
+	f.g.appBody = `{"id":777,"slug":"icaro-x","permissions":{"metadata":"read","issues":"read"},"events":[]}`
+	check(doctor.Warning, "it lacks the permissions issues: write and it does not subscribe to the events push; add them in the App's settings")
+	f.g.appBody = `{"id":777,"slug":"icaro-x","permissions":{"issues":"admin"},"events":["push"]}`
+	check(doctor.Warning, "but it lacks the permissions metadata: read; add them")
+	f.g.appBody = `{"id":777,"slug":"icaro-x","permissions":{"metadata":"read","issues":"admin"},"events":["push"]}`
+	check(doctor.OK, "accepts the key")
+	f.g.appBody = ""
 
 	f.setup.o.PublicURL = "https://icaro.example.com/"
 	check(doctor.Warning, "read its webhook: HTTP 404")

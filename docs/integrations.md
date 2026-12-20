@@ -12,8 +12,8 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 
 | Integration | Events | Actions |
 |---|---|---|
-| `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `push`, `check_suite.completed`, `check_suite.rerequested`, `check_run.rerequested`, `check_run.requested_action`, `issue_comment.created`, `installation.created/deleted/suspend/unsuspend`, `installation_repositories.added/removed` | `create-issue-comment`, `create-issue`, `create-commit-status`, `create-check-run`, `update-check-run` |
-| `gitlab` | `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.merge_request`, `pipeline.updated` | `create-mr-note`, `create-commit-status` |
+| `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `pull_request_review.submitted`, `push`, `check_suite.completed`, `check_suite.rerequested`, `check_run.rerequested`, `check_run.requested_action`, `issues.opened/labeled/unlabeled/closed`, `issue_comment.created`, `installation.created/deleted/suspend/unsuspend`, `installation_repositories.added/removed` | `create-issue-comment`, `create-issue`, `get-issue`, `list-issue-comments`, `add-issue-labels`, `remove-issue-label`, `create-label`, `create-pull-request`, `list-pull-request-review-comments`, `create-commit-status`, `create-check-run`, `update-check-run` |
+| `gitlab` | `issue.opened/updated/closed`, `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.issue`, `note.merge_request`, `pipeline.updated` | `create-issue-note`, `update-issue-labels`, `create-label`, `create-merge-request`, `get-project-member`, `create-mr-note`, `create-commit-status` |
 | `slack` | `app_mention`, `message` | `post-message`, `post-reply`, `update-message` |
 | `jira` | `issue.created`, `issue.updated` | `create-issue`, `add-comment`, `transition` |
 | `linear` | `issue.created`, `issue.updated`, `comment.created` | `create-issue`, `create-comment` |
@@ -26,17 +26,19 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 ```text
 $ icaro integration show github
 github (pack builtin, github.yaml)
-GitHub repositories, pull requests, issues, commit statuses and check runs.
+GitHub repositories, pull requests, issues, labels, reviews, commit statuses and check runs.
 hosts:  api.github.com
-auth:   app: github-app (credentials github.app_id, github.app_private_key; permissions checks:write, issues:write, statuses:write), token: bearer (credential github.token)
+auth:   app: github-app (credentials github.app_id, github.app_private_key; permissions checks:write, issues:write, pull_requests:write, statuses:write), token: bearer (credential github.token)
 verify: hmac-sha256
-event  pull_request.opened: trigger.{action, author, base_ref, draft, head_ref, head_sha, installation_id, merged, pr_number, repo, sender, title, url}
+event  pull_request.opened: trigger.{action, author, base_ref, base_repo, draft, head_ref, head_repo, head_sha, installation_id, merged, pr_number, repo, sender, sender_type, title, url}
 ...
 action github.create-issue-comment(body:string!, number:number!, repo:string!) -> id, url
 ...
 checks github.check-runs (default, fallback statuses, annotations up to 1000, rerun): target{repo:string!, sha:string!}
 checks github.statuses: target{repo:string!, sha:string!}
 ```
+
+Issue events carry the issue's labels as names: on GitHub `trigger.label` is the label an `issues.labeled` or `issues.unlabeled` event added or removed, and on GitLab `issue.updated` gives `trigger.labels_added` and `trigger.labels_removed`. Every GitHub event has `trigger.sender_type`, `Bot` when the change came from an App (Ícaro's own included), so a trigger that a person must start filters on `trigger.sender_type != 'Bot'`. Only people with triage access (GitHub) or the Planner or Reporter role (GitLab) can change labels; anyone can comment, so a comment command checks `trigger.author_association` on GitHub, or calls `gitlab.get-project-member` first. [The software factory](factory.md) builds on these.
 
 The built-in manifests were checked against example payloads written from each provider's documentation. Checking them against the live APIs (spike S8) is still open.
 
@@ -105,7 +107,7 @@ icaro credential add github app_private_key --file ./my-app.private-key.pem
 
 `icaro integration status github` shows which auth the actions use (App, token or none), the App, its install link, the last token error and the installations the daemon recorded; `icaro doctor` reports a half-configured App, a key GitHub refuses, a webhook URL that differs from `daemon.public_url`, and suspended installations.
 
-The daemon checks that `app_id` is a number and that the key is an RSA private key (the PEM GitHub downloads), and binds both to `api.github.com`, or to your GitHub Enterprise host when `integrations.github.base_url` is set. The key never leaves the daemon: for each action it signs a short-lived JWT and mints an installation token for **one repository** with only the permissions that action declares (`create-issue-comment` and `create-issue` get `issues: write`, `create-commit-status` gets `statuses: write`, `create-check-run` and `update-check-run` get `checks: write`). Tokens are cached in memory until five minutes before they expire; a `401` re-mints once. A run started by an App delivery uses the delivery's `trigger.installation_id`; a manual run looks the installation up once per hour.
+The daemon checks that `app_id` is a number and that the key is an RSA private key (the PEM GitHub downloads), and binds both to `api.github.com`, or to your GitHub Enterprise host when `integrations.github.base_url` is set. The key never leaves the daemon: for each action it signs a short-lived JWT and mints an installation token for **one repository** with only the permissions that action declares (`create-issue-comment`, `create-issue` and the label actions get `issues: write`, `get-issue` and `list-issue-comments` get `issues: read`, `create-pull-request` gets `pull_requests: write`, `create-commit-status` gets `statuses: write`, `create-check-run` and `update-check-run` get `checks: write`). Tokens are cached in memory until five minutes before they expire; a `401` re-mints once. A run started by an App delivery uses the delivery's `trigger.installation_id`; a manual run looks the installation up once per hour.
 
 Every `github` action lists its auth as `[app, token]`: it uses the App when `github.app_id` is set, and otherwise falls back to `github.token`, so a personal token keeps working unchanged. `installation.*` and `installation_repositories.*` deliveries keep the daemon's record of where the App is installed current.
 

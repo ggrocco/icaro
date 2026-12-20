@@ -21,11 +21,11 @@ func TestAppTargetFromTheBundledManifest(t *testing.T) {
 	if got.APIBase != "https://api.github.com" || got.Host != "api.github.com" || got.WebBase != "https://github.com" || got.Client == nil {
 		t.Fatalf("%+v", got)
 	}
-	want := map[string]string{"checks": "write", "contents": "read", "issues": "write", "metadata": "read", "pull_requests": "read", "statuses": "write"}
+	want := map[string]string{"checks": "write", "contents": "read", "issues": "write", "metadata": "read", "pull_requests": "write", "statuses": "write"}
 	if !reflect.DeepEqual(got.Permissions, want) {
 		t.Fatalf("permissions %v", got.Permissions)
 	}
-	if strings.Join(got.Events, ",") != "check_run,check_suite,issue_comment,pull_request,push" {
+	if strings.Join(got.Events, ",") != "check_run,check_suite,issue_comment,issues,pull_request,pull_request_review,push" {
 		t.Fatalf("events %v", got.Events)
 	}
 	if _, err := f.hub.AppTarget("gitlab"); err == nil || !strings.Contains(err.Error(), "no github-app auth") {
