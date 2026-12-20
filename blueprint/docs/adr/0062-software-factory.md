@@ -85,12 +85,12 @@ limits:
 ```yaml
 finally:
   - id: blocked
-    uses: github/add-issue-labels
-    when: "${{ run.status != 'succeeded' }}"
+    uses: github.add-issue-labels
+    when: run.status != 'succeeded'
     input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:blocked] }
 ```
 
-- `finally` is a list of steps that run once every step of the main graph is in a final state, whatever the outcome. `run.status` reads the main graph's outcome (`succeeded`, `failed` or `cancelled`), and `steps.*` reads its steps. A reference to a step that did not run reads as empty, as in ADR 0061.
+- `finally` is a list of steps that run once every step of the main graph is in a final state, whatever the outcome. `run.status` reads the main graph's outcome (`succeeded`, `failed` or `cancelled`), and `steps.*` reads its steps. A step that did not run has a status (`skipped` or `cancelled`) but no outputs, so a `finally` step reads its outputs with `has()` or `coalesce()`.
 - A `finally` step is a `uses` or `image` step. It may `needs` other `finally` steps only. It cannot park (`approval`, `wait`, `await`, `call`, `bot`) and cannot be an `agent` step: cleanup must not wait on people or spend tokens.
 - **Cancel.** After a user cancel, the main graph's steps are stopped, then `finally` runs, bounded by `limits.finally_timeout` (default 5 minutes). A second cancel stops `finally` too.
 - **Outcome.** A `finally` step that fails makes a run whose main graph succeeded `failed`: a success nobody was told about is a failure. A run that already failed stays failed.
@@ -120,7 +120,7 @@ A step whose last attempt fails is not failed yet when it has `recover`. The eng
 - **What the retry knows.** The next attempt reads `run.recovery_note` (empty on the first attempt) and `run.recoveries`. An agent step also gets the note as untrusted input named `recovery`, so it can act on "the build failed because X; I changed Y".
 - **Bounds.** At most `max` recoveries per step run, each within the step's `timeout`. A recovered attempt can still fail and be recovered again until `max` is spent. A cancelled run, a daemon shutdown and a pause are never recovered. The recovery's tokens count on the step in `icaro usage`.
 - **Where it is allowed.** On `image`, `uses` and `agent` steps of the main graph. Not on pause steps (`approval`, `wait`, `await`, `call`, `bot`), whose failures are decisions or timeouts, and not on `finally` steps. `recover.profile` must be in `workflows.agent_profiles`, as for agent steps.
-- **Restart.** The step run records each recovery (attempt, decision, note, log path) before acting on it. A recovery in flight when the daemon stops is run again from the start after the restart, and counts once.
+- **Restart.** The step run records each recovery (attempt, decision, note, the attempt number its log is kept under) before acting on it. A recovery in flight when the daemon stops is run again from the start after the restart, and counts once.
 - **Visibility.** The run page, `get_run` and `icaro runs get` show each recovery with its decision, note and log. A step that passed after a recovery shows that it was recovered.
 
 `retry` repeats a step blindly; `recover` asks first, and can change something before trying again. `finally` (§4) still runs after the main graph, whatever the recoveries decided.
@@ -129,12 +129,13 @@ A step whose last attempt fails is not failed yet when it has `recover`. The eng
 
 ```yaml
 - id: plan
-  profile: claude
-  prompt: |
-    Write an implementation plan for the issue below. Do not change any files.
-  untrusted:
-    issue: "${{ trigger.title }}\n\n${{ trigger.body }}"
-    comments: "${{ steps.comments.outputs.comments }}"
+  agent:
+    profile: claude
+    prompt: |
+      Write an implementation plan for the issue below. Do not change any files.
+    untrusted:
+      issue: "${{ trigger.title }}\n\n${{ trigger.body }}"
+      comments: "${{ steps.comments.outputs.bodies }}"
 ```
 
 - `untrusted` maps a name to a template with the same roots as `prompt`. The engine renders each value, cuts it to 64 KiB with a note, wraps it with `origin.Wrap` (source `<workflow>/<step>/<name>`), and adds the wrapped values after the prompt, in key order, under a fixed heading that says they are data.
@@ -147,7 +148,7 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
 
 ```yaml
 - id: implement
-  profile: claude
+  agent: { profile: claude, prompt: "…" }
   repository: { ref: "${{ trigger.repo }}" }
   github:
     repositories: ["${{ trigger.repo }}"]
@@ -182,10 +183,10 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
 | Workflow | Trigger | Does |
 |---|---|---|
 | `factory-setup` | manual, input `repo` | Creates the `icaro:*` labels with `create-label` |
-| `factory-plan` | `issues.labeled` with `icaro:triage`, from a person | Swaps `icaro:triage` for `icaro:in-progress`, fetches the issue and its comments, runs a read-only agent step over the checkout with them in `untrusted`, posts the plan as a comment, and sets `icaro:plan-review` |
+| `factory-plan` | `issues.labeled` with `icaro:triage`, from a person; or a `call` from `factory-command` | Swaps `icaro:triage` for `icaro:in-progress`, fetches the issue and its comments, runs a read-only agent step over the checkout with them in `untrusted`, posts the plan as a comment, and sets `icaro:plan-review` |
 | `factory-implement` | `issues.labeled` with `icaro:ready`, from a person | Sets `icaro:in-progress`, runs an agent step with the issue, the plan comment and `push: [icaro/issue-<n>]`, opens a pull request whose body says `Closes #<n>`, and sets `icaro:review` |
 | `factory-review` | `pull_request_review.submitted` with `changes_requested`, on a head branch `icaro/issue-*` from the same repository | Runs an agent step with the review and its comments in `untrusted`, pushes to the same branch, and comments with a summary |
-| `factory-command` | `issue_comment.created` starting with `/icaro `, from an `OWNER`, `MEMBER` or `COLLABORATOR` | `/icaro plan` and `/icaro retry` set the label that starts the stage again |
+| `factory-command` | `issue_comment.created` that is `/icaro plan` or `/icaro retry`, from an `OWNER`, `MEMBER` or `COLLABORATOR` | Removes `icaro:blocked` and calls the stage's workflow with a `call` step. A label the App set would come from a `Bot`, which the stages' triggers ignore, so the command starts the stage itself. `/icaro retry` plans again until the implement stage exists |
 
 Each workflow has a `finally` step that sets `icaro:blocked` and comments with a link to the run when it does not succeed. The link needs `daemon.public_url`; without one, the comment names the run id.
 
@@ -213,7 +214,7 @@ Webhooks need the daemon to be reachable. On a laptop without `daemon.public_url
 - An issue moves from triage to a reviewed pull request through labels that people set in their tracker, with Ícaro's agents doing the work in hardened containers. No one has to open Ícaro unless a run fails.
 - Implementing needs Phase 18 Part C, so spike S13 now gates the factory too. Planning and triage work without it, on GitHub and GitLab.
 - The workflow schema gains `concurrency_key`, `limits.runs_per_key`, `finally`, a step's `recover` and the agent step's `untrusted`. The `github` step field gains `push`. The manifests gain events and actions. Both schemas, their published copies, the drift tests and the `FuzzParse` targets change together.
-- The store gains `runs.concurrency_key` in both dialects; step runs record whether a step is in `finally`, and their recoveries.
+- The store gains `runs.concurrency_key` in both dialects, and step runs record their recoveries. Whether a step is in `finally` comes from the run's workflow version.
 - The relay's `git-receive-pack` parser is security-boundary code ([03-security](../03-security.md)) and is reviewed as such.
 - Prompt injection through issue text is reduced, not removed. The egress allowlist, the step's GitHub permissions, the push limit and the human gates are the boundaries that hold if the model follows injected text.
 - Implementation is [Phase 27](../phases/27-software-factory.md).

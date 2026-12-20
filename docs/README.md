@@ -16,6 +16,7 @@ These pages describe how to use what is built. The design (architecture, decisio
 - [Computers](computers.md): the browser desktops bots and sessions drive, their settings, isolation, image and doctor checks
 - [Workflows](workflows.md): the v1 format, steps, outputs, expressions, secrets, runs, concurrency, cron
 - [Integrations](integrations.md): built-in integrations, credentials, webhooks and deliveries, actions, packs
+- [Software factory](factory.md): issues and labels drive planning workflows, with people at every gate
 - [Previews](previews.md): per-worktree preview URLs and the compose lint
 - [Shared memory](memory.md): what agents remember and how they reach it
 - [Agents and MCP](agents.md): a hands-on MCP and skills tutorial, client setup, workflow authoring, and troubleshooting

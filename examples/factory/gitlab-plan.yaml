@@ -1,0 +1,75 @@
+# The software factory's planning stage on GitLab (docs/factory.md,
+# ADR 0062). Same labels as on GitHub; only members with the Planner or
+# Reporter role or more can add them. GitLab steps get no push access yet,
+# so a GitLab factory triages and plans only.
+version: 1
+name: gitlab-plan
+concurrency: forbid
+concurrency_key: ${{ trigger.project }}#${{ trigger.issue_iid }}
+limits:
+  runs_per_key: 5
+triggers:
+  - integration: gitlab
+    event: issue.updated
+    filter: contains(trigger.labels_added, 'icaro:triage')
+steps:
+  - id: start
+    uses: gitlab.update-issue-labels
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      add: [icaro:in-progress]
+      remove: [icaro:triage]
+  - id: plan
+    needs: [start]
+    repository: { ref: "https://gitlab.com/${{ trigger.project }}.git" }
+    agent:
+      prompt: |
+        You are planning the work for one issue of the repository checked
+        out in /workspace. Read the code you need, then answer with an
+        implementation plan in Markdown: the files to change, the approach,
+        the tests to add and the open questions for a person to settle.
+        Do not change any files. Answer with the plan only.
+      params:
+        max_turns: 40
+      untrusted:
+        issue: "${{ trigger.title }}\n\n${{ trigger.description }}"
+    timeout: 30m
+  - id: post
+    needs: [plan]
+    uses: gitlab.create-issue-note
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      body: |
+        ## Plan
+
+        ${{ steps.plan.outputs.result }}
+
+        ---
+        Written by Ícaro run `${{ run.id }}`. Add `icaro:ready` to approve it.
+  - id: done
+    needs: [post]
+    uses: gitlab.update-issue-labels
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      add: [icaro:plan-review]
+      remove: [icaro:in-progress]
+finally:
+  - id: blocked
+    when: run.status != 'succeeded'
+    uses: gitlab.update-issue-labels
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      add: [icaro:blocked]
+      remove: [icaro:in-progress]
+  - id: report
+    needs: [blocked]
+    when: run.status != 'succeeded'
+    uses: gitlab.create-issue-note
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      body: "Ícaro run `${{ run.id }}` ${{ run.status }} while planning; see `icaro runs get ${{ run.id }}`."

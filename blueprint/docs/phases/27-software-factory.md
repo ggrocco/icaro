@@ -21,23 +21,23 @@ The phase is built in four parts, each with its own exit:
 
 ### Part A — events, actions and expressions
 
-- [ ] **Expressions.** `pluck(list, field)` and `without(a, b)` in `internal/expr`, allow-listed and pure, with errors for a non-list argument. The `FuzzParse` target of `internal/expr` covers them. [ADR 0009](../adr/0009-expression-language.md) gets a note that names them.
-- [ ] **GitHub events.** In `github.yaml`:
+- [x] **Expressions.** `pluck(list, field)` and `without(a, b)` in `internal/expr`, allow-listed and pure, with errors for a non-list argument. The `FuzzParse` target of `internal/expr` covers them. [ADR 0009](../adr/0009-expression-language.md) gets a note that names them.
+- [x] **GitHub events.** In `github.yaml`:
   - `issues.opened`, `issues.labeled`, `issues.unlabeled`, `issues.closed`;
   - `pull_request_review.submitted`;
   - `sender_type` in every event payload, `author_association` in `issue_comment.created`, `head_repo` and `base_repo` in `pull_request.*`.
 
   The fields are those of ADR 0062 §2. Payload fixtures for each event, including App deliveries and a labeled event with several labels.
-- [ ] **GitHub actions.** `add-issue-labels`, `remove-issue-label`, `create-label`, `create-pull-request`, `get-issue`, `list-issue-comments` and `list-pull-request-review-comments`, each with `auth: [app, token]`, its least `app.permissions` and its `expect_status` (`404` succeeds for `remove-issue-label`, `422` for `create-label`). Request fixtures for each.
-- [ ] **GitLab events.** In `gitlab.yaml`: `issue.opened`, `issue.updated` (with `labels`, `previous_labels`, `labels_added`, `labels_removed`) and `note.issue`. Fixtures include an update that adds one label and removes another, and an update that changes no label.
-- [ ] **GitLab actions.** `update-issue-labels`, `create-issue-note`, `create-label`, `create-merge-request` and `get-project-member`, with request fixtures.
-- [ ] **App permissions.** The App Manifest flow of Phase 18 Part B picks up the new actions' permissions and the `issues` and `pull_request_review` events, so a new App gets them; `icaro doctor` warns when an existing App lacks `issues: write`.
-- [ ] **Docs.** `docs/integrations.md` lists the new events and actions. Spike S8's note covers them: fixtures are documented payloads, not live captures.
+- [x] **GitHub actions.** `add-issue-labels`, `remove-issue-label`, `create-label`, `create-pull-request`, `get-issue`, `list-issue-comments` and `list-pull-request-review-comments`, each with `auth: [app, token]`, its least `app.permissions` and its `expect_status` (`404` succeeds for `remove-issue-label`, `422` for `create-label`). Request fixtures for each.
+- [x] **GitLab events.** In `gitlab.yaml`: `issue.opened`, `issue.updated` (with `labels`, `previous_labels`, `labels_added`, `labels_removed`) and `note.issue`. Fixtures include an update that adds one label and removes another, and an update that changes no label.
+- [x] **GitLab actions.** `update-issue-labels`, `create-issue-note`, `create-label`, `create-merge-request` and `get-project-member`, with request fixtures.
+- [x] **App permissions.** The App Manifest flow of Phase 18 Part B picks up the new actions' permissions and the `issues` and `pull_request_review` events, so a new App gets them; `icaro doctor` warns when an existing App lacks `issues: write`.
+- [x] **Docs.** `docs/integrations.md` lists the new events and actions. Spike S8's note covers them: fixtures are documented payloads, not live captures.
 
 ### Part B — engine
 
-- [ ] **Contract.** `concurrency_key`, `limits.runs_per_key`, `limits.finally_timeout` and `finally` on the workflow, `recover` on steps, and `untrusted` on agent steps, in the spec types in `internal/workflow`. Regenerate `schema/workflow.schema.json` with `go generate ./...`, and update the [blueprint contract](../schemas/workflow.schema.json) so the drift test passes.
-- [ ] **Validation,** with JSON Pointers and nearest-match hints:
+- [x] **Contract.** `concurrency_key`, `limits.runs_per_key`, `limits.finally_timeout` and `finally` on the workflow, `recover` on steps, and `untrusted` on agent steps, in the spec types in `internal/workflow`. Regenerate `schema/workflow.schema.json` with `go generate ./...`, and update the [blueprint contract](../schemas/workflow.schema.json) so the drift test passes.
+- [x] **Validation,** with JSON Pointers and nearest-match hints:
   - `concurrency_key` reads only `trigger`, `env` and `workflow`, never `secrets`;
   - `limits.runs_per_key` is a positive integer; `limits.finally_timeout` is a duration of at most 1 hour;
   - `finally` steps are `uses` or `image` steps, `needs` only other `finally` steps, and ids are unique across both lists;
@@ -45,18 +45,18 @@ The phase is built in four parts, each with its own exit:
   - `recover` is only on `image`, `uses` and `agent` steps of the main graph; its `profile` is in `workflows.agent_profiles` with a nearest-match hint; `max` is 1 to 3; its `prompt` reads the same roots as an agent prompt, never `secrets`;
   - `untrusted` is only on agent steps, its names are identifiers, and its templates follow the rules for `prompt`;
   - the `trigger.*` warning of ADR 0037 is not raised for references inside `untrusted`, and its hint names `untrusted`.
-- [ ] **Store.** A migration in both dialects adds `runs.concurrency_key`, with an index on workflow, key and status, and a `finally` flag on step runs. Tests pass on SQLite and Postgres.
-- [ ] **Enqueue.** The service renders `concurrency_key` at enqueue. The policy check, the `runs_per_key` count over the last 24 hours and the insert are one transaction. A skip records its reason on the run request and on the delivery. An empty key keeps the workflow-wide policy.
-- [ ] **`finally`.** In `internal/workflow/engine`:
+- [x] **Store.** A migration in both dialects adds `runs.concurrency_key`, with an index on workflow, key and creation time. Whether a step is in `finally` comes from the run's workflow version. Tests pass on SQLite and Postgres.
+- [x] **Enqueue.** The service renders `concurrency_key` at enqueue. The policy check, the `runs_per_key` count over the last 24 hours and the insert are one transaction. A skip records its reason on the run request and on the delivery. An empty key keeps the workflow-wide policy.
+- [x] **`finally`.** In `internal/workflow/engine`:
   - `finally` starts once every main step is in a final state, with `run.status` set from the main graph;
   - after a user cancel it runs within `limits.finally_timeout`, and a second cancel stops it;
   - a failed `finally` step settles the run as ADR 0062 settles;
   - re-attach after a daemon restart, during the main graph and during `finally`, works as for other steps;
   - the commit-checks reporter ([ADR 0061](../adr/0061-commit-checks.md)) sends the run's final state after `finally`.
-- [ ] **Recovery.** When the last attempt of a step with `recover` fails (not on cancel, shutdown or pause), the engine records a recovery on the step run, runs one agent turn in the run's workspace with the built-in instructions, the workflow's prompt and the failure as untrusted input, and reads `decision` and `note` from `/icaro/output.json`. `retry` gives one more attempt with `run.recovery_note` and `run.recoveries` set (and the note as untrusted input on an agent step); anything else fails the step with the reason. At most `max` recoveries per step run; a recovery interrupted by a restart runs again and counts once. A migration in both dialects records recoveries.
-- [ ] **`untrusted`.** The engine renders each value, cuts it to 64 KiB with a note, wraps it with `origin.Wrap`, and appends the wrapped values to `/icaro/prompt.md` in key order under the fixed heading. The step's log shows the names and sizes, not the text.
-- [ ] **Clients.** `get_run`, `icaro runs get` and the web UI's run page show the concurrency key, a skip's reason, each recovery's decision, note and log, and the `finally` steps after the main graph. The run graph draws `finally` apart. The form editor offers the new fields. `icaro runs` gains `--key` to filter by concurrency key. `go run ./hack/gendocs` regenerates `docs/cli.md`.
-- [ ] **Docs.** `docs/workflows.md`: sections on per-key concurrency, `finally` steps, recovery and untrusted input, each with an example in a ```` ```yaml workflow ```` block. [Architecture §6](../01-architecture.md#6-workflow-engine) and ADR 0013 get notes that point to ADR 0062.
+- [x] **Recovery.** When the last attempt of a step with `recover` fails (not on cancel, shutdown or pause), the engine records a recovery on the step run, runs one agent turn in the run's workspace with the built-in instructions, the workflow's prompt and the failure as untrusted input, and reads `decision` and `note` from `/icaro/output.json`. `retry` gives one more attempt with `run.recovery_note` and `run.recoveries` set (and the note as untrusted input on an agent step); anything else fails the step with the reason. At most `max` recoveries per step run; a recovery interrupted by a restart runs again and counts once. A migration in both dialects records recoveries.
+- [x] **`untrusted`.** The engine renders each value, cuts it to 64 KiB with a note, wraps it with `origin.Wrap`, and appends the wrapped values to `/icaro/prompt.md` in key order under the fixed heading. The step's log shows the names and sizes, not the text.
+- [x] **Clients.** `get_run`, `icaro runs get` and the web UI's run page show the concurrency key, a skip's reason, each recovery's decision, note and log, and the `finally` steps after the main graph. The run graph draws `finally` apart. The form editor offers the key, `limits.runs_per_key`, `recover` and `untrusted`; `finally` steps are edited in YAML. `icaro runs` gains `--key` to filter by concurrency key. `go run ./hack/gendocs` regenerates `docs/cli.md`.
+- [x] **Docs.** `docs/workflows.md`: sections on per-key concurrency, `finally` steps, recovery and untrusted input, each with an example in a ```` ```yaml workflow ```` block. [Architecture §6](../01-architecture.md#6-workflow-engine) and ADR 0013 get notes that point to ADR 0062.
 
 ### Part C — pushing from agent steps
 
@@ -75,16 +75,16 @@ The phase is built in four parts, each with its own exit:
 
 ### Part D — the factory
 
-- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0062 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them.
-- [ ] **GitLab.** `examples/factory/gitlab-plan.yaml` runs the planning stage on GitLab with `issue.updated` and `labels_added`; `factory-command`'s GitLab variant checks the author with `get-project-member`.
-- [ ] **Docs.** `docs/factory.md`:
+- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0062 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them. *Done for `factory-setup`, `factory-plan` and `factory-command`; `hack/docscheck` resolves their `call` steps against the other examples. `factory-command` calls the stage's workflow instead of setting its label, which the stage would ignore as a `Bot` change. `factory-implement` and `factory-review` wait on Part C.*
+- [ ] **GitLab.** `examples/factory/gitlab-plan.yaml` runs the planning stage on GitLab with `issue.updated` and `labels_added`; `factory-command`'s GitLab variant checks the author with `get-project-member`. *`gitlab-plan` is done. The command variant waits on a `gitlab.get-issue` action: `note.issue` carries no title or description to pass to `gitlab-plan`.*
+- [x] **Docs.** `docs/factory.md`:
   - the label convention and its diagram;
   - setup: the GitHub App, its permissions and events, `daemon.public_url` or a tunnel, `factory-setup`, the agent profile's egress allowlist;
   - a ruleset that protects the default and release branches;
   - what untrusted input means for an issue's text, and what the human gates protect;
   - the `await`-based variant, with one long run per issue, in a ```` ```yaml workflow ```` block;
   - GitLab: what works (planning) and what waits (pushing).
-- [ ] **README.** The README mentions the factory and links `docs/factory.md`.
+- [x] **README.** The README mentions the factory and links `docs/factory.md`.
 - [ ] **E2E.** A test in `hack/e2e` with a fake GitHub (webhooks in, REST and git smart HTTP out, through the real relay) and a fake agent CLI drives an issue from `icaro:triage` to an open pull request.
 
 ## Acceptance criteria

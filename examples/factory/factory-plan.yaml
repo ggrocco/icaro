@@ -1,0 +1,95 @@
+# The software factory's planning stage (docs/factory.md, ADR 0062).
+#
+# A person adds icaro:triage to an issue. The run swaps it for
+# icaro:in-progress, reads the issue and its comments, asks an agent for a
+# plan over a checkout of the repository, posts the plan as a comment and
+# sets icaro:plan-review. A person reads the plan and adds icaro:ready to
+# approve it. factory-command calls this workflow for "/icaro plan".
+#
+# The issue's text and comments reach the agent as untrusted input, never
+# as part of the prompt. The factory's own label changes come from the App
+# (sender_type Bot), so they never start this workflow again.
+version: 1
+name: factory-plan
+concurrency: forbid
+concurrency_key: ${{ trigger.repo }}#${{ trigger.issue_number }}
+limits:
+  runs_per_key: 5
+triggers:
+  - integration: github
+    event: issues.labeled
+    filter: trigger.label == 'icaro:triage' && trigger.sender_type != 'Bot'
+  - type: call
+steps:
+  - id: start
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:triage" }
+  - id: working
+    needs: [start]
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:in-progress] }
+  - id: issue
+    uses: github.get-issue
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
+  - id: comments
+    uses: github.list-issue-comments
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
+  - id: plan
+    needs: [working, issue, comments]
+    repository: { ref: "https://github.com/${{ trigger.repo }}.git" }
+    agent:
+      prompt: |
+        You are planning the work for one issue of the repository checked
+        out in /workspace. Read the code you need, then answer with an
+        implementation plan in Markdown: the files to change, the approach,
+        the tests to add and the open questions for a person to settle.
+        Do not change any files. Answer with the plan only.
+      params:
+        max_turns: 40
+      untrusted:
+        issue: "${{ steps.issue.outputs.title }}\n\n${{ steps.issue.outputs.body }}"
+        comments: "${{ steps.comments.outputs.bodies }}"
+    recover:
+      prompt: |
+        Planning failed. Retry it if the failure looks transient, such as a
+        timeout or a usage limit; otherwise fail it.
+      max: 1
+    timeout: 30m
+  - id: post
+    needs: [plan]
+    uses: github.create-issue-comment
+    input:
+      repo: ${{ trigger.repo }}
+      number: ${{ trigger.issue_number }}
+      body: |
+        ## Plan
+
+        ${{ steps.plan.outputs.result }}
+
+        ---
+        Written by Ícaro run `${{ run.id }}`. Add `icaro:ready` to approve it, or comment `/icaro plan` to plan again.
+  - id: done
+    needs: [post]
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:plan-review] }
+  - id: idle
+    needs: [done]
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:in-progress" }
+finally:
+  - id: unlabel
+    when: run.status != 'succeeded'
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:in-progress" }
+  - id: blocked
+    when: run.status != 'succeeded'
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:blocked] }
+  - id: report
+    needs: [blocked]
+    when: run.status != 'succeeded'
+    uses: github.create-issue-comment
+    input:
+      repo: ${{ trigger.repo }}
+      number: ${{ trigger.issue_number }}
+      body: "Ícaro run `${{ run.id }}` ${{ run.status }} while planning; see `icaro runs get ${{ run.id }}`. Comment `/icaro retry` to plan again."
