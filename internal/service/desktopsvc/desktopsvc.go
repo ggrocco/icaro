@@ -194,12 +194,16 @@ func (v *View) Stream(ctx context.Context, in io.Reader, out io.Writer) error {
 	filtered := make(chan error, 1)
 	go func() {
 		err := FilterRFB(pw, in, c)
-		_ = pw.CloseWithError(err)
+		// Hand the error over before closing the relay's input: a relay
+		// that ends on that close then always finds it (buffered, so
+		// this never blocks).
 		filtered <- err
+		_ = pw.CloseWithError(err)
 	}()
 	err := v.stream(ctx, pr, out)
 	// The relay is gone: the filter's next write fails. Its read ends
-	// when the caller closes in.
+	// when the caller closes in, so the filter may still be running:
+	// its error is taken only if it is already there.
 	_ = pr.Close()
 	select {
 	case ferr := <-filtered:
