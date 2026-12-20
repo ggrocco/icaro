@@ -1928,3 +1928,47 @@ button.small {
 .chat-msg .handoff-card {
   margin-top: 8px;
 }
+
+/* ---------- Accounts (ADR 0062) ---------- */
+.login-card.wide {
+  max-width: 520px;
+}
+.login-card form + form,
+.login-card > .ghost {
+  margin-top: 12px;
+}
+.login-card > .ghost {
+  width: 100%;
+}
+.login-card fieldset {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 8px);
+  padding: 12px 14px;
+  margin: 12px 0;
+}
+code.secret {
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+}
+.recovery-codes ol {
+  columns: 2;
+  padding-left: 24px;
+  margin: 12px 0;
+}
+.recovery-codes li {
+  margin: 0 0 6px;
+  break-inside: avoid;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin-bottom: 16px;
+}
+.facts dd {
+  margin: 0;
+}
+td.actions {
+  white-space: nowrap;
+}

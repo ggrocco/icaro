@@ -4,7 +4,9 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"icaro/internal/accounts"
 	"icaro/internal/githubapp"
+	"icaro/internal/service/accountsvc"
 	"reflect"
 	"slices"
 	"sort"
@@ -84,6 +86,10 @@ func TestWireMatchesDomain(t *testing.T) {
 		{apiclient.DeliveryOutcome{}, integration.Outcome{}},
 		{apiclient.EventResult{}, integration.EventResult{}},
 		{apiclient.Host{}, hosts.Host{}},
+		{apiclient.User{}, accounts.User{}},
+		{apiclient.NewUser{}, accounts.NewUser{}},
+		{apiclient.UserUpdate{}, accounts.Update{}},
+		{apiclient.UserCreated{}, accountsvc.Created{}},
 		{apiclient.HostListing{}, hosts.Listing{}},
 		{apiclient.HostLogin{}, hosts.Login{}},
 		{apiclient.HostResult{}, hosts.HostResult{}},

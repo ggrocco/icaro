@@ -221,6 +221,21 @@ linters:
           deny:
             - pkg: icaro/
               desc: "foundation package: it imports no other icaro package; depend on it, not from it (ADR 0043)"
+        # WebAuthn verification (ADR 0062) parses untrusted authenticator
+        # data: a foundation package, standard library only. Its software
+        # authenticator for tests imports nothing else but it; the external
+        # tests use that authenticator.
+        webauthn:
+          files: ["**/internal/webauthn/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+        webauthntest:
+          files: ["**/internal/webauthn/webauthntest/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/webauthn
         egress-proxy:
           # A foundation package with one exception: it imports the address
           # guard it shares with the integration executor, internal/netguard,

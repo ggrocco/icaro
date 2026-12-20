@@ -10,6 +10,8 @@
 /internal/secrets/ @ggrocco
 /internal/crypto/ @ggrocco
 /internal/api/ @ggrocco
+/internal/accounts/ @ggrocco
+/internal/webauthn/ @ggrocco
 /internal/integration/ @ggrocco
 /internal/netguard/ @ggrocco
 /internal/update/ @ggrocco

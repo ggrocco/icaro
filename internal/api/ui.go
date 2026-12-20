@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
@@ -44,6 +45,15 @@ func (s *Server) RegisterUI(o UIOptions) {
 	}
 	m := s.mux
 	m.HandleFunc("POST /api/v1/ui/login", s.handleUILogin)
+	// How the browser signs in: before sign-in, the UI needs to know
+	// whether to offer passkeys (ADR 0062) or a token.
+	m.HandleFunc("GET /api/v1/auth/mode", func(w http.ResponseWriter, _ *http.Request) {
+		mode := "token"
+		if s.accounts != nil {
+			mode = "accounts"
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"mode": mode})
+	})
 	m.HandleFunc("POST /api/v1/ui/logout", s.handleUILogout)
 	m.Handle("GET /api/v1/ui/me", s.auth(service.ScopeRead, func(w http.ResponseWriter, r *http.Request) {
 		t := TokenFrom(r.Context())
@@ -63,6 +73,10 @@ func (s *Server) RegisterUI(o UIOptions) {
 				return
 			}
 			base = u
+		}
+		if s.accounts != nil {
+			s.handleAccountsLink(w, r, o.TrustLoopback)
+			return
 		}
 		if o.TrustLoopback {
 			writeJSON(w, http.StatusOK, map[string]any{"url": strings.TrimRight(base, "/") + "/ui/", "base_url": base, "trusted": true})
@@ -121,6 +135,12 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, service.ErrForbidden)
 		return
 	}
+	// Under auth.mode accounts a token opens no browser session
+	// (ADR 0062): people sign in as themselves.
+	if s.accounts != nil {
+		s.writeError(w, fmt.Errorf("%w: this daemon signs in user accounts; use a passkey, or a one-time code with your authenticator code", service.ErrForbidden))
+		return
+	}
 	var in struct {
 		Token string `json:"token"`
 	}
@@ -133,12 +153,7 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, err)
 		return
 	}
-	// Secure is set under TLS; the default UI listener is plain HTTP on
-	// loopback (ADR 0023), where a Secure cookie is not portable.
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // see above
-		Name: SessionCookie, Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil, MaxAge: int(service.UISessionTTL / time.Second),
-	})
+	setSessionCookie(w, r, cookie)
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -152,4 +167,29 @@ func (s *Server) handleUILogout(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: -1}) //nolint:gosec // expiring the cookie
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleAccountsLink answers `icaro ui` under auth.mode accounts
+// (ADR 0062). The link uses localhost, because a passkey cannot bind to an
+// IP address. With {"user": NAME} it carries a 2-minute login code that,
+// with the user's authenticator code, signs them in.
+func (s *Server) handleAccountsLink(w http.ResponseWriter, r *http.Request, trusted bool) {
+	var in struct {
+		User string `json:"user"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		s.writeError(w, err)
+		return
+	}
+	out := map[string]any{"url": s.accounts.LinkURL(""), "base_url": s.accounts.Base(), "accounts": true, "trusted": trusted}
+	if in.User != "" {
+		link, err := s.accounts.LoginLink(r.Context(), in.User)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		out["url"] = link
+		out["expires_in_seconds"] = int(service.UILoginCodeTTL / time.Second)
+	}
+	writeJSON(w, http.StatusOK, out)
 }

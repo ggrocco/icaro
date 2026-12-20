@@ -1529,14 +1529,18 @@ icaro token revoke NAME [flags]
 
 ## `icaro ui`
 
-Open the web UI with a one-time sign-in link (loopback only)
+Open the web UI. With auth.mode: token the link carries a one-time sign-in
+code. With auth.mode: accounts people sign in as themselves with a passkey;
+--user NAME adds a 2-minute login code that, with that user's authenticator
+code, signs them in when no passkey is at hand.
 
 ```text
 icaro ui [flags]
 ```
 
 ```text
-      --print   print the link instead of opening a browser
+      --print         print the link instead of opening a browser
+      --user string   under auth.mode accounts: a login code for this user (with their authenticator code)
 ```
 
 ## `icaro update`
@@ -1583,6 +1587,97 @@ icaro usage [flags]
       --json           print JSON
       --no-save        do not store snapshots in the database
       --since string   window start: a duration in days (7d) or a date (2025-03-01) (default "7d")
+```
+
+## `icaro user`
+
+Under auth.mode: accounts the web UI signs in named users, each with a scope
+(read, write or admin). A new user gets a single-use enrollment link, valid for
+24 hours, where they register a passkey and a TOTP authenticator app and receive
+recovery codes. They then sign in with the passkey, or with a one-time code (a
+recovery code, or `icaro ui --user NAME`) plus their authenticator code.
+Managing users needs admin scope; the local socket always has it.
+
+```text
+      --json   print JSON
+```
+
+Subcommands: `add` `disable` `enable` `list` `remove` `reset` `set`
+
+## `icaro user add`
+
+Create a user and print their single-use enrollment link
+
+```text
+icaro user add NAME [--scope read|write|admin] [--display-name NAME] [flags]
+```
+
+```text
+      --display-name string   the name shown for the user
+      --scope string          read, write or admin (default "read")
+```
+
+## `icaro user disable`
+
+Disable a user and end their sessions
+
+```text
+icaro user disable NAME
+```
+
+## `icaro user enable`
+
+Enable a disabled user (also clears a lockout)
+
+```text
+icaro user enable NAME
+```
+
+## `icaro user list`
+
+List users
+
+```text
+icaro user list
+```
+
+## `icaro user remove`
+
+Delete a user and everything of theirs
+
+```text
+icaro user remove NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro user reset`
+
+For a user who lost their devices: every passkey, the TOTP authenticator, the
+recovery codes and every session are removed, the account goes back to pending,
+and a new single-use enrollment link is printed.
+
+```text
+icaro user reset NAME [flags]
+```
+
+```text
+      --yes   do not ask for confirmation
+```
+
+## `icaro user set`
+
+Change a user's scope or display name (a new scope ends their sessions)
+
+```text
+icaro user set NAME [--scope read|write|admin] [--display-name NAME] [flags]
+```
+
+```text
+      --display-name string   the name shown for the user
+      --scope string          read, write or admin
 ```
 
 ## `icaro vault`
