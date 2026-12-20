@@ -32,6 +32,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 21 + 23 + ADR 0055 accepted + S17 ──> 24  (post-GA)
 8 + ADR 0060 accepted ──> 25  (post-GA)
 3 + ADR 0061 accepted (+ 18 Part A for check runs) ──> 26  (post-GA)
+3 + 16 + ADR 0062 accepted (+ 18 Part C for pushing) ──> 27  (post-GA)
 ```
 
 | Phase | Track | Depends on |
@@ -61,6 +62,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Bots (post-GA) | 21, 23; [ADR 0055](adr/0055-vault-sign-in.md) accepted; spike S17 |
 | [25 — Automatic updates](phases/25-auto-update.md) | Platform (post-GA) | 8; [ADR 0060](adr/0060-automatic-updates.md) accepted |
 | [26 — Commit checks](phases/26-commit-checks.md) | Automation (post-GA) | 3; [ADR 0061](adr/0061-commit-checks.md) accepted; Phase 18 Part A before GitHub check runs |
+| [27 — Software factory](phases/27-software-factory.md) | Automation (post-GA) | 3, 16; [ADR 0062](adr/0062-software-factory.md) accepted; Phase 18 Part C (and spike S13) before agent steps push |
 
 ## Rules for every phase
 
@@ -104,6 +106,7 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
 | [25 — Automatic updates](phases/25-auto-update.md) | Done | [ADR 0060](adr/0060-automatic-updates.md) is accepted. The checker, notices, background install, quiet moments (takeovers included, through Phase 23's desktop viewers), handoff watcher, rollback, web UI, desktop app and `release.json` in the release pipeline are built, and the acceptance runs pass in `hack/e2e` |
 | [26 — Commit checks](phases/26-commit-checks.md) | In progress | Parts A (reporter, GitLab and GitHub commit statuses) and B (GitHub check runs, annotations, rerun) built; the acceptance criteria against live GitHub and GitLab are open |
+| [27 — Software factory](phases/27-software-factory.md) | Not started | Waits on [ADR 0062](adr/0062-software-factory.md) being accepted; Part C also waits on Phase 18 Part C and spike S13 |
 
 Open spikes:
 
