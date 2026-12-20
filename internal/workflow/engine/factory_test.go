@@ -128,6 +128,32 @@ finally:
 	}
 }
 
+// Regression: the heartbeat turns a stored cancel request into a cancel
+// before the API's own Cancel arrives; that Cancel is still the first
+// request and must leave finally running.
+func TestHeartbeatCancelThenCancelKeepsFinally(t *testing.T) {
+	f := newFixture(t)
+	f.docker.OnStart = func(c *docker.FakeContainer) docker.Behavior {
+		if c.Spec.Labels[LabelStep] == "long" {
+			return docker.Behavior{Duration: time.Hour}
+		}
+		return docker.Behavior{Duration: 300 * time.Millisecond}
+	}
+	run := f.enqueue("version: 1\nname: fin-hb\nsteps:\n  - { id: long, image: img }\nfinally:\n  - { id: report, image: img }\n", nil)
+	e, stop := f.start()
+	defer stop()
+	waitStep(t, f, run.ID, "long", store.StepRunning)
+	if _, err := f.st.RequestCancel(f.ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitStep(t, f, run.ID, "report", store.StepRunning)
+	e.Cancel(run.ID)
+	got := f.wait(run.ID, store.RunCancelled)
+	if r := f.step(run.ID, "report"); r.Status != store.StepSucceeded {
+		t.Fatalf("%+v %+v %s", got, r, f.dump(run.ID))
+	}
+}
+
 func TestSecondCancelAndTimeoutStopFinally(t *testing.T) {
 	for _, tc := range []struct {
 		name, limits string
