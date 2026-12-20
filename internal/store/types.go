@@ -99,6 +99,13 @@ type Run struct {
 	// OutputsJSON are the workflow outputs a succeeded run produced
 	// (ADR 0038), "{}" otherwise.
 	OutputsJSON string
+	// ConcurrencyKey is the workflow's concurrency_key, rendered at
+	// enqueue (ADR 0062): the policy, and RunsPerKey, apply among runs
+	// with the same key. Empty means the whole workflow.
+	ConcurrencyKey string
+	// RunsPerKey caps the runs one key starts within RunsPerKeyWindow;
+	// zero is no cap. It is read by the enqueue and not stored.
+	RunsPerKey int
 }
 
 // StepRun is the persisted state of one step of a run, keyed by step id.
@@ -131,6 +138,9 @@ type StepRun struct {
 	// BotDeliveryID is the delivery a bot step posted for its latest
 	// attempt (ADR 0052).
 	BotDeliveryID string
+	// RecoveriesJSON lists the step run's recoveries (ADR 0062), a JSON
+	// array the engine owns; "[]" when there were none.
+	RecoveriesJSON string
 }
 
 // StepUsage is an agent step's token count; CostMicro is the CLI's own
