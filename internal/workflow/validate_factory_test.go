@@ -166,10 +166,10 @@ finally:
 }
 
 func TestRenderConcurrencyKey(t *testing.T) {
-	s := &Spec{Name: "plan", ConcurrencyKey: "${{ env.REPO }}#${{ trigger.n }}@${{ workflow.name }}${{ env.TOKEN }}",
-		Env: map[string]string{"REPO": "${{ trigger.repo }}", "TOKEN": "${{ secrets.T }}", "BAD": "${{ trigger.", "MISSING": "${{ trigger.none }}"}}
+	s := &Spec{Name: "plan", ConcurrencyKey: "${{ env.REPO }}#${{ trigger.n }}@${{ workflow.name }}${{ env.HIDDEN }}",
+		Env: map[string]string{"REPO": "${{ trigger.repo }}", "HIDDEN": "${{ secrets.T }}", "BAD": "${{ trigger.", "MISSING": "${{ trigger.none }}"}}
 	if _, err := RenderConcurrencyKey(s, map[string]any{"repo": "o/r", "n": float64(7)}, 2); err == nil {
-		t.Fatal("env.TOKEN reads secrets: not in the key's env")
+		t.Fatal("env.HIDDEN reads secrets: not in the key's env")
 	}
 	s.ConcurrencyKey = "${{ env.REPO }}#${{ trigger.n }}@${{ workflow.name }}"
 	key, err := RenderConcurrencyKey(s, map[string]any{"repo": "o/r", "n": float64(7)}, 2)
@@ -195,11 +195,11 @@ func TestRenderConcurrencyKey(t *testing.T) {
 	}
 
 	// The validator refuses a key over an env value it cannot render.
-	y := &Spec{Version: 1, Name: "x", ConcurrencyKey: "${{ env.TOKEN }}${{ env.RUN }}${{ env.OK }}",
-		Env:   map[string]string{"TOKEN": "${{ secrets.T }}", "RUN": "${{ run.id }}", "OK": "lit"},
+	y := &Spec{Version: 1, Name: "x", ConcurrencyKey: "${{ env.HIDDEN }}${{ env.RUN }}${{ env.OK }}",
+		Env:   map[string]string{"HIDDEN": "${{ secrets.T }}", "RUN": "${{ run.id }}", "OK": "lit"},
 		Steps: []StepSpec{{ID: "aa", Image: "alpine"}}}
 	issues := y.Validate(Options{})
-	mustHave(t, issues, "/concurrency_key", "env.TOKEN reads secrets or run", "")
+	mustHave(t, issues, "/concurrency_key", "env.HIDDEN reads secrets or run", "")
 	mustHave(t, issues, "/concurrency_key", "env.RUN reads secrets or run", "")
 	if len(issues) != 2 {
 		t.Fatal(issues)
