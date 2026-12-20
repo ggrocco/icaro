@@ -81,7 +81,7 @@ func (s *Spec) IsFinally(id string) bool {
 
 // AllSteps returns the main steps, then the finally steps.
 func (s *Spec) AllSteps() []*StepSpec {
-	out := make([]*StepSpec, 0, len(s.Steps)+len(s.Finally))
+	var out []*StepSpec
 	for i := range s.Steps {
 		out = append(out, &s.Steps[i])
 	}

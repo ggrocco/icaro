@@ -287,9 +287,11 @@ func (s *Service) EnqueueRun(ctx context.Context, req workflow.EnqueueRequest) (
 		return workflow.EnqueueResult{}, err
 	}
 	if out.CapReached > 0 {
-		reason := fmt.Sprintf("limits.runs_per_key: %d runs of key %q in the last %s", out.CapReached, key, store.RunsPerKeyWindow)
-		s.log.Info("run skipped", "workflow", w.Name, "reason", reason)
-		return workflow.EnqueueResult{Skipped: reason}, nil
+		// The key is rendered from the trigger's payload, so the daemon
+		// log gets the cap only; the skip reason, stored with the
+		// delivery, names the key.
+		s.log.Info("run skipped", "workflow", w.Name, "reason", "limits.runs_per_key", "runs", out.CapReached)
+		return workflow.EnqueueResult{Skipped: fmt.Sprintf("limits.runs_per_key: %d runs of key %q in the last %s", out.CapReached, key, store.RunsPerKeyWindow)}, nil
 	}
 	if b := out.Blocking; b != nil {
 		reason := fmt.Sprintf("concurrency forbid: run %s is %s", b.ID, b.Status)
