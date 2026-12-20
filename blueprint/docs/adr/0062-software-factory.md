@@ -1,10 +1,10 @@
 # ADR 0062 — Software factory: issues and labels drive agent workflows on GitHub and GitLab
 
-**Status:** Proposed. Open questions to settle before [Phase 27](../phases/27-software-factory.md) starts:
-- whether `limits.runs_per_key` defaults to 5 a day or is unset (no cap) until a workflow sets it;
-- whether the daemon itself ignores events sent by the configured GitHub App (its own label changes and comments), or leaves that to each trigger's `filter`;
-- whether a failed `finally` step fails a run whose main graph succeeded (proposed below), or only shows on the run page;
-- whether `finally` steps run after a user cancel (proposed below), or only after success and failure.
+**Status:** Accepted. Open questions settled for [Phase 27](../phases/27-software-factory.md):
+- `limits.runs_per_key` has no default: a workflow without it has no cap, and the shipped factory workflows set 5;
+- the daemon does not ignore events sent by the configured GitHub App; payloads carry `sender_type`, and each trigger's `filter` decides;
+- a failed `finally` step fails a run whose main graph succeeded;
+- `finally` steps run after a user cancel, within `limits.finally_timeout`, and a second cancel stops them.
 
 Relations:
 - Extends [ADR 0007](0007-integration-manifests.md) and [ADR 0015](0015-manifest-schema-webhook-pipeline.md): the bundled `github` and `gitlab` manifests gain issue and review events and label, pull-request and merge-request actions. Manifests still execute no code.
@@ -76,7 +76,7 @@ limits:
 ```
 
 - `concurrency_key` is rendered at enqueue, from `trigger`, `env` and `workflow` only, never `secrets`. It is at most 200 characters. The workflow's `concurrency` policy (`allow`, `forbid`, `queue`, `replace`) then applies only among runs of the workflow with the same key. An unset or empty key keeps today's behaviour: the policy covers the whole workflow.
-- `limits.runs_per_key` caps how many runs one key starts in 24 hours. An enqueue past the cap is skipped with that reason, like a `forbid` skip, and the delivery record shows it. It stops a label loop or a stuck retry from spending tokens all day.
+- `limits.runs_per_key` caps how many runs one key starts in 24 hours. It has no default; unset means no cap. An enqueue past the cap is skipped with that reason, like a `forbid` skip, and the delivery record shows it. It stops a label loop or a stuck retry from spending tokens all day.
 - The policy check, the cap and the insert stay one transaction (ADR 0013), with `runs.concurrency_key` stored and indexed in both dialects.
 
 ### 4. `finally` steps
@@ -142,7 +142,7 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
 
 ### 7. Brakes
 
-- **Self-triggering.** Every payload carries `sender` and `sender_type`. The shipped workflows filter on `trigger.sender_type != 'Bot'` for every gate a person must pass, so the factory's own label changes never open a gate. Whether the daemon should also ignore the App's own events is an open question.
+- **Self-triggering.** Every payload carries `sender` and `sender_type`. The shipped workflows filter on `trigger.sender_type != 'Bot'` for every gate a person must pass, so the factory's own label changes never open a gate. The daemon does not ignore the App's own events: a hidden rule would surprise a workflow that wants them.
 - **Cost.** `limits.runs_per_key` (§3), the agent step's `max_turns` param and step `timeout` bound one issue. `sessions.max_active` bounds the whole daemon. `icaro usage` counts tokens per run and step.
 - **No automatic retries of a stage.** A failed run sets `icaro:blocked` in `finally`. A person relabels the issue or comments `/icaro retry` to run it again.
 - **Merging stays with people.** No shipped workflow merges, approves a pull request, or closes an issue. "Closes #N" in the pull request's body closes the issue when a person merges it.

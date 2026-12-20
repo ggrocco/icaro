@@ -2,12 +2,12 @@
 
 **Objective:** issues and labels in GitHub and GitLab drive agent workflows: a label starts a stage, an agent plans or implements, people approve by changing labels, and the factory opens a pull request for review, as proposed in [ADR 0062](../adr/0062-software-factory.md).
 
-**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. Entry also needs ADR 0062 **accepted**, with its open questions settled:
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. ADR 0062 is **accepted**; its open questions are settled there:
 
-- the default of `limits.runs_per_key`;
-- whether the daemon ignores events sent by the configured GitHub App;
-- whether a failed `finally` step fails a run whose main graph succeeded;
-- whether `finally` runs after a user cancel.
+- `limits.runs_per_key` has no default (no cap unless set);
+- the daemon does not ignore events sent by the configured GitHub App; triggers filter on `sender_type`;
+- a failed `finally` step fails a run whose main graph succeeded;
+- `finally` runs after a user cancel, within `limits.finally_timeout`.
 
 A change to any of them is made in the ADR first, then here.
 
