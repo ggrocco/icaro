@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const factoryYAML = `version: 1
@@ -161,4 +163,48 @@ finally:
 	s = &Spec{Version: 1, Name: "x", Steps: []StepSpec{{ID: "aa", Image: "alpine", Needs: []string{"aa"}}},
 		Finally: []StepSpec{{ID: "ff", Image: "alpine", Command: "echo ${{ steps.gg.status }}"}, {ID: "gg", Image: "alpine"}}}
 	mustHave(t, s.Validate(Options{}), "/finally/0/command", "steps.gg is not an ancestor of step ff", "")
+}
+
+func TestRenderConcurrencyKey(t *testing.T) {
+	s := &Spec{Name: "plan", ConcurrencyKey: "${{ env.REPO }}#${{ trigger.n }}@${{ workflow.name }}${{ env.TOKEN }}",
+		Env: map[string]string{"REPO": "${{ trigger.repo }}", "TOKEN": "${{ secrets.T }}", "BAD": "${{ trigger.", "MISSING": "${{ trigger.none }}"}}
+	if _, err := RenderConcurrencyKey(s, map[string]any{"repo": "o/r", "n": float64(7)}, 2); err == nil {
+		t.Fatal("env.TOKEN reads secrets: not in the key's env")
+	}
+	s.ConcurrencyKey = "${{ env.REPO }}#${{ trigger.n }}@${{ workflow.name }}"
+	key, err := RenderConcurrencyKey(s, map[string]any{"repo": "o/r", "n": float64(7)}, 2)
+	if err != nil || key != "o/r#7@plan" {
+		t.Fatalf("%q %v", key, err)
+	}
+	s.ConcurrencyKey = "${{ trigger.body }}"
+	long := strings.Repeat("é", MaxConcurrencyKey)
+	key, _ = RenderConcurrencyKey(s, map[string]any{"body": long}, 1)
+	if len(key) != MaxConcurrencyKey || !utf8.ValidString(key) {
+		t.Fatalf("%d %v", len(key), utf8.ValidString(key))
+	}
+	key, _ = RenderConcurrencyKey(s, map[string]any{"body": "x"}, 1)
+	if key != "x" {
+		t.Fatal(key)
+	}
+	s.ConcurrencyKey = "${{ trigger."
+	if _, err := RenderConcurrencyKey(s, nil, 1); err == nil {
+		t.Fatal("bad template")
+	}
+	if key, err := RenderConcurrencyKey(&Spec{}, nil, 1); key != "" || err != nil {
+		t.Fatal("unset")
+	}
+
+	// The validator refuses a key over an env value it cannot render.
+	y := &Spec{Version: 1, Name: "x", ConcurrencyKey: "${{ env.TOKEN }}${{ env.RUN }}${{ env.OK }}",
+		Env:   map[string]string{"TOKEN": "${{ secrets.T }}", "RUN": "${{ run.id }}", "OK": "lit"},
+		Steps: []StepSpec{{ID: "aa", Image: "alpine"}}}
+	issues := y.Validate(Options{})
+	mustHave(t, issues, "/concurrency_key", "env.TOKEN reads secrets or run", "")
+	mustHave(t, issues, "/concurrency_key", "env.RUN reads secrets or run", "")
+	if len(issues) != 2 {
+		t.Fatal(issues)
+	}
+	if keyEnvOK("${{ trigger.") {
+		t.Fatal("bad template")
+	}
 }

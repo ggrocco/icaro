@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"icaro/internal/expr"
 )
@@ -35,6 +36,11 @@ func (v *validator) checkFactory() {
 				rest = append(rest, r)
 			}
 			v.checkRefs("/concurrency_key", rest, RootsConcurrencyKey, -1)
+			for _, r := range rest {
+				if len(r.Path) >= 2 && r.Path[0] == "env" && !keyEnvOK(v.s.Env[r.Path[1]]) {
+					v.add("/concurrency_key", fmt.Sprintf("env.%s reads secrets or run, which the concurrency key cannot", r.Path[1]), "the key is rendered at enqueue, before the run exists, and stored with it; read trigger fields instead")
+				}
+			}
 		}
 	}
 	if l := s.Limits; l != nil {
@@ -72,4 +78,63 @@ func (v *validator) checkRecover(i int, st *StepSpec) {
 		v.add(base+"/max", fmt.Sprintf("max must be between 1 and %d", MaxRecoveries))
 	}
 	v.checkProfile(base, st.Recover.Profile, "recoveries")
+}
+
+// keyEnvOK reports whether a workflow env value can be rendered into a
+// concurrency key: it reads only trigger and workflow.
+func keyEnvOK(val string) bool {
+	if !expr.Contains(val) {
+		return true
+	}
+	t, err := expr.ParseTemplate(val)
+	if err != nil {
+		return false
+	}
+	return expr.CheckRoots(t.Refs(), []string{"trigger", "workflow"}) == nil
+}
+
+// RenderConcurrencyKey renders a workflow's concurrency key at enqueue
+// (ADR 0062): over the trigger, the workflow's name and version, and the
+// workflow env values that read only those. The result is cut to
+// MaxConcurrencyKey bytes on a character boundary. An unset key is "".
+func RenderConcurrencyKey(s *Spec, trigger map[string]any, version int) (string, error) {
+	if s.ConcurrencyKey == "" {
+		return "", nil
+	}
+	t, err := expr.ParseTemplate(s.ConcurrencyKey)
+	if err != nil {
+		return "", fmt.Errorf("concurrency_key: %w", err)
+	}
+	wf := map[string]any{"name": s.Name, "version": float64(version)}
+	env := expr.Env{"trigger": trigger, "workflow": wf}
+	vals := map[string]any{}
+	for k, val := range s.Env {
+		if !keyEnvOK(val) {
+			continue
+		}
+		et, err := expr.ParseTemplate(val)
+		if err != nil {
+			continue
+		}
+		if out, err := et.Render(env); err == nil {
+			vals[k] = out
+		}
+	}
+	env["env"] = vals
+	key, err := t.Render(env)
+	if err != nil {
+		return "", fmt.Errorf("concurrency_key: %w", err)
+	}
+	return cutUTF8(key, MaxConcurrencyKey), nil
+}
+
+// cutUTF8 cuts s to at most n bytes without splitting a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

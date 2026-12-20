@@ -19,17 +19,19 @@ var errShutdown = errors.New("daemon shutting down")
 // runStep executes one step with its retry policy. It owns row until it
 // returns, and persists every state change itself.
 func (rx *runExec) runStep(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, env expr.Env, resume bool) stepResult {
-	maxAttempts := st.Retry + 1
+	// A recovery that said retry grants one more attempt (ADR 0062),
+	// also across a restart.
+	maxAttempts := st.Retry + 1 + retriesGranted(row)
 	first := row.Attempt + 1
 	if resume {
 		outputs, err := rx.reattach(ctx, st, row, env)
-		if done, res := rx.afterAttempt(ctx, st, row, row.Attempt, maxAttempts, outputs, err); done {
+		if done, res := rx.afterAttempt(ctx, st, row, env, row.Attempt, &maxAttempts, outputs, err); done {
 			return res
 		}
 	}
 	for attempt := first; attempt <= maxAttempts; attempt++ {
 		outputs, err := rx.attempt(ctx, st, row, env, attempt, false)
-		if done, res := rx.afterAttempt(ctx, st, row, attempt, maxAttempts, outputs, err); done {
+		if done, res := rx.afterAttempt(ctx, st, row, env, attempt, &maxAttempts, outputs, err); done {
 			return res
 		}
 		delay := rx.e.cfg.RetryBase << (attempt - 1)
@@ -49,8 +51,9 @@ func (rx *runExec) runStep(ctx context.Context, st *workflow.StepSpec, row *stor
 }
 
 // afterAttempt decides what an attempt's outcome means. done=false means
-// "retry".
-func (rx *runExec) afterAttempt(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, attempt, maxAttempts int, outputs map[string]any, err error) (bool, stepResult) {
+// "retry". A last attempt that failed goes to the step's recovery, if it
+// has one left, which may grant another attempt.
+func (rx *runExec) afterAttempt(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, env expr.Env, attempt int, maxAttempts *int, outputs map[string]any, err error) (bool, stepResult) {
 	fctx := context.WithoutCancel(ctx)
 	switch {
 	case err == nil:
@@ -61,8 +64,18 @@ func (rx *runExec) afterAttempt(ctx context.Context, st *workflow.StepSpec, row 
 		return true, rx.finishStep(fctx, row, store.StepCancelled, nil, "cancelled")
 	case errors.Is(err, errNoRetry):
 		return true, rx.finishStep(fctx, row, store.StepFailed, nil, strings.TrimPrefix(err.Error(), errNoRetry.Error()+": "))
-	case attempt >= maxAttempts:
-		return true, rx.finishStep(fctx, row, store.StepFailed, outputs, err.Error())
+	case attempt >= *maxAttempts:
+		if !rx.recover(ctx, st, row, env, attempt, err) {
+			switch {
+			case cancelled(ctx):
+				return true, rx.finishStep(fctx, row, store.StepCancelled, nil, "cancelled")
+			case ctx.Err() != nil:
+				return true, stepResult{id: st.ID, shutdown: true}
+			}
+			return true, rx.finishStep(fctx, row, store.StepFailed, outputs, err.Error())
+		}
+		*maxAttempts = attempt + 1
+		return false, stepResult{}
 	}
 	row.Status, row.Error = store.StepRunning, fmt.Sprintf("attempt %d failed: %v; retrying", attempt, err)
 	rx.persist(fctx, row)
@@ -125,6 +138,8 @@ func (rx *runExec) attempt(ctx context.Context, st *workflow.StepSpec, row *stor
 		run[k] = v
 	}
 	run["attempt"] = float64(attempt)
+	n, note := recoveryVars(row)
+	run["recoveries"], run["recovery_note"] = float64(n), note
 	env["run"] = run
 	switch st.Kind() {
 	case workflow.KindImage:

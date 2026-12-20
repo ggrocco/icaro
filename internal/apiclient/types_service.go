@@ -8,18 +8,19 @@ import (
 // Run is the API view of a run.
 // It mirrors the JSON of service.RunInfo.
 type Run struct {
-	ID          string          `json:"id"`
-	Workflow    string          `json:"workflow"`
-	Version     int             `json:"version"`
-	Status      string          `json:"status"`
-	TriggerKind string          `json:"trigger_kind"`
-	Trigger     json.RawMessage `json:"trigger"`
-	Concurrency string          `json:"concurrency"`
-	SessionID   string          `json:"session_id,omitempty"`
-	DeliveryID  string          `json:"delivery_id,omitempty"`
-	Actor       string          `json:"actor,omitempty"`
-	RootRunID   string          `json:"root_run_id"`
-	ParentRunID string          `json:"parent_run_id,omitempty"`
+	ID             string          `json:"id"`
+	Workflow       string          `json:"workflow"`
+	Version        int             `json:"version"`
+	Status         string          `json:"status"`
+	TriggerKind    string          `json:"trigger_kind"`
+	Trigger        json.RawMessage `json:"trigger"`
+	Concurrency    string          `json:"concurrency"`
+	ConcurrencyKey string          `json:"concurrency_key,omitempty"`
+	SessionID      string          `json:"session_id,omitempty"`
+	DeliveryID     string          `json:"delivery_id,omitempty"`
+	Actor          string          `json:"actor,omitempty"`
+	RootRunID      string          `json:"root_run_id"`
+	ParentRunID    string          `json:"parent_run_id,omitempty"`
 	// Depth is how many calls deep the run is (0: a root, ADR 0038), and
 	// Outputs its workflow outputs once it succeeded.
 	Depth      int             `json:"depth"`
@@ -129,6 +130,20 @@ type Step struct {
 	Call       *CallStep       `json:"call,omitempty"`
 	Await      *StepAwait      `json:"await,omitempty"`
 	Bot        *BotStep        `json:"bot,omitempty"`
+	Finally    bool            `json:"finally,omitempty"`
+	Recoveries []Recovery      `json:"recoveries,omitempty"`
+}
+
+// Recovery is one recovery of a step (ADR 0062): the failed attempt an
+// agent read, its decision (retry or fail) and note, and why the
+// recovery itself failed, if it did.
+type Recovery struct {
+	Attempt    int    `json:"attempt"`
+	Decision   string `json:"decision"`
+	Note       string `json:"note,omitempty"`
+	Error      string `json:"error,omitempty"`
+	At         string `json:"at"`
+	LogAttempt int    `json:"log_attempt,omitempty"`
 }
 
 // TriggerFields lists referenced trigger payload keys.

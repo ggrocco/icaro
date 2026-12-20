@@ -196,11 +196,22 @@ func (e *Engine) Run(ctx context.Context) error {
 	active := map[string]running{}
 	done := make(chan string, e.cfg.MaxRuns)
 	start := func(run *store.Run, resumed bool) {
-		rctx, cancel := context.WithCancelCause(ctx)
-		active[run.ID] = running{cancel: cancel}
+		// A run has two contexts (ADR 0062): the first cancel ends its
+		// main steps (rctx); its finally steps then run on the hard
+		// context, which a second cancel ends.
+		hctx, hcancel := context.WithCancelCause(ctx)
+		rctx, cancel := context.WithCancelCause(hctx)
+		active[run.ID] = running{cancel: func(cause error) {
+			if rctx.Err() != nil {
+				hcancel(cause)
+				return
+			}
+			cancel(cause)
+		}}
 		go func() {
+			defer hcancel(nil)
 			defer cancel(nil)
-			e.executeRun(rctx, cancel, run, resumed)
+			e.executeRun(hctx, rctx, cancel, run, resumed)
 			done <- run.ID
 		}()
 	}
@@ -263,8 +274,16 @@ func StepInits(spec *workflow.Spec) ([]store.StepInit, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]store.StepInit, 0, len(plan.Order))
-	for i, id := range plan.Order {
+	order := plan.Order
+	if len(spec.Finally) > 0 {
+		fplan, err := workflow.NewPlan(spec.FinallySpec())
+		if err != nil {
+			return nil, err
+		}
+		order = append(append([]string{}, order...), fplan.Order...)
+	}
+	out := make([]store.StepInit, 0, len(order))
+	for i, id := range order {
 		out = append(out, store.StepInit{StepID: id, Idx: i, Kind: spec.Step(id).Kind()})
 	}
 	return out, nil

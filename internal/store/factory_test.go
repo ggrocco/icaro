@@ -137,3 +137,18 @@ func TestStepRecoveriesJSON(t *testing.T) {
 		}
 	})
 }
+
+// A failing count refuses the enqueue rather than skipping the cap.
+func TestEnqueueRunRunsPerKeyFault(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		w, _ := s.ApplyWorkflow(ctx, "fault", "x", "{}", "a")
+		if _, err := s.DB().ExecContext(ctx, `ALTER TABLE runs RENAME COLUMN concurrency_key TO ck`); err != nil {
+			t.Fatal(err)
+		}
+		r := &Run{WorkflowID: w.ID, WorkflowName: w.Name, WorkflowVersion: 1, TriggerKind: "manual", ConcurrencyKey: "k", RunsPerKey: 1}
+		if _, err := s.EnqueueRun(ctx, r, []StepInit{{StepID: "one", Kind: "image"}}); err == nil {
+			t.Fatal("the count failed")
+		}
+	})
+}

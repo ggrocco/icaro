@@ -216,7 +216,7 @@ func Warnings(s *Spec, opts Options) Issues {
 		out = append(out, Issue{
 			Path:    fmt.Sprintf("/steps/%d/agent/prompt", i),
 			Message: fmt.Sprintf("the prompt includes trigger data from an integration event, which an outsider may have written; the agent runs with %s's egress allowlist and credentials", who),
-			Hint:    "treat the trigger text as untrusted: keep the profile's allowlist narrow and pass only what the step needs",
+			Hint:    "move the trigger text into agent.untrusted, which wraps it in an untrusted-data envelope (ADR 0062), keep the profile's allowlist narrow and pass only what the step needs",
 		})
 	}
 	return append(out, botWarnings(s)...)

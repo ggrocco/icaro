@@ -24,10 +24,15 @@ const notRunPrefix = "not run: "
 
 // runExec is one run's scheduler state, owned by its goroutine.
 type runExec struct {
-	e       *Engine
-	run     *store.Run
-	spec    *workflow.Spec
-	plan    *workflow.Plan
+	e    *Engine
+	run  *store.Run
+	spec *workflow.Spec
+	plan *workflow.Plan
+	// fplan is the finally graph (nil: none), and status what run.status
+	// reads: running for main steps, the main outcome for finally steps
+	// (ADR 0062).
+	fplan   *workflow.Plan
+	status  string
 	rows    map[string]*store.StepRun
 	trigger map[string]any
 	env     map[string]string // rendered workflow env
@@ -49,10 +54,13 @@ type stepResult struct {
 	shutdown bool // daemon stopping: state left for re-attach
 }
 
-func (e *Engine) executeRun(ctx context.Context, cancel context.CancelCauseFunc, run *store.Run, resumed bool) {
+// executeRun runs a run to its end. ctx is the run's context, which a
+// cancel ends; hard outlives it for the finally steps and ends on a second
+// cancel or on shutdown.
+func (e *Engine) executeRun(hard, ctx context.Context, cancel context.CancelCauseFunc, run *store.Run, resumed bool) {
 	log := e.log.With("run", run.ID, "workflow", run.WorkflowName)
 	hbDone := make(chan struct{})
-	go e.heartbeat(ctx, cancel, run.ID, hbDone)
+	go e.heartbeat(hard, cancel, run.ID, hbDone)
 	defer close(hbDone)
 
 	if run.CancelRequestedAt != nil {
@@ -60,7 +68,7 @@ func (e *Engine) executeRun(ctx context.Context, cancel context.CancelCauseFunc,
 		cancel(errCancelled)
 	}
 	e.publish(events.Event{Type: events.TypeRun, RunID: run.ID, Status: store.RunRunning})
-	status, errMsg, keep, outputs := e.runToEnd(ctx, run, resumed)
+	status, errMsg, keep, outputs := e.runToEnd(hard, ctx, run, resumed)
 	if status == "" {
 		log.Info("leaving run for re-attach after restart")
 		return
@@ -160,7 +168,7 @@ func (e *Engine) heartbeat(ctx context.Context, cancel context.CancelCauseFunc, 
 // runToEnd drives the DAG. It returns "" as status when the daemon is
 // shutting down and the run must stay running for re-attach, and the
 // workflow outputs of a run that succeeded.
-func (e *Engine) runToEnd(ctx context.Context, run *store.Run, resumed bool) (status, errMsg string, keep bool, outputs string) {
+func (e *Engine) runToEnd(hard, ctx context.Context, run *store.Run, resumed bool) (status, errMsg string, keep bool, outputs string) {
 	fail := func(format string, args ...any) (string, string, bool, string) {
 		return e.endEarly(ctx, format, args...)
 	}
@@ -179,7 +187,12 @@ func (e *Engine) runToEnd(ctx context.Context, run *store.Run, resumed bool) (st
 	if err != nil {
 		return fail("plan: %v", err)
 	}
-	rx := &runExec{e: e, run: run, spec: spec, plan: plan, rows: map[string]*store.StepRun{}, resumed: resumed}
+	rx := &runExec{e: e, run: run, spec: spec, plan: plan, rows: map[string]*store.StepRun{}, resumed: resumed, status: store.RunRunning}
+	if len(spec.Finally) > 0 {
+		if rx.fplan, err = workflow.NewPlan(spec.FinallySpec()); err != nil {
+			return fail("plan finally: %v", err)
+		}
+	}
 	if err := json.Unmarshal([]byte(run.TriggerJSON), &rx.trigger); err != nil || rx.trigger == nil {
 		rx.trigger = map[string]any{}
 	}
@@ -190,7 +203,7 @@ func (e *Engine) runToEnd(ctx context.Context, run *store.Run, resumed bool) (st
 	for _, r := range rows {
 		rx.rows[r.StepID] = r
 	}
-	for _, id := range plan.Order {
+	for _, id := range rx.order() {
 		if rx.rows[id] == nil {
 			return fail("run has no state for step %s", id)
 		}
@@ -198,11 +211,44 @@ func (e *Engine) runToEnd(ctx context.Context, run *store.Run, resumed bool) (st
 	if err := rx.prepare(ctx); err != nil {
 		return fail("%v", err)
 	}
-	status, errMsg, keep = rx.schedule(ctx)
+	status, errMsg, keep = rx.schedule(ctx, rx.plan)
 	if status == store.RunSucceeded {
 		if outputs, err = rx.workflowOutputs(); err != nil {
-			return store.RunFailed, err.Error(), e.cfg.KeepWorkspaceOnFailure, ""
+			status, errMsg, keep, outputs = store.RunFailed, err.Error(), e.cfg.KeepWorkspaceOnFailure, ""
 		}
+	}
+	if rx.fplan == nil || status == "" || status == store.RunWaiting {
+		return status, errMsg, keep, outputs
+	}
+	return rx.runFinally(hard, ctx, status, errMsg, keep, outputs)
+}
+
+// order is every step in plan order: the main graph, then finally.
+func (rx *runExec) order() []string {
+	if rx.fplan == nil {
+		return rx.plan.Order
+	}
+	return append(append([]string{}, rx.plan.Order...), rx.fplan.Order...)
+}
+
+// runFinally runs the finally graph once the main graph settled with
+// status (ADR 0062). After a cancel it runs on the hard context, within
+// limits.finally_timeout; a second cancel, or the timeout, cancels what is
+// left of it. A failed finally step fails a run that had succeeded.
+func (rx *runExec) runFinally(hard, ctx context.Context, status, errMsg string, keep bool, outputs string) (string, string, bool, string) {
+	rx.status = status
+	fctx := ctx
+	if cancelled(ctx) {
+		var stop context.CancelFunc
+		fctx, stop = context.WithTimeoutCause(hard, rx.spec.FinallyTimeout(), errCancelled)
+		defer stop()
+	}
+	fstatus, fmsg, fkeep := rx.schedule(fctx, rx.fplan)
+	switch {
+	case fstatus == "" && !cancelled(ctx):
+		return "", "", false, "" // daemon stopping: re-attach on restart
+	case status == store.RunSucceeded && fstatus == store.RunFailed:
+		return store.RunFailed, "finally " + fmsg, fkeep, ""
 	}
 	return status, errMsg, keep, outputs
 }
@@ -321,7 +367,7 @@ func (rx *runExec) baseEnv(attempt int) expr.Env {
 		"trigger":  rx.trigger,
 		"secrets":  rx.secrets,
 		"env":      envAny,
-		"run":      map[string]any{"id": rx.run.ID, "attempt": float64(attempt), "trigger": rx.run.TriggerKind, "workflow": rx.run.WorkflowName},
+		"run":      map[string]any{"id": rx.run.ID, "attempt": float64(attempt), "trigger": rx.run.TriggerKind, "workflow": rx.run.WorkflowName, "status": rx.status},
 		"workflow": map[string]any{"name": rx.run.WorkflowName, "version": float64(rx.run.WorkflowVersion)},
 	}
 }
@@ -354,8 +400,8 @@ func satisfied(r *store.StepRun) bool {
 	return r.Status == store.StepSucceeded || (r.Status == store.StepSkipped && !strings.HasPrefix(r.Error, notRunPrefix))
 }
 
-// schedule runs ready steps until the DAG settles.
-func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
+// schedule runs ready steps of plan until its DAG settles.
+func (rx *runExec) schedule(ctx context.Context, plan *workflow.Plan) (string, string, bool) {
 	e := rx.e
 	results := make(chan stepResult)
 	running := 0
@@ -374,7 +420,7 @@ func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
 	}
 
 	// Re-attach steps that were running when the daemon stopped.
-	for _, id := range rx.plan.Order {
+	for _, id := range plan.Order {
 		if rx.rows[id].Status == store.StepRunning {
 			launch(id, true)
 		}
@@ -388,7 +434,7 @@ func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
 			var settled bool
 			settled, due = rx.checkPauses(ctx)
 			started := false
-			for _, id := range rx.plan.Order {
+			for _, id := range plan.Order {
 				if e.cfg.RunParallelism > 0 && running >= e.cfg.RunParallelism {
 					break
 				}
@@ -396,7 +442,7 @@ func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
 				if row.Status != store.StepPending {
 					continue
 				}
-				ready, blockedBy := rx.readiness(id)
+				ready, blockedBy := rx.readiness(plan, id)
 				switch {
 				case blockedBy != "":
 					rx.settle(ctx, row, store.StepSkipped, notRunPrefix+blockedBy)
@@ -463,7 +509,7 @@ func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
 		}
 	} else if cancelled(ctx) {
 		fctx := context.WithoutCancel(ctx)
-		for _, id := range rx.plan.Order {
+		for _, id := range plan.Order {
 			if row := rx.rows[id]; row.Status == store.StepPending || row.Status == store.StepWaiting {
 				rx.stopBotStep(fctx, id)
 				rx.settle(fctx, row, store.StepCancelled, "run cancelled")
@@ -475,7 +521,14 @@ func (rx *runExec) schedule(ctx context.Context) (string, string, bool) {
 		return store.RunCancelled, "cancelled", false
 	}
 
-	for _, id := range rx.plan.Order {
+	// A graph that settled before a restart reads its outcome from its
+	// rows: a cancelled step means the run was cancelled.
+	for _, id := range plan.Order {
+		if row := rx.rows[id]; row.Status == store.StepCancelled {
+			return store.RunCancelled, "cancelled", false
+		}
+	}
+	for _, id := range plan.Order {
 		if row := rx.rows[id]; row.Status == store.StepFailed {
 			return store.RunFailed, fmt.Sprintf("step %s failed: %s", id, row.Error), rx.e.cfg.KeepWorkspaceOnFailure
 		}
@@ -494,8 +547,8 @@ func (rx *runExec) anyPending() bool {
 
 // readiness reports whether all needs are terminal and satisfied, or the
 // first need that blocks the step.
-func (rx *runExec) readiness(id string) (ready bool, blockedBy string) {
-	for _, n := range rx.plan.Needs[id] {
+func (rx *runExec) readiness(plan *workflow.Plan, id string) (ready bool, blockedBy string) {
+	for _, n := range plan.Needs[id] {
 		dep := rx.rows[n]
 		if !terminal(dep.Status) {
 			return false, ""

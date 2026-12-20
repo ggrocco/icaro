@@ -75,6 +75,20 @@ func (r *RecoverSpec) Recoveries() int {
 	return r.Max
 }
 
+// Recovery is one recovery of a step run (ADR 0062), as kept in
+// step_runs.recoveries_json: the failed attempt the agent read, what it
+// decided and why, and why the recovery itself failed, if it did (the
+// decision is then fail).
+type Recovery struct {
+	Attempt  int    `json:"attempt"`
+	Decision string `json:"decision"`
+	Note     string `json:"note,omitempty"`
+	Error    string `json:"error,omitempty"`
+	At       string `json:"at"`
+	// LogAttempt is the attempt number the recovery's log is kept under.
+	LogAttempt int `json:"log_attempt,omitempty"`
+}
+
 // Recovery decisions an agent writes (ADR 0062).
 const (
 	RecoverRetry = "retry"
