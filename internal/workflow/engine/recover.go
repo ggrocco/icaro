@@ -89,15 +89,32 @@ func (rx *runExec) untrustedInput(st *workflow.StepSpec, env expr.Env) (string, 
 }
 
 // recoveryStep is the agent step a recovery of st runs as: its profile,
-// no memory, the step's repository (so it works in the same worktree)
-// and the decision read from /icaro/output.json.
+// no memory, the step's repository (so it works in the same worktree) and
+// timeout, and the decision read from /icaro/output.json.
 func recoveryStep(st *workflow.StepSpec) *workflow.StepSpec {
 	off := false
 	return &workflow.StepSpec{
-		ID: st.ID, Repository: st.Repository,
+		ID: st.ID, Repository: st.Repository, Timeout: st.Timeout,
 		Agent:   &workflow.AgentSpec{Profile: st.Recover.Profile, Memory: &off},
 		Outputs: map[string]string{"out": "json:$"},
 	}
+}
+
+// isRecovery reports whether attempt numbers a recovery's container.
+func isRecovery(attempt int) bool { return attempt > recoveryAttemptBase }
+
+// withoutWorkflowEnv drops the workflow env, which may carry secrets, from
+// a recovery's environment: it gets no secrets (ADR 0062).
+func (rx *runExec) withoutWorkflowEnv(env []string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, ok := rx.env[k]; ok {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // recoveries are the step's recoveries so far.

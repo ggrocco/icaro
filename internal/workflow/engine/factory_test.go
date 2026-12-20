@@ -191,6 +191,7 @@ func TestFinallyResumesAfterRestart(t *testing.T) {
 const recoverWorkflow = `
 version: 1
 name: heal
+env: {TOKEN: "${{ secrets.DEPLOY }}"}
 steps:
   - id: build
     image: img
@@ -198,9 +199,9 @@ steps:
     recover: {max: 2, prompt: "Never edit tests (run ${{ run.id }})."}
 `
 
-func isRecovery(c *docker.FakeContainer) bool {
+func recoveryContainer(c *docker.FakeContainer) bool {
 	n, _ := strconv.Atoi(c.Spec.Labels[LabelAttempt])
-	return n > recoveryAttemptBase
+	return isRecovery(n)
 }
 
 func recoverFixture(t *testing.T, decisions ...string) (*fixture, *fakeAgents) {
@@ -208,7 +209,7 @@ func recoverFixture(t *testing.T, decisions ...string) (*fixture, *fakeAgents) {
 	f.deps.Secrets = fakeSecrets{"DEPLOY": "s3cr3t-deploy-value"}
 	n := 0
 	f.docker.OnStart = func(c *docker.FakeContainer) docker.Behavior {
-		if isRecovery(c) {
+		if recoveryContainer(c) {
 			d := decisions[0]
 			decisions = decisions[1:]
 			if d == "crash" {
@@ -250,12 +251,15 @@ func TestRecoverRetriesAStep(t *testing.T) {
 	for _, c := range builds {
 		if c.Spec.Labels[LabelAttempt] == "1001" {
 			prompt = string(c.Files["/icaro/prompt.md"])
+			if env := strings.Join(c.Spec.Env, " "); strings.Contains(env, "s3cr3t") || strings.Contains(env, "TOKEN=") || !strings.Contains(env, "ICARO_RUN_ID=") {
+				t.Fatalf("a recovery gets no workflow env: %v", c.Spec.Env)
+			}
 			if !strings.HasPrefix(c.Spec.Image, "reg/reviewer@sha256:") {
 				t.Fatalf("the recovery runs the first profile's pinned image: %s", c.Spec.Image)
 			}
 			continue
 		}
-		if !isRecovery(c) {
+		if !recoveryContainer(c) {
 			cmds = append(cmds, strings.Join(c.Spec.Cmd, " "))
 		}
 	}

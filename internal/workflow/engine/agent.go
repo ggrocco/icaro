@@ -165,6 +165,9 @@ func (rx *runExec) agentRun(ctx context.Context, st *workflow.StepSpec, row *sto
 		row.Attempt = attempt
 		return nil, err
 	}
+	if isRecovery(attempt) {
+		r.env = rx.withoutWorkflowEnv(r.env)
+	}
 	// prepare pinned every listed profile's image, or failed the run.
 	row.Profile, row.ImageDigest = prof.Name, rx.images[prof.Name]
 
