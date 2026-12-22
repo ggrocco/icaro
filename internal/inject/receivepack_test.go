@@ -242,8 +242,8 @@ func TestRefusalReport(t *testing.T) {
 			if flush {
 				break
 			}
-			if line[0] != '\x01' {
-				t.Fatalf("band %d", line[0])
+			if line[0] != '\x01' || len(line) == 1 {
+				t.Fatalf("band %d, %d bytes", line[0], len(line))
 			}
 			report.WriteString(line[1:])
 			n++
@@ -270,12 +270,15 @@ func TestRefusalReport(t *testing.T) {
 	r := bytes.NewReader(RefusalReport(p, refusals))
 	packets := 0
 	for {
-		_, flush, err := readPktLine(r)
+		line, flush, err := readPktLine(r)
 		if err != nil {
 			t.Fatalf("packet %d: %v", packets, err)
 		}
 		if flush {
 			break
+		}
+		if len(line) < 2 {
+			t.Fatalf("packet %d is empty", packets)
 		}
 		packets++
 	}

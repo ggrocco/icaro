@@ -354,11 +354,11 @@ func RefusalReport(p *ReceivePack, refusals []Refusal) []byte {
 	}
 	var out bytes.Buffer
 	out.Write(pktLine("\x02Icaro refused this push: a step may push only to the branches in its push list.\n"))
+	// An index that always moves forward, so the loop ends whatever its
+	// condition says (a mutation of it must not loop for ever).
 	b := status.Bytes()
-	for len(b) > 0 {
-		n := min(len(b), max)
-		out.Write(pktLine("\x01" + string(b[:n])))
-		b = b[n:]
+	for i := 0; i < len(b); i += max {
+		out.Write(pktLine("\x01" + string(b[i:min(i+max, len(b))])))
 	}
 	out.WriteString("0000")
 	return out.Bytes()
