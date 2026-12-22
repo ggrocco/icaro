@@ -18,6 +18,8 @@ http://127.0.0.1:8787/ui/?token=icl_…
 
 You can also paste an API token (`icaro token create --name me --scope write`) into the sign-in page.
 
+When several people share the daemon, turn on [accounts mode](accounts.md) (`auth.mode: accounts`). Each person then signs in as their own user with a passkey, or with a one-time code plus an authenticator code, and pasting a token is refused. Admins get a **Users** page, and everyone gets an **Account** page for their own passkeys, authenticator and recovery codes.
+
 ### No sign-in on your own machine
 
 On a single-user machine you can skip the sign-in entirely:

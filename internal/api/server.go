@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"icaro/internal/service"
+	"icaro/internal/service/accountsvc"
 )
 
 const maxBody = 1 << 20
@@ -24,6 +25,9 @@ type Server struct {
 	svc *service.Service
 	log *slog.Logger
 	mux *http.ServeMux
+	// accounts is set under auth.mode accounts (ADR 0062), before the
+	// server serves; nil means token mode.
+	accounts *accountsvc.Service
 }
 
 // New builds the router.

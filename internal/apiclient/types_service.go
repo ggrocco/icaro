@@ -61,6 +61,9 @@ type UILink struct {
 	// Trusted, because the loopback UI needs no sign-in (ADR 0034).
 	Expires int  `json:"expires_in_seconds,omitempty"`
 	Trusted bool `json:"trusted,omitempty"`
+	// Accounts is set under auth.mode accounts (ADR 0062): people sign in
+	// as users, with a passkey or a login code plus TOTP.
+	Accounts bool `json:"accounts,omitempty"`
 }
 
 // UIPrincipal is who a browser session belongs to.

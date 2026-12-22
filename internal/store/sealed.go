@@ -3,10 +3,10 @@ package store
 import "context"
 
 // sealedTables hold values sealed with the master key.
-var sealedTables = []string{"secrets", "vault_entries", "remote_hosts"}
+var sealedTables = []string{"secrets", "vault_entries", "remote_hosts", "user_totp"}
 
 // SealedValues counts the values sealed with the master key (secrets,
-// vault entries, remote host tokens). Loading the key uses it to refuse
+// vault entries, remote host tokens, TOTP secrets). Loading the key uses it to refuse
 // creating a new key while the database still depends on the old one. A
 // table a pending migration has yet to create counts as empty, so it
 // works on a database that was never migrated.

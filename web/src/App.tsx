@@ -16,23 +16,56 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { RunTable, WorkflowDetail } from "./pages/WorkflowDetail";
 import { Workflows } from "./pages/Workflows";
 import { href, useRoute } from "./router";
+import { accounts, codeFromRoute, type AuthMode } from "./accounts";
+import { Account } from "./pages/Account";
+import { AccountsSignIn, Enroll } from "./pages/SignIn";
+import { Users } from "./pages/Users";
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>();
-  useEffect(() => {
+  const [mode, setMode] = useState<AuthMode | undefined>();
+  const route = useRoute();
+  const load = () => {
     api
       .me()
       .then(setMe)
       .catch((e) => (e instanceof ApiError && e.status === 401 ? setMe(null) : setMe(null)));
+  };
+  useEffect(() => {
+    load();
+    // An older daemon has no /auth/mode: it signs in with tokens.
+    accounts.mode().then(setMode, () => setMode("token"));
   }, []);
-  if (me === undefined) return <Loading what="session" />;
-  if (me === null) return <Login onLogin={setMe} />;
-  return <Shell me={me} />;
+  if (me === undefined || mode === undefined) return <Loading what="session" />;
+  const signedIn = () => {
+    // The sign-in pages already took the one-time code out of the URL
+    // (replaceState fires no hashchange); tell the router.
+    window.history.replaceState(null, "", window.location.pathname + "#/");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    load();
+  };
+  // An enrollment link works whoever is signed in on this browser: it
+  // sets up the account it was made for.
+  const enroll = mode === "accounts" ? codeFromRoute(route, "enroll") : "";
+  if (enroll) return <Enroll key={enroll} code={enroll} onSignedIn={signedIn} />;
+  if (me === null) {
+    if (mode === "accounts") {
+      const code = codeFromRoute(route, "signin");
+      // Keyed by the code, so a login link opened over the sign-in page
+      // fills it in.
+      return <AccountsSignIn key={code} code={code} onSignedIn={signedIn} />;
+    }
+    return <Login onLogin={setMe} />;
+  }
+  return <Shell me={me} mode={mode} />;
 }
 
-function Shell({ me }: { me: Me }) {
+function Shell({ me, mode }: { me: Me; mode: AuthMode }) {
   const route = useRoute();
   const [section, a, b] = route;
+  const users = mode === "accounts" && me.scope === "admin";
+  // The trusted loopback principal is no account: it has no account page.
+  const account = mode === "accounts" && !me.local;
   const nav: [string, string, IconName][] = [
     ["workflows", "Workflows", "workflows"],
     ["assistant", "Assistant", "assistant"],
@@ -44,6 +77,8 @@ function Shell({ me }: { me: Me }) {
     ["vault", "Vault", "vault"],
     ["usage", "Usage", "usage"],
     ["settings", "Settings", "settings"],
+    ...(users ? [["users", "Users", "users"] as [string, string, IconName]] : []),
+    ...(account ? [["account", "Account", "account"] as [string, string, IconName]] : []),
   ];
   return (
     <div className="shell">
@@ -113,8 +148,12 @@ function Shell({ me }: { me: Me }) {
         {section === "usage" && <Usage since={a} />}
         {section === "vault" && <Vault />}
         {section === "settings" && <Settings />}
+        {section === "users" && users && <Users />}
+        {section === "account" && account && <Account />}
         {section === "sessions" && a && b === "desktop" && <SessionDesktop key={a} id={a} />}
         {!["workflows", "new", "assistant", "bots", "runs", "deliveries", "integrations", "hosts", "vault", "usage", "settings"].includes(section) &&
+          !(section === "users" && users) &&
+          !(section === "account" && account) &&
           !(section === "sessions" && a && b === "desktop") && <p>Page not found.</p>}
       </main>
     </div>
