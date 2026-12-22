@@ -475,3 +475,103 @@ func TestEngineExec(t *testing.T) {
 		t.Fatal("exec in a missing container")
 	}
 }
+
+// TestAgentOverlayHomeKeepsItsOwner is the regression test for session
+// homes on hosts whose uid is not the agent image's (1000 in the agent
+// base image). Docker populated an empty home volume with the image's
+// /home/icaro and gave the volume's root that directory's owner, so the
+// session user (the daemon's uid) could not write its own home, and the
+// daemon could not remove the overlay's upper layer afterwards. The
+// image here owns /home/icaro by a uid that is never the test's.
+func TestAgentOverlayHomeKeepsItsOwner(t *testing.T) {
+	eng := engine(t)
+	ctx := context.Background()
+	if err := eng.EnsureImage(ctx, testImage); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := os.Getuid(), os.Getgid()
+	owner := 4321
+	if uid == owner {
+		owner++
+	}
+	img := "icaro-it-home:" + time.Now().Format("150405")
+	dockerfile := fmt.Sprintf("FROM %s\nRUN mkdir -p /home/icaro && echo skeleton > /home/icaro/.bashrc && chown -R %d:%d /home/icaro && chmod 700 /home/icaro\n", testImage, owner, owner)
+	build := exec.Command("docker", "build", "-q", "-t", img, "-")
+	build.Stdin = strings.NewReader(dockerfile)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _, _ = run(t, "rmi", "-f", img) })
+
+	// The layers as internal/creds lays them out: a seed, and a session's
+	// upper and work directories, all the daemon's. The seed is empty, as
+	// for a profile no one has logged in to (shell, workflow): Docker
+	// copies the image's directory only into a volume that is empty.
+	dir := t.TempDir()
+	seed, upper, work := filepath.Join(dir, "seed"), filepath.Join(dir, "upper"), filepath.Join(dir, "work")
+	for _, d := range []string{seed, upper, work} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	net := "icaro-it-home-" + time.Now().Format("150405")
+	vol := net + "-v"
+	if err := eng.CreateVolumeOpts(ctx, vol, "local", map[string]string{
+		"type": "overlay", "device": "overlay",
+		"o": fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", seed, upper, work),
+	}, nil); err != nil {
+		t.Skipf("overlay volumes: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.RemoveVolume(ctx, vol) })
+	if err := eng.CreateNetwork(ctx, net, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eng.RemoveNetwork(ctx, net) })
+	user := fmt.Sprintf("%d:%d", uid, gid)
+	spec, ns := AgentSpec{
+		Name: net + "-c", Image: img, User: user, Home: HomeMount{Volume: vol},
+		Labels: map[string]string{LabelSession: "it"}, Egress: Attachment{Network: net},
+		Limits: sandbox.Limits{MemoryBytes: 256 << 20, Pids: 64}, Runtime: testRuntime,
+	}.Build()
+	id, err := eng.CreateContainerOn(ctx, spec, ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := false
+	remove := func() {
+		if !removed {
+			removed = true
+			_ = eng.RemoveContainer(ctx, id)
+		}
+	}
+	t.Cleanup(remove)
+	if err := eng.StartContainer(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, ExecArgs(ExecOptions{Container: id, User: user, Cmd: []string{"sh", "-c",
+		"touch /home/icaro/probe && echo home-writable"}})...)
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if !strings.Contains(out, "home-writable") {
+		t.Fatalf("the session user cannot use its home: %q", out)
+	}
+	fi, err := os.Stat(upper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileUID(fi); got != uid {
+		t.Fatalf("the home's upper layer is owned by %d, want the daemon's uid %d", got, uid)
+	}
+	if _, err := os.Lstat(filepath.Join(upper, ".bashrc")); err == nil {
+		t.Fatal("the image's /home/icaro was copied into the home")
+	}
+	// What creds.Homes.Release does once the container is gone.
+	remove()
+	if err := eng.RemoveVolume(ctx, vol); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatalf("the daemon cannot remove the session's layer: %v", err)
+	}
+}

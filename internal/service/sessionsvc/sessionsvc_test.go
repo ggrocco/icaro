@@ -127,6 +127,7 @@ func TestSessionErrors(t *testing.T) {
 		{&session.ErrPush{Msg: "rejected"}, func(err error) bool { return errors.As(err, &up) && up.Msg == "rejected" }},
 		{&session.ErrBusy{Msg: "busy"}, func(err error) bool { return errors.As(err, &conflict) }},
 		{&session.ErrUnavailable{Msg: "docker"}, func(err error) bool { return errors.As(err, &unavailable) }},
+		{&session.ErrHomeLayer{Msg: "home"}, func(err error) bool { return errors.As(err, &conflict) && conflict.Msg == "home" }},
 		{errBoom, func(err error) bool { return err == errBoom }},
 	} {
 		s := newSvc(&fakeSessions{err: tc.err})

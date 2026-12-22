@@ -163,6 +163,11 @@ func TestAgentStep(t *testing.T) {
 	mounts := map[string]string{}
 	for _, m := range s.HostConfig.Mounts {
 		mounts[m.Target] = m.Source
+		// The step's home volume keeps the daemon's owner (see
+		// container.HomeMount.Mount).
+		if m.Target == "/home/icaro" && (m.VolumeOptions == nil || !m.VolumeOptions.NoCopy) {
+			t.Fatalf("home volume is mounted without nocopy: %+v", m)
+		}
 	}
 	if mounts["/home/icaro"] != "icaro-home-step-1" || mounts["/icaro/mcp.sock"] != "/run/icaro/sessions/step-1/mcp.sock" || mounts["/icaro"] == "" {
 		t.Fatalf("mounts %v", mounts)

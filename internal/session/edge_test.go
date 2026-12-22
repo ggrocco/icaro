@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -536,6 +537,24 @@ func TestRemoveFailures(t *testing.T) {
 		s := e.create(t, "h")
 		if err := e.m.Remove(context.Background(), s.ID, false); !errors.Is(err, errBoom) {
 			t.Fatal(err)
+		}
+	})
+	t.Run("home of another user", func(t *testing.T) {
+		t.Parallel()
+		// A home layer the daemon may not delete (Docker gave it the
+		// agent image's owner before homes were mounted with nocopy).
+		denied := &fs.PathError{Op: "openfdat", Path: "/h/upper", Err: fs.ErrPermission}
+		e := newQuietEnv(t, 4, func(o *Options) {
+			o.Homes = &creds.Homes{Layout: o.Config.Layout(), Mode: creds.ModeCopy, Volumes: fakeVolumes{removeErr: denied}}
+		})
+		s := e.create(t, "o")
+		err := e.m.Remove(context.Background(), s.ID, false)
+		var home *ErrHomeLayer
+		if !errors.As(err, &home) || !strings.Contains(home.Msg, "/h/upper") || !strings.Contains(home.Msg, "icaro doctor") {
+			t.Fatalf("%v", err)
+		}
+		if _, err := e.m.Get(context.Background(), s.ID); err != nil {
+			t.Fatal("a failed removal keeps the session")
 		}
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -50,6 +51,13 @@ type ErrInvalid struct{ Msg string }
 func (e *ErrInvalid) Error() string { return e.Msg }
 
 func invalid(format string, args ...any) error { return &ErrInvalid{Msg: fmt.Sprintf(format, args...)} }
+
+// ErrHomeLayer reports a session home layer the daemon may not delete:
+// it belongs to another user (HomeOwnersCheck in internal/doctor says
+// which, and how to give it back).
+type ErrHomeLayer struct{ Msg string }
+
+func (e *ErrHomeLayer) Error() string { return e.Msg }
 
 // ErrUnavailable reports that Docker is not reachable, so a session cannot
 // start now.
@@ -941,6 +949,9 @@ func (m *Manager) Remove(ctx context.Context, id string, keepWorktree bool) erro
 		return m.o.Store.DeleteSession(ctx, id)
 	}
 	if err := m.o.Homes.Release(ctx, row.Profile, row.ID); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return &ErrHomeLayer{Msg: fmt.Sprintf("cannot remove the home layer of session %s: %v; it belongs to another user: run `icaro doctor` for the command that gives it back", id, err)}
+		}
 		return err
 	}
 	if row.Kind == KindAssist {

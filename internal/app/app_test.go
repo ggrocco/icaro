@@ -388,8 +388,11 @@ func TestBaseChecks(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if got := checkNames(BaseChecks(cfg, nil, nil, nil)); len(got) != 4 {
+	if got := checkNames(BaseChecks(cfg, nil, nil, nil)); len(got) != 5 {
 		t.Errorf("without store and engine: %v", got)
+	}
+	if r := run(t, findCheck(t, BaseChecks(cfg, nil, nil, nil), "home layer owners")); r.Severity != doctor.OK {
+		t.Errorf("a fresh state root has no home layer of another owner: %+v", r)
 	}
 
 	// A Docker client that could not be built is an error, not a panic.
