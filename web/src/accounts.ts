@@ -8,6 +8,25 @@ import { request } from "./api";
 
 export type AuthMode = "token" | "accounts";
 
+// An OpenID provider the sign-in page offers (ADR 0064).
+export interface Provider {
+  name: string;
+  label: string;
+}
+
+export interface AuthInfo {
+  mode: AuthMode;
+  providers: Provider[];
+}
+
+// A user's link to an OpenID provider; bound once a sign-in there used it.
+export interface Identity {
+  provider: string;
+  email: string;
+  bound: boolean;
+  last_used_at?: string;
+}
+
 export interface AccountUser {
   name: string;
   display_name?: string;
@@ -19,6 +38,7 @@ export interface AccountUser {
   passkeys: number;
   totp: boolean;
   recovery_codes: number;
+  identities?: Identity[] | null;
 }
 
 export interface AccountPasskey {
@@ -185,13 +205,47 @@ export async function getPasskey(o: RequestOptionsJSON, creds: Pick<CredentialsC
 export const codeFromRoute = (route: string[], page: "signin" | "enroll") => (route[0] === page && route[1] ? route[1] : "");
 
 // methodLabel names how a session signed in.
-export const methodLabel = (m: string) =>
-  ({ passkey: "Passkey", "login-code+totp": "One-time code and authenticator", "recovery+totp": "Recovery code and authenticator" })[m] ?? m;
+export const methodLabel = (m: string) => {
+  const known: Record<string, string> = {
+    passkey: "Passkey",
+    "login-code+totp": "One-time code and authenticator",
+    "recovery+totp": "Recovery code and authenticator",
+  };
+  if (known[m]) return known[m];
+  // oidc:<provider> or oidc:<provider>+passkey (a step-up).
+  const o = /^oidc:([a-z0-9-]+)(\+passkey)?$/.exec(m);
+  if (o) return o[2] ? `${o[1]} and passkey` : o[1];
+  return m;
+};
+
+// oidcStartURL is where the sign-in page sends the browser for a
+// provider: a top-level navigation, so the daemon can set the cookie that
+// binds the sign-in to this browser.
+export const oidcStartURL = (provider: string) => `/api/v1/auth/oidc/${encodeURIComponent(provider)}/start`;
+
+// oidcRoute reads the route the provider's callback sends the browser to:
+// #/oidc/stepup/<token>, #/oidc/failed or #/oidc/unavailable.
+export const oidcRoute = (route: string[]): { stepUp?: string; failed?: "failed" | "unavailable" } => {
+  if (route[0] !== "oidc") return {};
+  if (route[1] === "stepup" && route[2]) return { stepUp: route[2] };
+  if (route[1] === "failed" || route[1] === "unavailable") return { failed: route[1] };
+  return {};
+};
 
 const u = (name: string) => `/api/v1/users/${encodeURIComponent(name)}`;
 
 export const accounts = {
   mode: () => request<{ mode: AuthMode }>("GET", "/api/v1/auth/mode").then((r) => r.mode),
+  info: () =>
+    request<{ mode: AuthMode; providers?: Provider[] | null }>("GET", "/api/v1/auth/mode").then(
+      (r): AuthInfo => ({ mode: r.mode, providers: r.providers ?? [] }),
+    ),
+  stepUpBegin: (token: string) => request<{ flow: string; options: RequestOptionsJSON }>("POST", "/api/v1/auth/oidc/stepup/begin", { token }),
+  stepUpFinish: (flow: string, credential: AssertionJSON) =>
+    request<SignedIn>("POST", "/api/v1/auth/oidc/stepup/finish", {
+      flow,
+      credential,
+    }),
   enrollBegin: (code: string) =>
     request<{ flow: string; name: string; display_name?: string; options: CreationOptionsJSON; totp_secret: string; totp_uri: string }>(
       "POST",
@@ -220,4 +274,6 @@ export const accounts = {
   enableUser: (name: string) => request<AccountUser>("POST", u(name) + "/enable"),
   resetUser: (name: string) => request<UserCreated>("POST", u(name) + "/reset"),
   deleteUser: (name: string) => request<void>("DELETE", u(name)),
+  linkIdentity: (name: string, provider: string, email: string) => request<AccountUser>("POST", u(name) + "/identities", { provider, email }),
+  unlinkIdentity: (name: string, provider: string) => request<AccountUser>("DELETE", `${u(name)}/identities/${encodeURIComponent(provider)}`),
 };

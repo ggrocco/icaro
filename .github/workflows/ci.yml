@@ -107,6 +107,7 @@ jobs:
           - { pkg: ./internal/checks, fuzz: FuzzDecodeAnnotations }
           - { pkg: ./internal/webauthn, fuzz: FuzzDecodeCBOR }
           - { pkg: ./internal/webauthn, fuzz: FuzzParseAuthData }
+          - { pkg: ./internal/oidc, fuzz: FuzzParseJWT }
           - { pkg: ./internal/inject, fuzz: FuzzReceivePackCommands }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -236,6 +236,20 @@ linters:
           allow:
             - $gostd
             - icaro/internal/webauthn
+        # OpenID sign-in (ADR 0064) parses ID tokens from the network: a
+        # foundation package, standard library only, as webauthn. Its fake
+        # provider for tests imports nothing else but it.
+        oidc:
+          files: ["**/internal/oidc/*.go", "!$test"]
+          list-mode: strict
+          allow:
+            - $gostd
+        oidctest:
+          files: ["**/internal/oidc/oidctest/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - icaro/internal/oidc
         egress-proxy:
           # A foundation package with one exception: it imports the address
           # guard it shares with the integration executor, internal/netguard,

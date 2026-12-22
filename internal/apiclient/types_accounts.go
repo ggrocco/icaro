@@ -15,6 +15,16 @@ type User struct {
 	Passkeys      int        `json:"passkeys"`
 	TOTP          bool       `json:"totp"`
 	RecoveryCodes int        `json:"recovery_codes"`
+	Identities    []Identity `json:"identities"`
+}
+
+// Identity is a user's link to an OpenID provider (ADR 0064).
+// It mirrors the JSON of accounts.Identity.
+type Identity struct {
+	Provider   string     `json:"provider"`
+	Email      string     `json:"email"`
+	Bound      bool       `json:"bound"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
 
 // NewUser creates a user.
