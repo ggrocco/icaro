@@ -164,6 +164,8 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
   - deletes a ref;
   - creates or updates a tag.
 
+  The whole push fails, not only the refused commands, so a push never lands half-checked. The relay also refuses what it cannot check: a compressed body (GitHub would decompress it, and act on commands the relay never read), a signed push (`push-cert`), and more than 1 MiB or 1,000 commands before the pack. A body that is only a flush packet is git's probe before a large push; it updates nothing and is forwarded. Ref names must pass git's `check-ref-format` rules before they are matched, and a `*` entry matches a branch with at least one more character, so `icaro/*` does not allow `icaro/`.
+
   A fuzz target, `FuzzReceivePackCommands` in `internal/inject`, covers the parser.
 - **Force pushes** cannot be told apart from ordinary pushes without the object graph. The branches are the factory's own, so the docs recommend a GitHub ruleset that protects the default and release branches as a second line.
 - The pull request is opened by the `create-pull-request` action after the step, not by the agent. The step needs no `pull_requests` permission, and the pull request's body comes from the step's `result`, which a person reads before merging.

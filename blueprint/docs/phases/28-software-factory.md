@@ -71,6 +71,8 @@ The phase is built in four parts, each with its own exit:
   - every refused push is logged per step with the refs it named.
 
   `FuzzReceivePackCommands` covers the command-list parser; its crashers go under `testdata/fuzz/`.
+
+  *Started ahead of spike S13: `internal/inject/receivepack.go` reads the command list (`ReadReceivePack`), checks it against a push list (`PushPolicy`, `ValidatePushPattern`) and builds the refusal git shows (`RefusalReport`), tested against real `git push` through `git http-backend` and fuzzed. Wiring it into a `github` relay target, the token split and the per-step log wait on Phase 18 Part C.*
 - [ ] **Security doc.** [Security](../03-security.md) lists the push limit and the git/API token split with the relay's other rules.
 
 ### Part D — the factory
