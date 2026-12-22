@@ -1,9 +1,11 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -110,6 +112,17 @@ func newExecFixtureWith(t *testing.T, manifests map[string]string) *execFixture 
 
 	f := &execFixture{secrets: sec, hits: &atomic.Int32{}, last: make(chan *http.Request, 10)}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the whole request before any reply. The executor sends
+		// Connection: close, so a server that answers early closes the
+		// connection while the client may still be writing the body, and
+		// the request fails with a broken pipe or a reset (seen in CI
+		// on TestCheckRunsReport). Real APIs read what they are sent.
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		f.hits.Add(1)
 		f.last <- r.Clone(context.Background())
 		f.respond(w, r)
