@@ -25,6 +25,7 @@ These pages describe how to use what is built. The design (architecture, decisio
 - [User accounts](accounts.md): passkeys, an authenticator app and recovery codes for each person who signs in
 - [Desktop app](desktop.md): the menu bar app, notifications, launch at login
 - [Windows](windows.md): WSL2, or `icaro.exe` as a client of a daemon elsewhere
+- [Docker](docker.md): run the daemon from its published image, releases or edge builds of `main`
 - [Usage tracking](#usage-tracking)
 - [CLI reference](cli.md) (generated)
 

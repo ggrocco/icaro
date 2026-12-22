@@ -78,7 +78,7 @@ Once CI passes on the tagged commit, approve the `release` environment in the wo
 3. In Settings → Secrets and variables → Actions → Variables, add `ICARO_RELEASE_PUBKEY` with the printed public key: the `public key (base64)` value, or the whole PEM block. It can be a repository variable or a variable of the `release` environment. It is embedded in every binary and in `install.sh`.
 4. Optional: add `HOMEBREW_TAP_TOKEN` to the `release` environment, a fine-grained token with contents write access to `ggrocco/homebrew-tap`. Without it the release still publishes, and the cask is not pushed.
 5. Optional: the `MACOS_*` and `APPLE_*` secrets listed at the top of `release.yml`, to sign and notarize the desktop app. Without them it is signed ad hoc.
-6. The `agent-image` job pushes to `ghcr.io/ggrocco/icaro-agent-base` (the default in `config.DefaultAgentImage`), in the namespace of this repository's owner, so the workflow's `GITHUB_TOKEN` creates the package on the first release. GHCR creates it private: after that first release, set its visibility to public (the package's settings page), or `icaro setup` cannot pull it. A fork sets the `AGENT_IMAGE` variable to an image it can push. The `browser-image` job then builds `ghcr.io/ggrocco/icaro-agent-browser` on that base image, by digest; make it public the same way, and a fork sets `BROWSER_IMAGE`.
+6. The `agent-image` job pushes to `ghcr.io/ggrocco/icaro-agent-base` (the default in `config.DefaultAgentImage`), in the namespace of this repository's owner, so the workflow's `GITHUB_TOKEN` creates the package on the first release. GHCR creates it private: after that first release, set its visibility to public (the package's settings page), or `icaro setup` cannot pull it. A fork sets the `AGENT_IMAGE` variable to an image it can push. The `browser-image` job then builds `ghcr.io/ggrocco/icaro-agent-browser` on that base image, by digest; make it public the same way, and a fork sets `BROWSER_IMAGE`. The `daemon-image` job pushes the daemon to `ghcr.io/ggrocco/icaro` and the `computer-image` job to `ghcr.io/ggrocco/icaro-computer`; make both public the same way, and a fork sets `DAEMON_IMAGE` and `COMPUTER_IMAGE`.
 
 The `release` job fails first thing, before it builds anything, when the signing key or public key is missing.
 
@@ -87,8 +87,8 @@ The `release` job fails first thing, before it builds anything, when the signing
 The release is gated:
 
 1. `tag-on-main` refuses a tag whose commit is not on `main`.
-2. `ci` runs the whole [`ci.yml`](.github/workflows/ci.yml) on the tagged commit: lint, race tests, the coverage gate, fuzzing, integration, e2e, the desktop app, and the agent image.
-3. The jobs that publish (`release`, `macos-app`, `linux-app`, `agent-image`) run in the `release` environment and wait for a reviewer's approval.
+2. `ci` runs the whole [`ci.yml`](.github/workflows/ci.yml) on the tagged commit: lint, race tests, the coverage gate, fuzzing, integration, e2e, the desktop app, and the daemon, agent and computer images.
+3. The jobs that publish (`release`, `macos-app`, `linux-app`, and the `daemon-image`, `agent-image`, `computer-image` and `browser-image` jobs) run in the `release` environment and wait for a reviewer's approval.
 
 Every third-party action is pinned to a commit SHA with its version in a comment; Dependabot proposes the bumps. goreleaser, syft, and cosign run at exact versions.
 
@@ -99,3 +99,7 @@ These repository settings back the gates and must stay in place:
 - **Environment `release`** (Settings → Environments): required reviewers (at least one maintainer other than the tagger when there is one), "Prevent self-review", and deployment tags limited to `v*`. It holds the secrets `ICARO_SIGNING_KEY`, `HOMEBREW_TAP_TOKEN`, `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD`. Delete any repository-level copies of them, so no other workflow can read them.
 - **Tag ruleset** for `v*` (Settings → Rules → Rulesets): only maintainers may create tags, and no one may update or delete them.
 - **Branch protection on `main`**: pull requests with passing CI and code-owner review (see [CODEOWNERS](.github/CODEOWNERS)), no force pushes.
+
+### Edge images
+
+[`edge.yml`](.github/workflows/edge.yml) publishes the daemon, agent base and computer images as `edge` and `edge-<sha>` after every push to `main` whose CI passed, and only while that commit is still `main`'s tip ([ADR 0062](blueprint/docs/adr/0062-published-daemon-and-edge-images.md)). It never moves `latest` or a version tag. It needs no environment and no secret: its jobs push with the workflow's `GITHUB_TOKEN` and sign with cosign keyless under `edge.yml`'s identity. The images go to the same packages as the releases (the same `DAEMON_IMAGE`, `AGENT_IMAGE` and `COMPUTER_IMAGE` variables). Whichever workflow pushes first creates a package, private: set `ghcr.io/ggrocco/icaro` and `ghcr.io/ggrocco/icaro-computer` to public after the first edge run, as for the release packages. To use edge images, see [Run the daemon in Docker](docs/docker.md#try-edge-images).

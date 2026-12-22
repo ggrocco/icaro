@@ -36,6 +36,12 @@ updates:
     directory: /images/computer
     schedule:
       interval: weekly
+  # The daemon image (ADR 0062): the Node, Go and Debian stages, each by
+  # digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

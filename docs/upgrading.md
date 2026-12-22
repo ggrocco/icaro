@@ -57,6 +57,8 @@ When a release is available:
 
 If a package manager installed icaro (Homebrew, a `.deb` or `.rpm`), the notice names the command to run instead, and the daemon never replaces that binary itself.
 
+A daemon running from the published container image never replaces its binary either, even as root: the notice says to pull a newer image and recreate the container ([Run the daemon in Docker](docker.md#upgrade)).
+
 | Setting | Default | Effect |
 |---|---|---|
 | `update.check` | `true` | `false` makes no request to the release source at all |
@@ -85,7 +87,7 @@ Some releases are never installed automatically:
 
 - **No quiet moment within `update.max_defer`.** The staged install stops waiting, and `icaro doctor` warns. Install it with `icaro update --yes`, or with `POST /api/v1/update/install` (`admin`), which installs at once without waiting.
 - **The release's `release.json` sets `requires_manual: true`.** That file is listed in the signed `checksums.txt`. The daemon only notifies; install the release by hand after reading its notes.
-- **An install the daemon may not replace.** This covers a package manager's binary, an unwritable one, and Windows.
+- **An install the daemon may not replace.** This covers a package manager's binary, an unwritable one, the [container image](docker.md)'s, and Windows.
 - **A daemon nothing would bring back.** Only a daemon run by the login service (`icaro service install`), or started detached (`icaro serve --background`, the CLI's auto-start, the desktop app), installs on its own. A daemon in a terminal, as a container's main process, or under another supervisor would end with its process, and a supervisor that restarts on failure does not restart one that exits cleanly. Such a daemon only records that the release waits for a person: install it from the web UI or with `icaro update --yes`.
 
 On Postgres the daemon writes no snapshot: back the database up yourself. A rolled-back install shows in `icaro doctor`, `icaro update --check`, the web UI (until you dismiss it) and a desktop notification.

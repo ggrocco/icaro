@@ -124,6 +124,14 @@ app-macos:
 app-linux:
 	desktop/build/package-linux.sh bin $(VERSION)
 
+DAEMON_IMAGE ?= ghcr.io/ggrocco/icaro:$(VERSION)
+
+# The daemon image (ADR 0062): icaro serve with the web UI, built entirely
+# inside Docker (no local Go or Node needed). docs/docker.md runs it.
+.PHONY: image-daemon
+image-daemon:
+	docker build --build-arg VERSION=$(VERSION) -t $(DAEMON_IMAGE) .
+
 AGENT_IMAGE ?= ghcr.io/ggrocco/icaro-agent-base:$(VERSION)
 AGENT_ARCH  ?= $(shell go env GOARCH)
 

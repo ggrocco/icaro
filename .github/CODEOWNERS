@@ -19,6 +19,7 @@
 /hack/sign/ @ggrocco
 /images/agent-base/ @ggrocco
 /images/agent-browser/ @ggrocco
+/Dockerfile @ggrocco
 /install.sh @ggrocco
 /.goreleaser.yaml @ggrocco
 /.github/workflows/ @ggrocco
