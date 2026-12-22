@@ -313,7 +313,16 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 		{"github", "github_check_suite_rerequested.json", "check_suite.rerequested", func(s string, b []byte) map[string]string { return ghHeaders("check_suite", "cs2", s, b) },
 			map[string]any{"app_id": float64(2345), "head_sha": "ce587453ced02b1526dfb4cb910479d431683101", "head_branch": "changes", "sender": "octocat", "installation_id": float64(1234567)}},
 		{"github", "github_issue_comment.json", "issue_comment.created", func(s string, b []byte) map[string]string { return ghHeaders("issue_comment", "c1", s, b) },
-			map[string]any{"issue_number": float64(7), "is_pull_request": true, "comment": "/icaro review"}},
+			map[string]any{"issue_number": float64(7), "is_pull_request": true, "comment": "/icaro review", "author_association": nil, "sender": "hubot", "sender_type": nil}},
+		{"github", "github_issues_labeled.json", "issues.labeled", func(s string, b []byte) map[string]string { return ghHeaders("issues", "i1", s, b) },
+			map[string]any{"issue_number": float64(7), "label": "icaro:triage", "author_association": "NONE", "sender": "maintainer", "sender_type": "User",
+				"body": "Please add a dark theme.", "installation_id": float64(1234567)}},
+		{"github", "github_issues_opened.json", "issues.opened", func(s string, b []byte) map[string]string { return ghHeaders("issues", "i2", s, b) },
+			map[string]any{"issue_number": float64(8), "label": nil, "body": nil, "installation_id": float64(0), "author": "bo"}},
+		{"github", "github_pull_request_review.json", "pull_request_review.submitted", func(s string, b []byte) map[string]string {
+			return ghHeaders("pull_request_review", "r1", s, b)
+		}, map[string]any{"pr_number": float64(12), "review_state": "changes_requested", "head_ref": "icaro/issue-7", "head_repo": "acme/app",
+			"base_repo": "acme/app", "author_association": "MEMBER", "review_body": "Please add a test."}},
 		{"gitlab", "gitlab_merge_request.json", "merge_request.opened", func(s string, b []byte) map[string]string {
 			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Event-UUID": "g1"}
 		}, map[string]any{"mr_iid": float64(12), "project_id": float64(15), "sha": "da1560886d4f094c3e6c9ef40349f7d38b5d27d7"}},
@@ -323,6 +332,15 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 		{"gitlab", "gitlab_pipeline.json", "pipeline.updated", func(s string, b []byte) map[string]string {
 			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Pipeline Hook", "X-Gitlab-Event-UUID": "g3"}
 		}, map[string]any{"pipeline_id": float64(31), "project_id": float64(1), "status": "success", "ref": "feature-x", "sha": "bcbb5ec396a2c0f828686f14fac9b80b780504f2", "source": "merge_request_event", "user": "root"}},
+		{"gitlab", "gitlab_issue_updated.json", "issue.updated", func(s string, b []byte) map[string]string {
+			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Issue Hook", "X-Gitlab-Event-UUID": "g4"}
+		}, map[string]any{"issue_iid": float64(23), "project_id": float64(15), "user": "maintainer", "user_id": float64(4), "description": "Please add a dark theme."}},
+		{"gitlab", "gitlab_issue_opened.json", "issue.opened", func(s string, b []byte) map[string]string {
+			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Issue Hook", "X-Gitlab-Event-UUID": "g5"}
+		}, map[string]any{"issue_iid": float64(24), "description": nil, "user": "ana"}},
+		{"gitlab", "gitlab_note_issue.json", "note.issue", func(s string, b []byte) map[string]string {
+			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Note Hook", "X-Gitlab-Event-UUID": "g6"}
+		}, map[string]any{"issue_iid": float64(23), "note": "/icaro plan", "author_id": float64(4)}},
 		{"jira", "jira_issue_created.json", "issue.created", hmacHeader("X-Hub-Signature", "sha256="),
 			map[string]any{"issue_key": "ENG-12", "issue_type": "Bug", "project": "ENG"}},
 		{"linear", "linear_issue_create.json", "issue.created", hmacHeader("Linear-Signature", ""),

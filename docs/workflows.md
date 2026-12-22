@@ -44,11 +44,14 @@ steps:
 | `name` | `^[a-z][a-z0-9-]{2,62}$`; applying the same name stores a new version |
 | `description` | Free text, at most 500 characters |
 | `concurrency` | `allow` (default), `forbid`, `queue` or `replace`; see [Concurrency](#concurrency) |
+| `concurrency_key` | Applies `concurrency` per key instead of per workflow, such as one run per issue; see [One run per issue](#one-run-per-issue) |
+| `limits` | `runs_per_key`, a cap on runs per key in 24 hours, and `finally_timeout`; see [One run per issue](#one-run-per-issue) and [Finally steps](#finally-steps) |
 | `env` | Environment for every step; values may use `${{ }}`, including `${{ secrets.NAME }}` |
 | `triggers` | `type: manual`, `type: cron` with `cron:`, `type: call` (other workflows may [call it](#calling-workflows)), or an integration event; see [Integrations](integrations.md) |
 | `checks` | Commit checks the daemon reports for the run to GitHub, GitLab or another integration with a reporter; see [Commit checks](#commit-checks) |
 | `outputs` | Workflow outputs: a map from name to an expression over the steps' outputs, evaluated when a run succeeds. A [call step](#calling-workflows) that calls the workflow returns them. |
 | `steps` | The DAG; at least one step |
+| `finally` | Steps that run after the DAG, whatever its outcome; see [Finally steps](#finally-steps) |
 
 ## Steps
 
@@ -221,7 +224,38 @@ steps:
 - **Memory.** The step gets the memory MCP tools unless it sets `memory: false`. The daemon scopes them to the run's project, else the step's repository, else the workflow.
 - **Failures.** An expired login fails the step with **Sign in required** and the `icaro login <profile>` command, without a retry. A usage limit or a CLI error fails the attempt, and `retry` runs it again from a fresh home. While a step of a profile runs, `icaro login <profile>` is refused.
 - **Usage.** The tokens the CLI reports are recorded on the step, shown on the run page and counted by `icaro usage` (per run and step). An attempt that times out or is killed keeps the tokens its messages reported (Claude Code; Codex reports none until a turn completes). Subscription profiles show tokens only; `inject` profiles also show the CLI's cost, labelled an estimate.
-- **Untrusted input.** A prompt that reads `trigger.*` in a workflow with an integration trigger carries text an outsider may have written, so prompt injection is the expected case. Validation warns, naming the profile. The agent can still reach only its profile's allowlist, its workspace, its own home layer and its memory scope; it has no daemon API and no secrets you did not pass in `env`. Keep the profile's allowlist narrow and pass the agent only what it needs.
+- **Untrusted input.** A prompt that reads `trigger.*` in a workflow with an integration trigger carries text an outsider may have written, so prompt injection is the expected case. Validation warns, naming the profile, and suggests `untrusted` (below). The agent can still reach only its profile's allowlist, its workspace, its own home layer and its memory scope; it has no daemon API and no secrets you did not pass in `env`. Keep the profile's allowlist narrow and pass the agent only what it needs.
+
+### Untrusted input
+
+Put text from outside the workflow, such as an issue's title and body or a review comment, in `agent.untrusted` instead of the prompt ([ADR 0063](../blueprint/docs/adr/0063-software-factory.md)):
+
+```yaml workflow
+version: 1
+name: plan-issue
+triggers:
+  - integration: github
+    event: issues.labeled
+    filter: trigger.label == 'icaro:triage' && trigger.sender_type != 'Bot'
+steps:
+  - id: comments
+    uses: github.list-issue-comments
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
+  - id: plan
+    needs: [comments]
+    repository: { ref: "${{ trigger.repo }}" }
+    agent:
+      prompt: |
+        Write an implementation plan for the issue below as Markdown.
+        Do not change any files.
+      untrusted:
+        issue: "${{ trigger.title }}\n\n${{ trigger.body }}"
+        comments: "${{ steps.comments.outputs.bodies }}"
+```
+
+- Each value is a template with the prompt's roots, never `secrets`. The engine renders it, cuts it to 64 KiB with a note, wraps it in an untrusted-data envelope labeled `<workflow>/<step>/<name>` (the one bots use, [ADR 0052](../blueprint/docs/adr/0052-bot-inbox-and-delegation.md)), and appends the envelopes after the prompt in name order, under a heading that says they are data.
+- The step's log names each input and its size, not its text. The run page shows the whole prompt the agent got.
+- The envelope gives the model a clear line between your instructions and outside text. It does not make injection impossible: the profile's allowlist, the step's permissions and the people who set the labels remain the boundaries.
 
 ## Calling workflows
 
@@ -381,7 +415,7 @@ steps:
 
 - **Roots:** `steps`, `trigger`, `env`, `secrets`, `run` (`run.id`), `workflow` (`workflow.name`, `workflow.version`). A `when` cannot read `secrets`: whether a step ran is visible to anyone who can see the run, so a condition on a secret would leak it a bit at a time.
 - **Operators:** `== != < <= > >= && || !`, parentheses, literals (`'text'`, `"text"`, numbers, `true`, `false`, `null`) and indexing (`headers['x-github-event']`, `trigger.labels[0]`). There is no arithmetic.
-- **Functions:** `contains startsWith endsWith lower upper trim length toJSON fromJSON join split format coalesce string number`, plus `has(ref)`. A missing key is an error, except in `has(ref)`, which is then false, and in `coalesce(...)`, which reads it as null: `coalesce(trigger.label, 'none')`.
+- **Functions:** `contains startsWith endsWith lower upper trim length toJSON fromJSON join split format coalesce string number pluck without`, plus `has(ref)`. A missing key is an error, except in `has(ref)`, which is then false, and in `coalesce(...)`, which reads it as null: `coalesce(trigger.label, 'none')`. `pluck(list, field)` takes one field of each object in a list, and `without(a, b)` keeps the elements of `a` not in `b`; both read null as an empty list: `without(trigger.labels, trigger.previous_labels)`.
 - **Templates:** a string that is exactly one `${{ }}` keeps the value's type, so `number: ${{ trigger.pr_number }}` passes a number. Mixed text renders values as strings, and objects as JSON.
 - **Conditions** (`when`, trigger `filter`) must evaluate to a boolean. There is no truthiness.
 
@@ -440,6 +474,100 @@ Write multi-line commands, and any command that contains ` #`, as a block scalar
 | `replace` | Cancel the active runs; the new run starts once they have stopped |
 
 The policy is checked and the run created in one transaction, so concurrent triggers cannot both slip past `forbid`. Webhook and cron runs carry an idempotency key, so a retried delivery or a repeated cron tick never starts a second run.
+
+### One run per issue
+
+`concurrency_key` applies the policy among runs with the same rendered key, not the whole workflow, and `limits.runs_per_key` caps how many runs one key starts in 24 hours ([ADR 0063](../blueprint/docs/adr/0063-software-factory.md)):
+
+```yaml workflow
+version: 1
+name: triage-issue
+concurrency: forbid
+concurrency_key: "${{ trigger.repo }}#${{ trigger.issue_number }}"
+limits: { runs_per_key: 5 }
+triggers:
+  - integration: github
+    event: issues.labeled
+    filter: trigger.label == 'icaro:triage'
+steps:
+  - id: ack
+    uses: github.create-issue-comment
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", body: "Looking at it." }
+```
+
+- Labeling issue 7 twice in a second starts one run; issues 7 and 8 run side by side. `queue` and `replace` work per key the same way.
+- The key is rendered when the run is enqueued, from `trigger`, `workflow` and workflow `env` values that read only those; never `secrets`, since it is stored and shown with the run. It is cut to 200 bytes. A key that renders empty covers the whole workflow, as without one.
+- A run past `runs_per_key` is skipped, and the webhook delivery records why (`limits.runs_per_key: 5 runs of key "acme/app#7" in the last 24h0m0s`). The cap needs a `concurrency_key`; without `limits` there is no cap.
+- `icaro runs list --key 'acme/app#7'` lists one key's runs; `icaro runs get` and the run page show a run's key.
+
+## Finally steps
+
+`finally` steps run once every step of the DAG is final, whatever the outcome: to label an issue blocked, comment with the run's id, or clean up after a failure.
+
+```yaml workflow
+version: 1
+name: build-issue
+triggers:
+  - integration: github
+    event: issues.labeled
+    filter: trigger.label == 'icaro:build'
+steps:
+  - id: build
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    command: make build
+finally:
+  - id: blocked
+    when: run.status != 'succeeded'
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:blocked] }
+  - id: comment
+    needs: [blocked]
+    when: run.status != 'succeeded'
+    uses: github.create-issue-comment
+    input:
+      repo: "${{ trigger.repo }}"
+      number: "${{ trigger.issue_number }}"
+      body: "Run ${{ run.id }} ${{ run.status }}: build ${{ steps.build.status }}."
+```
+
+- `run.status` reads `running` in the DAG and the DAG's outcome in `finally`: `succeeded`, `failed` or `cancelled`. A finally step reads any step's `steps.<id>.status`; a step that did not run has no outputs, so read them with `has()` or `coalesce()`.
+- Finally steps are `image` or `uses` steps. They `needs` only other finally steps, and no DAG step can read them. They form their own graph, with retries, timeouts and logs as usual, and are drawn after the DAG on the run page.
+- **Outcome.** A failed finally step fails a run whose DAG succeeded. A failed or cancelled run keeps its status.
+- **Cancel.** Cancelling a run stops its DAG, then runs `finally` within `limits.finally_timeout` (default `5m`, at most `1h`). Cancelling it again stops `finally` too.
+- **Restarts.** A daemon restart re-attaches to finally steps like any other. Commit checks report the run's state once `finally` is done.
+
+## Recovering failed steps
+
+`recover` lets an agent look at a failed step before it fails for good, fix what it can in the workspace, and decide whether the step runs again:
+
+```yaml workflow
+version: 1
+name: test-with-recovery
+triggers:
+  - type: manual
+steps:
+  - id: test
+    repository: { ref: "${{ trigger.repo }}" }
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    command: make test
+    retry: 1
+    recover:
+      max: 2
+      prompt: |
+        Flaky network tests may be retried as they are.
+        Never change a test to make it pass.
+  - id: report
+    needs: [test]
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+    command: echo "passed after ${{ run.recoveries }} recoveries"
+```
+
+- **When.** Once `retry` is spent and the last attempt failed. Not on cancel, shutdown, or a failure that no retry can fix (an expired login). Only on `image`, `uses` and `agent` steps of the DAG.
+- **What runs.** One headless turn of an agent profile, `recover.profile` or the first of `workflows.agent_profiles`, in the step's workspace, with the step's `timeout`. It gets built-in instructions, your `prompt`, and, inside an untrusted-data envelope, the failure: the step, its error and the end of its log (64 KiB, redacted). It gets no memory, no workflow env and no secrets.
+- **What it decides.** It writes `{"decision": "retry", "note": "…"}` or `"fail"` to `/icaro/output.json`. `retry` gives the step one more attempt; anything else, no decision, or a recovery that fails, fails the step with the reason recorded.
+- **What the retry knows.** `run.recovery_note` is the last note (empty before any) and `run.recoveries` how many recoveries ran. An agent step also gets the note as untrusted input named `recovery`.
+- **Bounds.** `max` (1 to 3, default 1) recoveries per step. The decision is recorded on the step before it is acted on, so a restart never asks twice. The recovery's tokens count on the step.
+- **Where to look.** `icaro runs get` lists each recovery with its decision, note and log (`icaro runs logs RUN STEP --attempt 1001`), and the run page shows them on the step.
 
 ## Parallelism
 

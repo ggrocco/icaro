@@ -96,12 +96,12 @@ type AuthConfig struct {
 	// than localhost must be https.
 	Origins []string `yaml:"origins"`
 	// OIDC are OpenID providers, such as Okta, that may sign in accounts
-	// an admin linked to them (ADR 0063).
+	// an admin linked to them (ADR 0064).
 	OIDC []OIDCProvider `yaml:"oidc"`
 }
 
 // OIDCProvider is an OpenID provider and this daemon's client
-// registration with it (ADR 0063).
+// registration with it (ADR 0064).
 type OIDCProvider struct {
 	// Name is the short name in URLs, links and `icaro user link`.
 	Name string `yaml:"name"`

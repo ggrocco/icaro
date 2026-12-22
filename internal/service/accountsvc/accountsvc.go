@@ -284,7 +284,7 @@ func mapErr(err error) error {
 	return err
 }
 
-// --- OpenID providers (ADR 0063) ---
+// --- OpenID providers (ADR 0064) ---
 
 // OIDCFlowTTL bounds a sign-in at a provider; the binding cookie lives
 // as long.

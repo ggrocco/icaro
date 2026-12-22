@@ -78,7 +78,7 @@ type Options struct {
 	// Now is the clock; nil is time.Now. The store keeps its own clock.
 	Now func() time.Time
 	// Providers are the OpenID providers accounts may sign in with (ADR
-	// 0063).
+	// 0064).
 	Providers []Provider
 }
 
@@ -135,7 +135,7 @@ type User struct {
 	Passkeys      int        `json:"passkeys"`
 	TOTP          bool       `json:"totp"`
 	RecoveryCodes int        `json:"recovery_codes"`
-	// Identities are the user's links to OpenID providers (ADR 0063).
+	// Identities are the user's links to OpenID providers (ADR 0064).
 	Identities []Identity `json:"identities"`
 }
 

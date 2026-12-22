@@ -5,7 +5,7 @@
 # use the App when its credentials exist, else the token.
 version: 1
 name: github
-description: GitHub repositories, pull requests, issues, commit statuses and check runs.
+description: GitHub repositories, pull requests, issues, labels, reviews, commit statuses and check runs.
 hosts: [api.github.com]
 config:
   base_url:
@@ -34,6 +34,9 @@ triggers:
         draft: "${{ body.pull_request.draft }}"
         merged: "${{ body.pull_request.merged }}"
         sender: "${{ body.sender.login }}"
+        head_repo: "${{ coalesce(body.pull_request.head.repo.full_name) }}"
+        base_repo: "${{ coalesce(body.pull_request.base.repo.full_name) }}"
+        sender_type: &sendertype "${{ coalesce(body.sender.type) }}"
         installation_id: &inst "${{ coalesce(body.installation.id, 0) }}"
     pull_request.synchronize:
       description: New commits were pushed to a pull request.
@@ -55,6 +58,7 @@ triggers:
         deleted: "${{ body.deleted }}"
         commit_count: "${{ length(body.commits) }}"
         compare_url: "${{ body.compare }}"
+        sender_type: *sendertype
         installation_id: *inst
     check_suite.completed:
       description: A check suite (CI on a commit) finished; see trigger.conclusion.
@@ -66,6 +70,7 @@ triggers:
         conclusion: "${{ body.check_suite.conclusion }}"
         app: "${{ body.check_suite.app.slug }}"
         url: "${{ body.check_suite.url }}"
+        sender_type: *sendertype
         installation_id: *inst
     check_run.rerequested:
       description: Someone pressed Re-run on a check run this App created. With a workflow checks block's rerun, the daemon reruns the run itself.
@@ -80,6 +85,7 @@ triggers:
         requested_action: "${{ coalesce(body.requested_action.identifier) }}"
         url: "${{ body.check_run.html_url }}"
         sender: "${{ body.sender.login }}"
+        sender_type: *sendertype
         installation_id: *inst
     check_run.requested_action:
       description: Someone pressed a button the check run offered; see trigger.requested_action.
@@ -94,6 +100,7 @@ triggers:
         head_branch: "${{ coalesce(body.check_suite.head_branch) }}"
         app_id: "${{ coalesce(body.check_suite.app.id, 0) }}"
         sender: "${{ body.sender.login }}"
+        sender_type: *sendertype
         installation_id: *inst
     issue_comment.created:
       description: A comment was added to an issue or pull request.
@@ -104,7 +111,59 @@ triggers:
         is_pull_request: "${{ has(body.issue.pull_request) }}"
         comment: "${{ body.comment.body }}"
         author: "${{ body.comment.user.login }}"
+        author_association: "${{ coalesce(body.comment.author_association) }}"
         url: "${{ body.comment.html_url }}"
+        sender: "${{ coalesce(body.sender.login) }}"
+        sender_type: *sendertype
+        installation_id: *inst
+    issues.opened:
+      description: An issue was opened.
+      match: "headers['x-github-event'] == 'issues' && body.action == 'opened'"
+      payload: &issue
+        action: "${{ body.action }}"
+        repo: "${{ body.repository.full_name }}"
+        issue_number: "${{ body.issue.number }}"
+        title: "${{ body.issue.title }}"
+        body: "${{ coalesce(body.issue.body) }}"
+        author: "${{ body.issue.user.login }}"
+        author_association: "${{ coalesce(body.issue.author_association) }}"
+        label: "${{ coalesce(body.label.name) }}"
+        labels: "${{ pluck(body.issue.labels, 'name') }}"
+        state: "${{ body.issue.state }}"
+        url: "${{ body.issue.html_url }}"
+        sender: "${{ body.sender.login }}"
+        sender_type: *sendertype
+        installation_id: *inst
+    issues.labeled:
+      description: A label was added to an issue; trigger.label names it.
+      match: "headers['x-github-event'] == 'issues' && body.action == 'labeled'"
+      payload: *issue
+    issues.unlabeled:
+      description: A label was removed from an issue; trigger.label names it.
+      match: "headers['x-github-event'] == 'issues' && body.action == 'unlabeled'"
+      payload: *issue
+    issues.closed:
+      description: An issue was closed.
+      match: "headers['x-github-event'] == 'issues' && body.action == 'closed'"
+      payload: *issue
+    pull_request_review.submitted:
+      description: A review was submitted on a pull request; see trigger.review_state.
+      match: "headers['x-github-event'] == 'pull_request_review' && body.action == 'submitted'"
+      payload:
+        repo: "${{ body.repository.full_name }}"
+        pr_number: "${{ body.pull_request.number }}"
+        review_id: "${{ body.review.id }}"
+        review_state: "${{ lower(body.review.state) }}"
+        review_body: "${{ coalesce(body.review.body) }}"
+        reviewer: "${{ body.review.user.login }}"
+        author_association: "${{ coalesce(body.review.author_association) }}"
+        head_ref: "${{ body.pull_request.head.ref }}"
+        head_sha: "${{ body.pull_request.head.sha }}"
+        head_repo: "${{ coalesce(body.pull_request.head.repo.full_name) }}"
+        base_repo: "${{ coalesce(body.pull_request.base.repo.full_name) }}"
+        url: "${{ body.review.html_url }}"
+        sender: "${{ body.sender.login }}"
+        sender_type: *sendertype
         installation_id: *inst
     installation.created:
       description: The GitHub App was installed on an account.
@@ -116,6 +175,7 @@ triggers:
         repository_selection: "${{ body.installation.repository_selection }}"
         suspended: "${{ body.installation.suspended_at != null }}"
         sender: "${{ body.sender.login }}"
+        sender_type: *sendertype
     installation.deleted:
       description: The GitHub App was uninstalled from an account.
       match: "headers['x-github-event'] == 'installation' && body.action == 'deleted'"
@@ -266,6 +326,131 @@ actions:
     outputs:
       id: "${{ response.body.id }}"
       state: "${{ response.body.state }}"
+  add-issue-labels:
+    description: Add labels to an issue or pull request; labels it already has are kept.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      number: { type: number, required: true, description: Issue or pull request number. }
+      labels: { type: array, required: true, description: Label names. }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/issues/${{ input.number }}/labels"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+      body:
+        json: { labels: "${{ input.labels }}" }
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
+    expect_status: [200]
+    outputs:
+      labels: "${{ pluck(response.body, 'name') }}"
+  remove-issue-label:
+    description: Remove one label from an issue or pull request. A label it does not have is not an error.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      number: { type: number, required: true, description: Issue or pull request number. }
+      name: { type: string, required: true, description: "The label name, used as a path segment." }
+    request:
+      method: DELETE
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/issues/${{ input.number }}/labels/${{ input.name }}"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
+    expect_status: [200, 404]
+    outputs:
+      status: "${{ response.status }}"
+  create-label:
+    description: Create a repository label. A label that already exists is not an error.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      name: { type: string, required: true }
+      color: { type: string, default: "ededed", description: "Hex colour, without the leading hash." }
+      description: { type: string, default: "" }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/labels"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+      body:
+        json: { name: "${{ input.name }}", color: "${{ input.color }}", description: "${{ input.description }}" }
+    app: { repository: "${{ input.repo }}", permissions: { issues: write } }
+    expect_status: [201, 422]
+    outputs:
+      status: "${{ response.status }}"
+  create-pull-request:
+    description: Open a pull request from a pushed branch.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      title: { type: string, required: true }
+      head: { type: string, required: true, description: The branch with the changes. }
+      base: { type: string, required: true, description: The branch to merge into. }
+      body: { type: string, default: "" }
+      draft: { type: boolean, default: false }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/pulls"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+      body:
+        json: { title: "${{ input.title }}", head: "${{ input.head }}", base: "${{ input.base }}", body: "${{ input.body }}", draft: "${{ input.draft }}" }
+    app: { repository: "${{ input.repo }}", permissions: { pull_requests: write } }
+    expect_status: [201]
+    outputs:
+      number: "${{ response.body.number }}"
+      url: "${{ response.body.html_url }}"
+  get-issue:
+    description: Read an issue's title, body, labels and state.
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      number: { type: number, required: true }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/issues/${{ input.number }}"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+    app: { repository: "${{ input.repo }}", permissions: { issues: read } }
+    expect_status: [200]
+    outputs:
+      title: "${{ response.body.title }}"
+      body: "${{ coalesce(response.body.body) }}"
+      author: "${{ response.body.user.login }}"
+      labels: "${{ pluck(response.body.labels, 'name') }}"
+      state: "${{ response.body.state }}"
+      url: "${{ response.body.html_url }}"
+  list-issue-comments:
+    description: List an issue's or pull request's comments, oldest first (up to 100).
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      number: { type: number, required: true }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/issues/${{ input.number }}/comments?per_page=100"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+    app: { repository: "${{ input.repo }}", permissions: { issues: read } }
+    expect_status: [200]
+    outputs:
+      count: "${{ length(response.body) }}"
+      bodies: "${{ pluck(response.body, 'body') }}"
+      authors: "${{ pluck(pluck(response.body, 'user'), 'login') }}"
+      associations: "${{ pluck(response.body, 'author_association') }}"
+  list-pull-request-review-comments:
+    description: List a pull request's review comments on lines of code (up to 100).
+    inputs:
+      repo: { type: string, required: true, description: "owner/name" }
+      number: { type: number, required: true, description: Pull request number. }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/repos/${{ input.repo }}/pulls/${{ input.number }}/comments?per_page=100"
+      headers: { Accept: application/vnd.github+json, X-GitHub-Api-Version: "2022-11-28" }
+      auth: [app, token]
+    app: { repository: "${{ input.repo }}", permissions: { pull_requests: read } }
+    expect_status: [200]
+    outputs:
+      count: "${{ length(response.body) }}"
+      bodies: "${{ pluck(response.body, 'body') }}"
+      paths: "${{ pluck(response.body, 'path') }}"
+      lines: "${{ pluck(response.body, 'line') }}"
+      authors: "${{ pluck(pluck(response.body, 'user'), 'login') }}"
 checks:
   check-runs:
     description: GitHub check runs, with the step table, annotations and Re-run. They need the GitHub App; with only a token, checks report commit statuses.

@@ -8,7 +8,7 @@ import (
 )
 
 // IdentityRow links an account to an identity at an OpenID provider (ADR
-// 0063). Subject is empty until the first sign-in binds it.
+// 0064). Subject is empty until the first sign-in binds it.
 type IdentityRow struct {
 	ID         string
 	UserID     string

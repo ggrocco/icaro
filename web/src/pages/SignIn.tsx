@@ -6,7 +6,7 @@ import { Logo } from "../components/icons";
 // AccountsSignIn is the sign-in page under auth.mode accounts (ADR 0062):
 // a passkey first, or a one-time code (from `icaro ui --user`, or a
 // recovery code) together with the authenticator app's code. With
-// auth.oidc, an OpenID provider such as Okta too (ADR 0063).
+// auth.oidc, an OpenID provider such as Okta too (ADR 0064).
 export function AccountsSignIn({
   code: linkCode,
   providers = [],

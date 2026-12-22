@@ -12,7 +12,8 @@ func env() Env {
 		"steps": map[string]any{
 			"build-app": map[string]any{"outputs": map[string]any{"url": "http://x", "count": float64(3), "ok": true}},
 		},
-		"trigger": map[string]any{"pr_number": float64(42), "labels": []any{"bug", "ui"}, "title": "Fix UI", "action": "opened"},
+		"trigger": map[string]any{"pr_number": float64(42), "labels": []any{"bug", "ui"}, "title": "Fix UI", "action": "opened",
+			"objs": []any{map[string]any{"title": "a", "id": float64(1)}, map[string]any{"title": "b"}}},
 		"env":     map[string]string{"STAGE": "prod"},
 		"headers": map[string]any{"x-github-event": "pull_request"},
 	}
@@ -47,6 +48,14 @@ func TestEval(t *testing.T) {
 		{"lower(upper('Ab'))", "ab"},
 		{"split('a,b', ',')", []any{"a", "b"}},
 		{"null == null", true},
+		{"pluck(trigger.objs, 'title')", []any{"a", "b"}},
+		{"pluck(trigger.objs, 'id')", []any{float64(1), nil}},
+		{"pluck(null, 'title')", []any{}},
+		{"without(trigger.labels, split('ui', ','))", []any{"bug"}},
+		{"without(trigger.labels, null)", []any{"bug", "ui"}},
+		{"without(null, trigger.labels)", []any{}},
+		{"without(pluck(trigger.objs, 'title'), split('b,c', ','))", []any{"a"}},
+
 		{"'b' > 'a'", true},
 	}
 	for _, c := range cases {
@@ -100,7 +109,9 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestTypeErrors(t *testing.T) {
-	for _, src := range []string{"trigger.title && true", "!trigger.title", "trigger.labels < 1", "trigger.title[0]", "lower(1)"} {
+	for _, src := range []string{"trigger.title && true", "!trigger.title", "trigger.labels < 1", "trigger.title[0]", "lower(1)",
+		"pluck(trigger.title, 'x')", "pluck(trigger.labels, 'x')", "pluck(trigger.objs, 1)",
+		"without(trigger.title, trigger.labels)", "without(trigger.labels, 'ui')"} {
 		e, err := Parse(src)
 		if err != nil {
 			t.Fatal(err)

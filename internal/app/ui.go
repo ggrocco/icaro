@@ -27,6 +27,15 @@ const (
 // uiWait is how long a call waits for the listener's goroutine.
 var uiWait = 5 * time.Second
 
+// A reopen after a handoff retries while the port is still held: the
+// daemon it replaces may still be closing its listener, and a closed
+// listener frees its port only once its Accept returns, which can lag
+// under load. uiReopenTries attempts, uiReopenBackoff apart.
+var (
+	uiReopenTries   = 50
+	uiReopenBackoff = 100 * time.Millisecond
+)
+
 func init() {
 	RegisterWirer(75, "ui", func(_ context.Context, a *App) error {
 		ui := &uiListener{addr: a.Cfg.Daemon.UIListen, handler: a.Handler, log: a, reqs: make(chan chan uiResult), keep: make(chan chan error),
@@ -135,8 +144,20 @@ func (u *uiListener) Run(ctx context.Context) error {
 		return url, nil
 	}
 	if u.reopenAsked() {
-		if _, err := open(); err != nil {
-			u.log.Log.Warn("ui listener not reopened after the update", "err", err)
+		for try := 1; ; try++ {
+			_, err := open()
+			if err == nil {
+				break
+			}
+			if try >= uiReopenTries {
+				u.log.Log.Warn("ui listener not reopened after the update", "err", err, "tries", try)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(uiReopenBackoff):
+			}
 		}
 	}
 	for {

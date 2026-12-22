@@ -3,7 +3,7 @@
 # token, bound to gitlab.com or your instance).
 version: 1
 name: gitlab
-description: GitLab merge requests, pushes, notes, pipelines and commit statuses.
+description: GitLab issues, labels, merge requests, pushes, notes, pipelines and commit statuses.
 hosts: [gitlab.com]
 config:
   base_url:
@@ -84,6 +84,43 @@ triggers:
         note: "${{ body.object_attributes.note }}"
         author: "${{ body.user.username }}"
         url: "${{ body.object_attributes.url }}"
+    issue.opened:
+      description: An issue was opened.
+      match: "body.object_kind == 'issue' && body.object_attributes.action == 'open'"
+      payload: &issue
+        action: "${{ body.object_attributes.action }}"
+        project: "${{ body.project.path_with_namespace }}"
+        project_id: "${{ body.project.id }}"
+        issue_iid: "${{ body.object_attributes.iid }}"
+        title: "${{ body.object_attributes.title }}"
+        description: "${{ coalesce(body.object_attributes.description) }}"
+        user: "${{ body.user.username }}"
+        user_id: "${{ body.user.id }}"
+        labels: "${{ pluck(coalesce(body.labels), 'title') }}"
+        previous_labels: "${{ pluck(coalesce(body.changes.labels.previous), 'title') }}"
+        labels_added: "${{ without(pluck(coalesce(body.changes.labels.current), 'title'), pluck(coalesce(body.changes.labels.previous), 'title')) }}"
+        labels_removed: "${{ without(pluck(coalesce(body.changes.labels.previous), 'title'), pluck(coalesce(body.changes.labels.current), 'title')) }}"
+        state: "${{ body.object_attributes.state }}"
+        url: "${{ body.object_attributes.url }}"
+    issue.updated:
+      description: An issue was updated; trigger.labels_added and trigger.labels_removed name label changes.
+      match: "body.object_kind == 'issue' && body.object_attributes.action == 'update'"
+      payload: *issue
+    issue.closed:
+      description: An issue was closed.
+      match: "body.object_kind == 'issue' && body.object_attributes.action == 'close'"
+      payload: *issue
+    note.issue:
+      description: A comment was added to an issue; check the author with get-project-member before acting on it.
+      match: "body.object_kind == 'note' && body.object_attributes.noteable_type == 'Issue'"
+      payload:
+        project: "${{ body.project.path_with_namespace }}"
+        project_id: "${{ body.project.id }}"
+        issue_iid: "${{ body.issue.iid }}"
+        note: "${{ body.object_attributes.note }}"
+        author: "${{ body.user.username }}"
+        author_id: "${{ coalesce(body.user.id, body.object_attributes.author_id) }}"
+        url: "${{ body.object_attributes.url }}"
 actions:
   create-mr-note:
     description: Comment on a merge request.
@@ -127,6 +164,105 @@ actions:
     outputs:
       id: "${{ response.body.id }}"
       status: "${{ response.body.status }}"
+  update-issue-labels:
+    description: Add and remove issue labels in one request; labels it already has, or lacks, are kept as they are.
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id (trigger.project_id). }
+      issue_iid: { type: number, required: true }
+      add: { type: array, default: [], description: Label names to add. }
+      remove: { type: array, default: [], description: Label names to remove. }
+    request:
+      method: PUT
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/issues/${{ input.issue_iid }}"
+      auth: token
+      body:
+        json: { add_labels: "${{ join(input.add, ',') }}", remove_labels: "${{ join(input.remove, ',') }}" }
+    expect_status: [200]
+    outputs:
+      labels: "${{ response.body.labels }}"
+  create-issue-note:
+    description: Comment on an issue.
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id (trigger.project_id). }
+      issue_iid: { type: number, required: true }
+      body: { type: string, required: true }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/issues/${{ input.issue_iid }}/notes"
+      auth: token
+      body:
+        json: { body: "${{ input.body }}" }
+    expect_status: [201]
+    outputs:
+      id: "${{ response.body.id }}"
+  create-label:
+    description: Create a project label. A label that already exists is not an error.
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id. }
+      name: { type: string, required: true }
+      color: { type: string, default: "#ededed" }
+      description: { type: string, default: "" }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/labels"
+      auth: token
+      body:
+        json: { name: "${{ input.name }}", color: "${{ input.color }}", description: "${{ input.description }}" }
+    expect_status: [201, 409]
+    outputs:
+      status: "${{ response.status }}"
+  create-merge-request:
+    description: Open a merge request from a pushed branch.
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id. }
+      source_branch: { type: string, required: true }
+      target_branch: { type: string, required: true }
+      title: { type: string, required: true, description: "Start it with Draft: to open a draft." }
+      description: { type: string, default: "" }
+    request:
+      method: POST
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/merge_requests"
+      auth: token
+      body:
+        json:
+          source_branch: "${{ input.source_branch }}"
+          target_branch: "${{ input.target_branch }}"
+          title: "${{ input.title }}"
+          description: "${{ input.description }}"
+    expect_status: [201]
+    outputs:
+      iid: "${{ response.body.iid }}"
+      url: "${{ response.body.web_url }}"
+  get-issue:
+    description: An issue's title, description, author, labels and state, for a step that a note or a call starts without them.
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id (trigger.project_id). }
+      issue_iid: { type: number, required: true }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/issues/${{ input.issue_iid }}"
+      auth: token
+    expect_status: [200]
+    outputs:
+      title: "${{ response.body.title }}"
+      description: "${{ coalesce(response.body.description) }}"
+      author: "${{ response.body.author.username }}"
+      labels: "${{ response.body.labels }}"
+      state: "${{ response.body.state }}"
+      url: "${{ response.body.web_url }}"
+  get-project-member:
+    description: "A user's access level in a project, inherited ones included: 0 when not a member, 10 guest, 15 planner, 20 reporter, 30 developer, 40 maintainer, 50 owner."
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id. }
+      user_id: { type: number, required: true, description: "The user's numeric id (trigger.author_id)." }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/members/all/${{ input.user_id }}"
+      auth: token
+    expect_status: [200, 404]
+    outputs:
+      access_level: "${{ coalesce(response.body.access_level, 0) }}"
+      username: "${{ coalesce(response.body.username) }}"
 checks:
   statuses:
     description: Commit statuses, shown on the merge request and in the commit's external pipeline.

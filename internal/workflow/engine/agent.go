@@ -81,11 +81,17 @@ func (rx *runExec) pinAgentImages(ctx context.Context) error {
 	if rx.e.d.Agents == nil {
 		return nil
 	}
+	var agents []*workflow.StepSpec
 	for i := range rx.spec.Steps {
 		st := &rx.spec.Steps[i]
-		if st.Kind() != workflow.KindAgent {
-			continue
+		if st.Kind() == workflow.KindAgent {
+			agents = append(agents, st)
 		}
+		if st.Recover != nil {
+			agents = append(agents, recoveryStep(st))
+		}
+	}
+	for _, st := range agents {
 		p, err := rx.agentProfile(st)
 		if err != nil || rx.images[p.Name] != "" {
 			continue // the step fails with the reason when it runs
@@ -108,6 +114,31 @@ type agentOutcome struct {
 
 // agentAttempt runs (or, with reattach, resumes) one agent-step attempt.
 func (rx *runExec) agentAttempt(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, env expr.Env, attempt int, reattach bool) (map[string]any, error) {
+	// The prompt never reads secrets (validation refuses them; they are
+	// not even in its environment).
+	penv := expr.Env{}
+	for k, v := range env {
+		if k != "secrets" {
+			penv[k] = v
+		}
+	}
+	prompt, err := expr.RenderString(st.Agent.Prompt, penv)
+	if err != nil {
+		row.Attempt = attempt
+		return nil, fmt.Errorf("prompt: %w", err)
+	}
+	more, notes, err := rx.untrustedInput(st, penv)
+	if err != nil {
+		row.Attempt = attempt
+		return nil, err
+	}
+	return rx.agentRun(ctx, st, row, env, attempt, reattach, prompt+more, notes...)
+}
+
+// agentRun runs one agent container with a prompt built by the caller:
+// an agent step's attempt, or a recovery (ADR 0063). notes open the log of
+// a new attempt.
+func (rx *runExec) agentRun(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, env expr.Env, attempt int, reattach bool, prompt string, notes ...string) (map[string]any, error) {
 	e := rx.e
 	if e.d.Agents == nil {
 		return nil, fmt.Errorf("%w: agent steps need the session manager", errNoRetry)
@@ -129,23 +160,13 @@ func (rx *runExec) agentAttempt(ctx context.Context, st *workflow.StepSpec, row 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNoRetry, err)
 	}
-	// The prompt never reads secrets (validation refuses them; they are
-	// not even in its environment).
-	penv := expr.Env{}
-	for k, v := range env {
-		if k != "secrets" {
-			penv[k] = v
-		}
-	}
-	prompt, err := expr.RenderString(st.Agent.Prompt, penv)
-	if err != nil {
-		row.Attempt = attempt
-		return nil, fmt.Errorf("prompt: %w", err)
-	}
 	r, err := rx.render(ctx, st, env, attempt)
 	if err != nil {
 		row.Attempt = attempt
 		return nil, err
+	}
+	if isRecovery(attempt) {
+		r.env = rx.withoutWorkflowEnv(r.env)
 	}
 	// prepare pinned every listed profile's image, or failed the run.
 	row.Profile, row.ImageDigest = prof.Name, rx.images[prof.Name]
@@ -207,6 +228,11 @@ func (rx *runExec) agentAttempt(ctx context.Context, st *workflow.StepSpec, row 
 	if err != nil {
 		cleanup()
 		return nil, err
+	}
+	if !reattach {
+		for _, n := range notes {
+			lc.line(n)
+		}
 	}
 	streamCtx, stopStream := context.WithCancel(context.WithoutCancel(ctx))
 	outcome := make(chan agentOutcome, 1)

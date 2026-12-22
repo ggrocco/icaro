@@ -28,11 +28,14 @@ type RunInfo struct {
 	TriggerKind string          `json:"trigger_kind"`
 	Trigger     json.RawMessage `json:"trigger"`
 	Concurrency string          `json:"concurrency"`
-	SessionID   string          `json:"session_id,omitempty"`
-	DeliveryID  string          `json:"delivery_id,omitempty"`
-	Actor       string          `json:"actor,omitempty"`
-	RootRunID   string          `json:"root_run_id"`
-	ParentRunID string          `json:"parent_run_id,omitempty"`
+	// ConcurrencyKey is the run's rendered key (ADR 0063); "" covers the
+	// whole workflow.
+	ConcurrencyKey string `json:"concurrency_key,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	DeliveryID     string `json:"delivery_id,omitempty"`
+	Actor          string `json:"actor,omitempty"`
+	RootRunID      string `json:"root_run_id"`
+	ParentRunID    string `json:"parent_run_id,omitempty"`
 	// Depth is how many calls deep the run is (0: a root, ADR 0038), and
 	// Outputs its workflow outputs once it succeeded.
 	Depth      int             `json:"depth"`
@@ -83,7 +86,14 @@ type StepInfo struct {
 	Call       *CallStepInfo   `json:"call,omitempty"`
 	Await      *AwaitInfo      `json:"await,omitempty"`
 	Bot        *BotStepInfo    `json:"bot,omitempty"`
+	// Finally marks a step of the workflow's finally graph, and
+	// Recoveries are the step's recoveries, oldest first (ADR 0063).
+	Finally    bool           `json:"finally,omitempty"`
+	Recoveries []RecoveryInfo `json:"recoveries,omitempty"`
 }
+
+// RecoveryInfo is one recovery of a step (ADR 0063).
+type RecoveryInfo = workflow.Recovery
 
 // AwaitInfo is the API view of an await step that started: the event it
 // waits for, the key rendered when it started, its deadline, and how it
@@ -246,10 +256,14 @@ func (s *Service) EnqueueRun(ctx context.Context, req workflow.EnqueueRequest) (
 	if kind == "" {
 		kind = workflow.RunTriggerManual
 	}
+	key, err := workflow.RenderConcurrencyKey(spec, trigger, version)
+	if err != nil {
+		return workflow.EnqueueResult{}, badRequest("%v", err)
+	}
 	run := &store.Run{
 		WorkflowID: w.ID, WorkflowName: w.Name, WorkflowVersion: version, TriggerKind: kind, TriggerJSON: string(tj),
 		IdempotencyKey: req.IdempotencyKey, Concurrency: policy, DeliveryID: req.DeliveryID, Actor: req.Actor,
-		RerunOf: req.RerunOf,
+		RerunOf: req.RerunOf, ConcurrencyKey: key, RunsPerKey: spec.RunsPerKey(),
 	}
 	var out store.PolicyOutcome
 	if req.ParentRunID != "" {
@@ -271,6 +285,13 @@ func (s *Service) EnqueueRun(ctx context.Context, req workflow.EnqueueRequest) (
 			}
 		}
 		return workflow.EnqueueResult{}, err
+	}
+	if out.CapReached > 0 {
+		// The key is rendered from the trigger's payload, so the daemon
+		// log gets the cap only; the skip reason, stored with the
+		// delivery, names the key.
+		s.log.Info("run skipped", "workflow", w.Name, "reason", "limits.runs_per_key", "runs", out.CapReached)
+		return workflow.EnqueueResult{Skipped: fmt.Sprintf("limits.runs_per_key: %d runs of key %q in the last %s", out.CapReached, key, store.RunsPerKeyWindow)}, nil
 	}
 	if b := out.Blocking; b != nil {
 		reason := fmt.Sprintf("concurrency forbid: run %s is %s", b.ID, b.Status)
@@ -469,9 +490,13 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 	agents := map[string]*workflow.AgentSpec{}
 	calls := map[string]*workflow.CallSpec{}
 	bots := map[string]*workflow.BotSpec{}
+	finally := map[string]bool{}
 	if v, err := s.store.GetWorkflowVersion(ctx, r.WorkflowID, r.WorkflowVersion); err == nil {
 		if spec, _, err := workflow.Parse([]byte(v.SpecYAML), workflow.Options{}); err == nil && spec != nil {
-			for _, st := range spec.Steps {
+			for _, st := range spec.Finally {
+				finally[st.ID] = true
+			}
+			for _, st := range spec.AllSteps() {
 				needs[st.ID], timeouts[st.ID], agents[st.ID], calls[st.ID], bots[st.ID] = st.Needs, st.Timeout, st.Agent, st.Call, st.Bot
 			}
 		}
@@ -497,8 +522,9 @@ func (s *Service) GetRun(ctx context.Context, id string) (*RunInfo, error) {
 		si := StepInfo{
 			ID: st.StepID, Kind: st.Kind, Needs: orEmpty(needs[st.StepID]), Status: st.Status, Attempt: st.Attempt, ExitCode: st.ExitCode,
 			Outputs: json.RawMessage(orJSON(st.OutputsJSON)), Error: st.Error, LogSize: st.LogSize,
-			StartedAt: tsp(st.StartedAt), FinishedAt: tsp(st.FinishedAt),
+			StartedAt: tsp(st.StartedAt), FinishedAt: tsp(st.FinishedAt), Finally: finally[st.StepID],
 		}
+		_ = json.Unmarshal([]byte(st.RecoveriesJSON), &si.Recoveries)
 		if a := byStep[st.StepID]; a != nil {
 			si.Approval = &ApprovalInfo{Message: a.Message, Decision: a.Decision, Actor: a.Actor, Comment: a.Comment, DecidedAt: tsp(a.DecidedAt)}
 			if d, err := time.ParseDuration(timeouts[st.StepID]); err == nil && st.StartedAt != nil && a.Decision == "" {
@@ -689,16 +715,17 @@ func (s *Service) ListRuns(ctx context.Context, workflowName, status string, lim
 }
 
 // RunQuery filters ListRunsFiltered. Root lists one run tree
-// (ADR 0038): the root and every run that shares it.
+// (ADR 0038): the root and every run that shares it. Key lists the runs
+// of one concurrency key (ADR 0063).
 type RunQuery struct {
-	Workflow, Status, Root string
-	Limit                  int
+	Workflow, Status, Root, Key string
+	Limit                       int
 }
 
 // ListRunsFiltered returns run summaries (no steps), newest first.
 func (s *Service) ListRunsFiltered(ctx context.Context, q RunQuery) ([]*RunInfo, error) {
 	workflowName := q.Workflow
-	f := store.RunFilter{Status: q.Status, RootRunID: q.Root, Limit: q.Limit}
+	f := store.RunFilter{Status: q.Status, RootRunID: q.Root, ConcurrencyKey: q.Key, Limit: q.Limit}
 	if workflowName != "" {
 		w, err := s.lookup(ctx, workflowName)
 		if err != nil {
@@ -825,7 +852,7 @@ func (s *Service) SubscribeRun(runID string) (*events.Subscription, error) {
 func runInfo(r *store.Run) *RunInfo {
 	return &RunInfo{
 		ID: r.ID, Workflow: r.WorkflowName, Version: r.WorkflowVersion, Status: r.Status, TriggerKind: r.TriggerKind,
-		Trigger: json.RawMessage(orJSON(r.TriggerJSON)), Concurrency: r.Concurrency, SessionID: r.SessionID,
+		Trigger: json.RawMessage(orJSON(r.TriggerJSON)), Concurrency: r.Concurrency, ConcurrencyKey: r.ConcurrencyKey, SessionID: r.SessionID,
 		DeliveryID: r.DeliveryID, Actor: r.Actor, RootRunID: r.RootRunID, ParentRunID: r.ParentRunID, RerunOf: r.RerunOf, Error: r.Error,
 		Depth: r.Depth, Outputs: json.RawMessage(orJSON(r.OutputsJSON)),
 		CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339), StartedAt: tsp(r.StartedAt), FinishedAt: tsp(r.FinishedAt),

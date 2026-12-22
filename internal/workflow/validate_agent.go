@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -70,36 +71,13 @@ func (v *validator) checkAgent(i int, st *StepSpec) {
 	if _, ok := st.Outputs[ResultOutput]; ok {
 		v.add(base+"/outputs/"+ResultOutput, fmt.Sprintf("%q is the built-in output of agent steps (the agent's final answer); pick another name", ResultOutput))
 	}
-	o := v.opts.Agents
-	if o == nil {
-		return
-	}
-	path := base + "/agent"
-	if a.Profile != "" {
-		path += "/profile"
-	}
-	if len(o.Profiles) == 0 {
-		v.add(path, "agent steps are off: no profile is listed in workflows.agent_profiles", AgentSettingHint)
-		return
-	}
-	prof, ok := o.AgentStepProfile(a)
-	if !ok {
-		msg := fmt.Sprintf("profile %q is not listed in workflows.agent_profiles", a.Profile)
-		if h := expr.Nearest(a.Profile, o.names()); h != "" {
-			v.add(path, msg, fmt.Sprintf("did you mean %q? (%s)", h, AgentSettingHint))
-		} else {
-			v.add(path, msg, "listed: "+strings.Join(o.names(), ", ")+" ("+AgentSettingHint+")")
+	for _, k := range sortedKeys(a.Untrusted) {
+		if !untrustedNameRe.MatchString(k) {
+			v.add(base+"/agent/untrusted/"+escape(k), fmt.Sprintf("invalid untrusted name %q", k), "use lowercase letters, digits and '_', starting with a letter")
 		}
-		return
 	}
-	agent, err := creds.LookupAgent(prof.Agent)
-	if err != nil {
-		v.add(path, err.Error())
-		return
-	}
-	spec, err := agent.Step()
-	if err != nil {
-		v.add(path, fmt.Sprintf("profile %q: %v", prof.Name, err))
+	agent, spec, ok := v.checkProfile(base+"/agent", a.Profile, "agent steps")
+	if !ok {
 		return
 	}
 	keys := make([]string, 0, len(a.Params))
@@ -123,6 +101,48 @@ func (v *validator) checkAgent(i int, st *StepSpec) {
 			v.add(pp, fmt.Sprintf("param %s %v", k, err), p.Description)
 		}
 	}
+}
+
+var untrustedNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// checkProfile resolves the profile an agent step or a recovery runs
+// under (empty is the first listed one) and its agent's step harness.
+// ok is false when validation cannot go further: agent options unknown,
+// or the profile unusable (reported at base, or base/profile when named).
+func (v *validator) checkProfile(base, profile, what string) (creds.Agent, *creds.StepSpec, bool) {
+	o := v.opts.Agents
+	if o == nil {
+		return creds.Agent{}, nil, false
+	}
+	path := base
+	if profile != "" {
+		path += "/profile"
+	}
+	if len(o.Profiles) == 0 {
+		v.add(path, what+" are off: no profile is listed in workflows.agent_profiles", AgentSettingHint)
+		return creds.Agent{}, nil, false
+	}
+	prof, ok := o.AgentStepProfile(&AgentSpec{Profile: profile})
+	if !ok {
+		msg := fmt.Sprintf("profile %q is not listed in workflows.agent_profiles", profile)
+		if h := expr.Nearest(profile, o.names()); h != "" {
+			v.add(path, msg, fmt.Sprintf("did you mean %q? (%s)", h, AgentSettingHint))
+		} else {
+			v.add(path, msg, "listed: "+strings.Join(o.names(), ", ")+" ("+AgentSettingHint+")")
+		}
+		return creds.Agent{}, nil, false
+	}
+	agent, err := creds.LookupAgent(prof.Agent)
+	if err != nil {
+		v.add(path, err.Error())
+		return creds.Agent{}, nil, false
+	}
+	spec, err := agent.Step()
+	if err != nil {
+		v.add(path, fmt.Sprintf("profile %q: %v", prof.Name, err))
+		return creds.Agent{}, nil, false
+	}
+	return agent, spec, true
 }
 
 // checkOutputsAndEnv validates declared outputs and env names (image and
@@ -196,7 +216,7 @@ func Warnings(s *Spec, opts Options) Issues {
 		out = append(out, Issue{
 			Path:    fmt.Sprintf("/steps/%d/agent/prompt", i),
 			Message: fmt.Sprintf("the prompt includes trigger data from an integration event, which an outsider may have written; the agent runs with %s's egress allowlist and credentials", who),
-			Hint:    "treat the trigger text as untrusted: keep the profile's allowlist narrow and pass only what the step needs",
+			Hint:    "move the trigger text into agent.untrusted, which wraps it in an untrusted-data envelope (ADR 0063), keep the profile's allowlist narrow and pass only what the step needs",
 		})
 	}
 	return append(out, botWarnings(s)...)

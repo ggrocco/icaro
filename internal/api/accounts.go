@@ -28,7 +28,7 @@ func RegisterAccounts(s *Server, as *accountsvc.Service) {
 	m.HandleFunc("POST /api/v1/auth/passkey/begin", h.csrf(h.passkeyBegin))
 	m.HandleFunc("POST /api/v1/auth/passkey/finish", h.csrf(h.passkeyFinish))
 	m.HandleFunc("POST /api/v1/auth/fallback", h.csrf(h.fallback))
-	// OpenID providers (ADR 0063). start and callback are top-level
+	// OpenID providers (ADR 0064). start and callback are top-level
 	// navigations, so they cannot carry the CSRF header: the state, the
 	// nonce and a binding cookie set at start protect them instead.
 	m.HandleFunc("GET /api/v1/auth/oidc/{provider}/start", h.oidcStart)

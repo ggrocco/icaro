@@ -212,7 +212,7 @@ function AddUser({ onCreated }: { onCreated: (c: UserCreated) => void }) {
   );
 }
 
-// LinkIdentity lets a user sign in at an OpenID provider (ADR 0063): the
+// LinkIdentity lets a user sign in at an OpenID provider (ADR 0064): the
 // first sign-in there whose verified email matches binds that identity.
 function LinkIdentity({ users, providers, onLinked }: { users: AccountUser[]; providers: Provider[]; onLinked: () => void }) {
   const [form, setForm] = useState({

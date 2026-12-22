@@ -18,7 +18,7 @@ type User struct {
 	Identities    []Identity `json:"identities"`
 }
 
-// Identity is a user's link to an OpenID provider (ADR 0063).
+// Identity is a user's link to an OpenID provider (ADR 0064).
 // It mirrors the JSON of accounts.Identity.
 type Identity struct {
 	Provider   string     `json:"provider"`

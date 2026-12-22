@@ -1,8 +1,8 @@
-# Phase 28 — Sign-in with Okta and other OpenID providers
+# Phase 29 — Sign-in with Okta and other OpenID providers
 
-**Objective:** an account of [Phase 27](27-accounts.md) can also sign in at an OpenID provider such as Okta, as [ADR 0063](../adr/0063-oidc-sign-in.md) decides: linked by an admin, bound on first use, and stepped up with the account's passkey when the provider reports no multi-factor sign-in.
+**Objective:** an account of [Phase 27](27-accounts.md) can also sign in at an OpenID provider such as Okta, as [ADR 0064](../adr/0064-oidc-sign-in.md) decides: linked by an admin, bound on first use, and stepped up with the account's passkey when the provider reports no multi-factor sign-in.
 
-**Depends on:** see the [roadmap](../04-roadmap.md#dependencies). Entry needs Phase 27 built and ADR 0063 accepted.
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies). Entry needs Phase 27 built and ADR 0064 accepted.
 
 ## Deliverables
 
@@ -13,7 +13,7 @@
   - ID token verification: `iss`, `aud`, `azp`, `exp`, `iat`, `nbf`, nonce, and `amr`.
 
   Fuzz target: `FuzzParseJWT`. `internal/oidc/oidctest` is a fake provider on a loopback test server.
-- [x] **Store.** Migration `00040_user_identities` in both dialects. Binding a subject, spending a passkey's counter and opening the session are one transaction. Unlinking ends the sessions the link opened. Tests pass on SQLite and Postgres.
+- [x] **Store.** Migration `00041_user_identities` in both dialects. Binding a subject, spending a passkey's counter and opening the session are one transaction. Unlinking ends the sessions the link opened. Tests pass on SQLite and Postgres.
 - [x] **Config.** `auth.oidc`: name, label, issuer, client ID, the client secret's name, scopes and MFA methods, validated at load.
 - [x] **Accounts.** Start, callback, passkey step-up, link and unlink, and identities in the user view, in `internal/accounts`.
 - [x] **Service and API.** `GET /api/v1/auth/oidc/{provider}/start` and `/callback`, `POST /api/v1/auth/oidc/stepup/{begin,finish}`, `POST /api/v1/users/{name}/identities`, `DELETE /api/v1/users/{name}/identities/{provider}`, and the providers in `GET /api/v1/auth/mode`.

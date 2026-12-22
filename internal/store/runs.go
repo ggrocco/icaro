@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const runCols = `id, workflow_id, workflow_name, workflow_version, status, trigger_kind, input_json, root_run_id, parent_run_id, depth, rerun_of, library_hash, claimed_by, claimed_at, heartbeat_at, started_at, finished_at, cancel_requested_at, error, created_at, idempotency_key, concurrency, session_id, delivery_id, actor, wake_at, outputs_json`
+const runCols = `id, workflow_id, workflow_name, workflow_version, status, trigger_kind, input_json, root_run_id, parent_run_id, depth, rerun_of, library_hash, claimed_by, claimed_at, heartbeat_at, started_at, finished_at, cancel_requested_at, error, created_at, idempotency_key, concurrency, session_id, delivery_id, actor, wake_at, outputs_json, concurrency_key`
 
 func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var r Run
@@ -18,7 +18,7 @@ func scanRun(sc interface{ Scan(...any) error }) (*Run, error) {
 	var created string
 	err := sc.Scan(&r.ID, &r.WorkflowID, &r.WorkflowName, &r.WorkflowVersion, &r.Status, &r.TriggerKind, &r.TriggerJSON, &r.RootRunID,
 		&parent, &r.Depth, &rerun, &lib, &claimedBy, &claimedAt, &heartbeat, &started, &finished, &cancel, &r.Error, &created,
-		&idem, &r.Concurrency, &session, &delivery, &r.Actor, &wake, &r.OutputsJSON)
+		&idem, &r.Concurrency, &session, &delivery, &r.Actor, &wake, &r.OutputsJSON, &r.ConcurrencyKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -52,11 +52,18 @@ func (s *Store) CreateRun(ctx context.Context, r *Run, steps []StepInit) error {
 	return err
 }
 
+// RunsPerKeyWindow is the window a run's RunsPerKey cap counts over.
+const RunsPerKeyWindow = 24 * time.Hour
+
 // PolicyOutcome is what EnqueueRun's concurrency policy did.
 type PolicyOutcome struct {
 	// Blocking is the active run that made a forbid enqueue skip; no run
 	// was created.
 	Blocking *Run
+	// CapReached is the number of runs the key already started within
+	// RunsPerKeyWindow when it reached the run's RunsPerKey cap; no run
+	// was created (ADR 0063).
+	CapReached int
 	// Replaced are the runs a replace enqueue cancelled (queued ones) or
 	// flagged for cancellation (running ones), as they were before.
 	Replaced []*Run
@@ -118,8 +125,19 @@ func (s *Store) enqueue(ctx context.Context, r *Run, steps []StepInit, b *CallBo
 				return ErrRootBudget
 			}
 		}
+		if r.RunsPerKey > 0 && r.ConcurrencyKey != "" {
+			var n int
+			if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM runs WHERE workflow_id = ? AND concurrency_key = ? AND created_at >= ?`),
+				r.WorkflowID, r.ConcurrencyKey, ts(r.CreatedAt.Add(-RunsPerKeyWindow))).Scan(&n); err != nil {
+				return err
+			}
+			if n >= r.RunsPerKey {
+				out.CapReached = n
+				return nil
+			}
+		}
 		if r.Concurrency == "forbid" || r.Concurrency == "replace" {
-			active, err := s.activeRunsTx(ctx, tx, r.WorkflowID)
+			active, err := s.activeRunsTx(ctx, tx, r.WorkflowID, r.ConcurrencyKey)
 			if err != nil {
 				return err
 			}
@@ -158,9 +176,16 @@ func (s *Store) enqueue(ctx context.Context, r *Run, steps []StepInit, b *CallBo
 	return out, err
 }
 
-func (s *Store) activeRunsTx(ctx context.Context, tx *sql.Tx, workflowID string) ([]*Run, error) {
-	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT `+runCols+` FROM runs WHERE workflow_id = ? AND status IN (?, ?, ?) ORDER BY created_at, id`),
-		workflowID, RunQueued, RunRunning, RunWaiting)
+// activeRunsTx lists a workflow's queued, running and waiting runs; with
+// a concurrency key, only those with the same key (ADR 0063).
+func (s *Store) activeRunsTx(ctx context.Context, tx *sql.Tx, workflowID, key string) ([]*Run, error) {
+	q := `SELECT ` + runCols + ` FROM runs WHERE workflow_id = ? AND status IN (?, ?, ?)`
+	args := []any{workflowID, RunQueued, RunRunning, RunWaiting}
+	if key != "" {
+		q += ` AND concurrency_key = ?`
+		args = append(args, key)
+	}
+	rows, err := tx.QueryContext(ctx, s.rebind(q+` ORDER BY created_at, id`), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -201,11 +226,11 @@ func (s *Store) fillRun(r *Run) {
 }
 
 func (s *Store) insertRun(ctx context.Context, tx *sql.Tx, r *Run, steps []StepInit) error {
-	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
 		r.ID, r.WorkflowID, r.WorkflowName, r.WorkflowVersion, r.Status, r.TriggerKind, r.TriggerJSON, r.RootRunID,
 		nullStr(r.ParentRunID), r.Depth, nullStr(r.RerunOf), nullStr(r.LibraryHash), nullStr(r.ClaimedBy),
 		tsPtr(r.ClaimedAt), tsPtr(r.HeartbeatAt), tsPtr(r.StartedAt), tsPtr(r.FinishedAt), tsPtr(r.CancelRequestedAt),
-		r.Error, ts(r.CreatedAt), nullStr(r.IdempotencyKey), r.Concurrency, nullStr(r.SessionID), nullStr(r.DeliveryID), r.Actor, tsPtr(r.WakeAt), r.OutputsJSON); err != nil {
+		r.Error, ts(r.CreatedAt), nullStr(r.IdempotencyKey), r.Concurrency, nullStr(r.SessionID), nullStr(r.DeliveryID), r.Actor, tsPtr(r.WakeAt), r.OutputsJSON, r.ConcurrencyKey); err != nil {
 		return err
 	}
 	for _, st := range steps {
@@ -259,6 +284,10 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]*Run, error) {
 	if f.RootRunID != "" {
 		where = append(where, "root_run_id = ?")
 		args = append(args, f.RootRunID)
+	}
+	if f.ConcurrencyKey != "" {
+		where = append(where, "concurrency_key = ?")
+		args = append(args, f.ConcurrencyKey)
 	}
 	q := `SELECT ` + runCols + ` FROM runs`
 	if len(where) > 0 {
@@ -323,7 +352,8 @@ func (s *Store) ClaimRun(ctx context.Context, runnerID string) (*Run, error) {
 			SELECT r.id FROM runs r
 			WHERE r.status = ?
 			  AND NOT (r.concurrency IN ('queue', 'replace') AND EXISTS (
-			      SELECT 1 FROM runs o WHERE o.workflow_id = r.workflow_id AND o.status IN (?, ?)))
+			      SELECT 1 FROM runs o WHERE o.workflow_id = r.workflow_id AND o.status IN (?, ?)
+			        AND (r.concurrency_key = '' OR o.concurrency_key = r.concurrency_key)))
 			ORDER BY r.created_at, r.id LIMIT 1)
 		AND status = ?
 		RETURNING id`, RunRunning, runnerID, now, now, now, RunQueued, RunRunning, RunWaiting, RunQueued).Scan(&id)
@@ -516,7 +546,7 @@ func (s *Store) CountRunsByStatus(ctx context.Context) (map[string]int, error) {
 }
 
 const stepCols = `run_id, step_id, idx, kind, status, attempt, session_id, container_id, exit_code, outputs_json, log_path, log_size, log_lines, started_at, finished_at, error,
-	profile, image_digest, input_tokens, output_tokens, cache_read, cache_write, cost_micro, child_run_id, child_version, bot_delivery_id`
+	profile, image_digest, input_tokens, output_tokens, cache_read, cache_write, cost_micro, child_run_id, child_version, bot_delivery_id, recoveries_json`
 
 func scanStep(sc interface{ Scan(...any) error }) (*StepRun, error) {
 	var st StepRun
@@ -525,7 +555,7 @@ func scanStep(sc interface{ Scan(...any) error }) (*StepRun, error) {
 	u := &st.Usage
 	err := sc.Scan(&st.RunID, &st.StepID, &st.Idx, &st.Kind, &st.Status, &st.Attempt, &st.SessionID, &st.ContainerID, &exit,
 		&st.OutputsJSON, &st.LogPath, &st.LogSize, &st.LogLines, &started, &finished, &st.Error,
-		&st.Profile, &st.ImageDigest, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &u.CostMicro, &st.ChildRunID, &st.ChildVersion, &st.BotDeliveryID)
+		&st.Profile, &st.ImageDigest, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &u.CostMicro, &st.ChildRunID, &st.ChildVersion, &st.BotDeliveryID, &st.RecoveriesJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -572,15 +602,18 @@ func (s *Store) UpdateStepRun(ctx context.Context, st *StepRun) error {
 	if st.OutputsJSON == "" {
 		st.OutputsJSON = "{}"
 	}
+	if st.RecoveriesJSON == "" {
+		st.RecoveriesJSON = "[]"
+	}
 	u := st.Usage
 	res, err := s.exec(ctx, `UPDATE step_runs SET status = ?, attempt = ?, session_id = ?, container_id = ?, exit_code = ?, outputs_json = ?,
 		log_path = ?, log_size = ?, log_lines = ?, started_at = ?, finished_at = ?, error = ?,
 		profile = ?, image_digest = ?, input_tokens = ?, output_tokens = ?, cache_read = ?, cache_write = ?, cost_micro = ?,
-		child_run_id = ?, child_version = ?, bot_delivery_id = ?
+		child_run_id = ?, child_version = ?, bot_delivery_id = ?, recoveries_json = ?
 		WHERE run_id = ? AND step_id = ?`,
 		st.Status, st.Attempt, st.SessionID, st.ContainerID, exit, st.OutputsJSON, st.LogPath, st.LogSize, st.LogLines,
 		tsPtr(st.StartedAt), tsPtr(st.FinishedAt), st.Error,
-		st.Profile, st.ImageDigest, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostMicro, st.ChildRunID, st.ChildVersion, st.BotDeliveryID, st.RunID, st.StepID)
+		st.Profile, st.ImageDigest, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostMicro, st.ChildRunID, st.ChildVersion, st.BotDeliveryID, st.RecoveriesJSON, st.RunID, st.StepID)
 	if err != nil {
 		return err
 	}

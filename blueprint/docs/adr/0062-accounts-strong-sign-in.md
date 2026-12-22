@@ -112,7 +112,7 @@ The browser session is unchanged: an `HttpOnly`, `SameSite=Strict` cookie, valid
 
 ### Okta and other OIDC providers (later)
 
-> Superseded by [ADR 0063](0063-oidc-sign-in.md), which builds this.
+> Superseded by [ADR 0064](0064-oidc-sign-in.md), which builds this.
 
 This decision is built so that OIDC can be added without a new session model.
 

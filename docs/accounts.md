@@ -105,7 +105,7 @@ To also sign in with Okta or another OpenID provider, see [Sign in with Okta](#s
 
 ## Sign in with Okta or another OpenID provider
 
-Accounts can also sign in at an OpenID Connect provider such as Okta, next to passkeys. The sign-in page shows a **Sign in with Okta** button. Passkeys and the one-time code with an authenticator stay, so you can still get in when the provider is down. The design is [ADR 0063](../blueprint/docs/adr/0063-oidc-sign-in.md).
+Accounts can also sign in at an OpenID Connect provider such as Okta, next to passkeys. The sign-in page shows a **Sign in with Okta** button. Passkeys and the one-time code with an authenticator stay, so you can still get in when the provider is down. The design is [ADR 0064](../blueprint/docs/adr/0064-oidc-sign-in.md).
 
 A provider sign-in never creates an account. An admin adds the user as above, the user enrolls a passkey and an authenticator as usual, and the admin then **links** the account to the person's email at the provider.
 

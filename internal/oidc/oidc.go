@@ -1,5 +1,5 @@
 // Package oidc is the relying-party side of OpenID Connect sign-in (ADR
-// 0063): discovery, the authorization code flow with PKCE, and ID token
+// 0064): discovery, the authorization code flow with PKCE, and ID token
 // verification. It is written on the standard library and keeps no state
 // between calls: each sign-in reads the provider's metadata and keys
 // afresh, so nothing here needs a lock or a cache.

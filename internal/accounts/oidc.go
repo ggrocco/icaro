@@ -21,7 +21,7 @@ import (
 // to type a password and approve a push there.
 const OIDCFlowTTL = 10 * time.Minute
 
-// Flow kinds of an OpenID sign-in (ADR 0063).
+// Flow kinds of an OpenID sign-in (ADR 0064).
 const (
 	flowOIDC       = "oidc"         // the authorization request; its token is the state
 	flowStepUp     = "oidc-stepup"  // a verified ID token waiting for a passkey

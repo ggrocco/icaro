@@ -1164,6 +1164,7 @@ icaro runs list [flags]
 ```
 
 ```text
+      --key string        filter by concurrency key, such as acme/app#7
       --limit int         max rows (default 50)
       --root string       list the tree of runs under this root run (call steps)
       --status string     filter by status
@@ -1597,7 +1598,7 @@ Under auth.mode: accounts the web UI signs in named users, each with a scope
 recovery codes. They then sign in with the passkey, or with a one-time code (a
 recovery code, or `icaro ui --user NAME`) plus their authenticator code.
 With auth.oidc configured, `icaro user link` lets a user sign in at an OpenID
-provider such as Okta as well (ADR 0063).
+provider such as Okta as well (ADR 0064).
 Managing users needs admin scope; the local socket always has it.
 
 ```text

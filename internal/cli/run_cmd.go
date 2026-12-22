@@ -233,6 +233,9 @@ func triggerSummary(ts []apiclient.TriggerSpec) string {
 
 func printRun(w io.Writer, run *apiclient.Run) {
 	fmt.Fprintf(w, "run %s  workflow=%s v%d  status=%s  trigger=%s\n", run.ID, run.Workflow, run.Version, run.Status, run.TriggerKind)
+	if run.ConcurrencyKey != "" {
+		fmt.Fprintf(w, "concurrency key: %s\n", run.ConcurrencyKey)
+	}
 	if run.ParentRunID != "" {
 		// A child of a call step (ADR 0038).
 		fmt.Fprintf(w, "called by run %s (root %s, depth %d)\n", run.ParentRunID, run.RootRunID, run.Depth)
@@ -262,10 +265,27 @@ func printRun(w io.Writer, run *apiclient.Run) {
 		if needs == "" {
 			needs = "-"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%s\t%s\t%s\n", st.ID, needs, st.Status, st.Attempt, exit, out, st.Error)
+		id := st.ID
+		if st.Finally {
+			id += " (finally)"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%s\t%s\t%s\n", id, needs, st.Status, st.Attempt, exit, out, st.Error)
 	}
 	_ = tw.Flush()
 	for _, st := range run.Steps {
+		for i, r := range st.Recoveries {
+			fmt.Fprintf(w, "  %s recovery %d after attempt %d: %s", st.ID, i+1, r.Attempt, r.Decision)
+			if r.Note != "" {
+				fmt.Fprintf(w, "  note=%q", r.Note)
+			}
+			if r.Error != "" {
+				fmt.Fprintf(w, "  error=%q", r.Error)
+			}
+			if r.LogAttempt > 0 {
+				fmt.Fprintf(w, "  log: icaro runs logs %s %s --attempt %d", run.ID, st.ID, r.LogAttempt)
+			}
+			fmt.Fprintln(w)
+		}
 		if st.Agent != nil {
 			printAgentStep(w, st.ID, st.Agent)
 		}

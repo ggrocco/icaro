@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,9 +30,16 @@ type doc struct {
 
 func examples(t *testing.T, root string) []doc {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(root, "examples", "*.yaml"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no examples: %v", err)
+	var files []string
+	for _, pattern := range []string{"*.yaml", "*/*.yaml"} {
+		m, err := filepath.Glob(filepath.Join(root, "examples", pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	if len(files) == 0 {
+		t.Fatal("no examples")
 	}
 	var out []doc
 	for _, f := range files {
@@ -92,11 +100,17 @@ func TestDocumentedWorkflowsValidateAndPinImages(t *testing.T) {
 	// Integration triggers and uses: steps are checked against the
 	// integrations shipped in the binary.
 	opts := workflow.Options{Catalog: integration.Catalog{R: integration.NewRegistry(t.TempDir(), nil)}}
+	// Call steps in examples are checked against the other examples, so a
+	// caller and its callee are validated together.
+	withCalls := opts
+	withCalls.Workflows = newExampleCatalog(t, docs, opts)
 	for _, d := range docs {
+		o := withCalls
 		if strings.Contains(d.where, ".md:") {
 			blocks++
+			o = opts
 		}
-		_, issues, err := workflow.Parse([]byte(d.src), opts)
+		_, issues, err := workflow.Parse([]byte(d.src), o)
 		if err != nil {
 			t.Errorf("%s: %v", d.where, err)
 			continue
@@ -117,4 +131,40 @@ func TestDocumentedWorkflowsValidateAndPinImages(t *testing.T) {
 	if blocks == 0 {
 		t.Fatal("no ```yaml workflow blocks found in docs; the check would be vacuous")
 	}
+}
+
+// exampleCatalog resolves call steps against the workflows in examples/.
+type exampleCatalog map[string]*workflow.Spec
+
+func (c exampleCatalog) Workflow(name string) (*workflow.Spec, bool) {
+	s, ok := c[name]
+	return s, ok
+}
+
+func (c exampleCatalog) WorkflowNames() []string {
+	names := make([]string, 0, len(c))
+	for n := range c {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func newExampleCatalog(t *testing.T, docs []doc, opts workflow.Options) exampleCatalog {
+	t.Helper()
+	c := exampleCatalog{}
+	for _, d := range docs {
+		if strings.Contains(d.where, ".md:") {
+			continue
+		}
+		s, _, err := workflow.Parse([]byte(d.src), opts)
+		if err != nil || s == nil {
+			continue // reported by the main loop
+		}
+		if _, dup := c[s.Name]; dup {
+			t.Errorf("%s: two examples are named %q", d.where, s.Name)
+		}
+		c[s.Name] = s
+	}
+	return c
 }

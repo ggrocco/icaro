@@ -42,7 +42,7 @@ func init() {
 // oidcTimeout bounds every request to an OpenID provider.
 const oidcTimeout = 15 * time.Second
 
-// providers builds the OpenID providers of auth.oidc (ADR 0063). The
+// providers builds the OpenID providers of auth.oidc (ADR 0064). The
 // client secret is an Ícaro secret scoped to the issuer's host, read at
 // each sign-in so a rotated secret needs no restart. Requests to the
 // provider are the daemon's own, to an issuer an admin configured: they

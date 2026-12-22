@@ -24,7 +24,7 @@ func newUserCmd(opts *Options) *cobra.Command {
 			"recovery codes. They then sign in with the passkey, or with a one-time code (a\n" +
 			"recovery code, or `icaro ui --user NAME`) plus their authenticator code.\n" +
 			"With auth.oidc configured, `icaro user link` lets a user sign in at an OpenID\n" +
-			"provider such as Okta as well (ADR 0063).\n" +
+			"provider such as Okta as well (ADR 0064).\n" +
 			"Managing users needs admin scope; the local socket always has it.",
 	}
 	var asJSON bool

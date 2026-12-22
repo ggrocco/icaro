@@ -236,7 +236,7 @@ linters:
           allow:
             - $gostd
             - icaro/internal/webauthn
-        # OpenID sign-in (ADR 0063) parses ID tokens from the network: a
+        # OpenID sign-in (ADR 0064) parses ID tokens from the network: a
         # foundation package, standard library only, as webauthn. Its fake
         # provider for tests imports nothing else but it.
         oidc:

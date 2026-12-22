@@ -1,5 +1,5 @@
 -- +goose Up
--- Identities at OpenID providers linked to accounts (ADR 0063). An admin
+-- Identities at OpenID providers linked to accounts (ADR 0064). An admin
 -- links an account to a provider and an email; the first sign-in whose
 -- ID token carries that verified email binds the provider's subject, and
 -- later sign-ins match on the subject alone. email is stored lowercased.

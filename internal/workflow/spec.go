@@ -54,14 +54,73 @@ var ApprovalOutputs = []string{"approved_by", "comment"}
 // MaxWait caps a wait step.
 const MaxWait = 30 * 24 * time.Hour
 
-// Step returns the step with id, or nil.
+// Step returns the step with id, main or finally, or nil.
 func (s *Spec) Step(id string) *StepSpec {
 	for i := range s.Steps {
 		if s.Steps[i].ID == id {
 			return &s.Steps[i]
 		}
 	}
+	for i := range s.Finally {
+		if s.Finally[i].ID == id {
+			return &s.Finally[i]
+		}
+	}
 	return nil
+}
+
+// IsFinally reports whether id names a finally step (ADR 0063).
+func (s *Spec) IsFinally(id string) bool {
+	for _, st := range s.Finally {
+		if st.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// AllSteps returns the main steps, then the finally steps.
+func (s *Spec) AllSteps() []*StepSpec {
+	var out []*StepSpec
+	for i := range s.Steps {
+		out = append(out, &s.Steps[i])
+	}
+	for i := range s.Finally {
+		out = append(out, &s.Finally[i])
+	}
+	return out
+}
+
+// FinallySpec is the finally steps as a spec of their own, for planning
+// them as a graph apart from the main one.
+func (s *Spec) FinallySpec() *Spec {
+	return &Spec{Version: s.Version, Name: s.Name, Steps: s.Finally}
+}
+
+// DefaultFinallyTimeout bounds finally steps after a user cancel, and
+// MaxFinallyTimeout caps limits.finally_timeout (ADR 0063).
+const (
+	DefaultFinallyTimeout = 5 * time.Minute
+	MaxFinallyTimeout     = time.Hour
+)
+
+// FinallyTimeout is how long finally steps may run after a user cancel.
+func (s *Spec) FinallyTimeout() time.Duration {
+	if s.Limits != nil && s.Limits.FinallyTimeout != "" {
+		if d, err := time.ParseDuration(s.Limits.FinallyTimeout); err == nil && d > 0 {
+			return d
+		}
+	}
+	return DefaultFinallyTimeout
+}
+
+// RunsPerKey is the workflow's cap on runs per concurrency key in 24
+// hours; zero is no cap.
+func (s *Spec) RunsPerKey() int {
+	if s.Limits == nil || s.ConcurrencyKey == "" {
+		return 0
+	}
+	return s.Limits.RunsPerKey
 }
 
 // StepIDs returns step ids in declaration order.

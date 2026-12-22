@@ -8,7 +8,7 @@ import { request } from "./api";
 
 export type AuthMode = "token" | "accounts";
 
-// An OpenID provider the sign-in page offers (ADR 0063).
+// An OpenID provider the sign-in page offers (ADR 0064).
 export interface Provider {
   name: string;
   label: string;
