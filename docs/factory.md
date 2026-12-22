@@ -4,7 +4,7 @@ The software factory turns GitHub or GitLab issues into planned work, using labe
 
 The factory is a set of example workflows in [`examples/factory/`](../examples/factory/), built only from features any workflow can use: integration triggers with filters, `uses` actions, agent steps with `untrusted` input, `concurrency_key`, `limits`, `finally` and `recover` ([Workflows](workflows.md)). Copy them, change them, or write your own stages.
 
-**What works today:** triage and planning on GitHub and GitLab, and the comment commands on GitHub. **What waits:** the stages that implement a plan and answer pull-request reviews need agent steps that can push to a branch, through the injection relay ([Phase 18](../blueprint/docs/phases/18-github-app.md) Part C). They will join `examples/factory/` when that lands.
+**What works today:** triage, planning and the comment commands, on GitHub and GitLab. **What waits:** the stages that implement a plan and answer pull-request reviews need agent steps that can push to a branch, through the injection relay ([Phase 18](../blueprint/docs/phases/18-github-app.md) Part C). They will join `examples/factory/` when that lands.
 
 ## Labels
 
@@ -27,7 +27,8 @@ issue ──► (agent writes a plan) ──► (a person reads it) ──► (a
 | [`factory-setup`](../examples/factory/factory-setup.yaml) | `icaro run factory-setup --set repo=acme/app` | Creates the `icaro:*` labels |
 | [`factory-plan`](../examples/factory/factory-plan.yaml) | A person adds `icaro:triage`, or `factory-command` calls it | Swaps `icaro:triage` for `icaro:in-progress`, reads the issue and its comments, runs a read-only agent step over a checkout with them as untrusted input, posts the plan and sets `icaro:plan-review` |
 | [`factory-command`](../examples/factory/factory-command.yaml) | A comment `/icaro plan` or `/icaro retry` from an `OWNER`, `MEMBER` or `COLLABORATOR` | Removes `icaro:blocked` and calls `factory-plan` |
-| [`gitlab-plan`](../examples/factory/gitlab-plan.yaml) | A member adds `icaro:triage` on GitLab | The planning stage on GitLab |
+| [`gitlab-plan`](../examples/factory/gitlab-plan.yaml) | A member adds `icaro:triage` on GitLab, or `gitlab-command` calls it | The planning stage on GitLab; it reads the issue with `gitlab.get-issue` |
+| [`gitlab-command`](../examples/factory/gitlab-command.yaml) | A note `/icaro plan` or `/icaro retry` on a GitLab issue | Asks GitLab for the author's access level, and for a Developer or above removes `icaro:blocked` and calls `gitlab-plan` |
 
 Each workflow runs one issue at a time and caps how often it runs per issue:
 
@@ -59,7 +60,7 @@ The comment command calls `factory-plan` instead of setting `icaro:triage`. A la
    Apply `factory-plan` before `factory-command`, which calls it.
 5. **Try it:** open an issue, add `icaro:triage`, and watch the run with `icaro runs list --key 'acme/app#42'` or on the run page.
 
-For GitLab, add a project access token and webhook as [Integrations](integrations.md) describes, then apply `gitlab-plan`. GitLab steps get no push access, so a GitLab factory triages and plans only.
+For GitLab, add a project access token and webhook as [Integrations](integrations.md) describes, then apply `gitlab-plan` and, after it, `gitlab-command`. The webhook needs **Issues events** and **Comments**. GitLab steps get no push access, so a GitLab factory triages and plans only.
 
 ## Untrusted input and human gates
 
@@ -67,7 +68,7 @@ An issue's title, body and comments are written by whoever can open an issue, so
 
 - **Untrusted text is data.** The plan step passes the issue and comments in `agent.untrusted`, never in the prompt. The engine wraps each in an envelope labeled with its source, after the prompt, under a heading that says it is data ([Untrusted input](workflows.md#untrusted-input)).
 - **The planning agent cannot change anything that matters.** It gets a checkout, its profile's allowlist and no GitHub access. Its only effect is the comment that a later step posts, which a person reads before adding `icaro:ready`.
-- **Comment commands check the author.** Anyone can comment, so `factory-command` accepts only `OWNER`, `MEMBER` and `COLLABORATOR` comments. On GitLab, check the author with `gitlab.get-project-member` first.
+- **Comment commands check the author.** Anyone can comment, so `factory-command` accepts only `OWNER`, `MEMBER` and `COLLABORATOR` comments. GitLab notes carry no role, so `gitlab-command` asks `gitlab.get-project-member` first and acts only for Developers and above; a note from anyone else ends the run without a reply. Both the remove-label step and the call check the level, because a step skipped by its own `when` lets the steps after it run.
 - **Merging stays with people.** No factory workflow merges, approves a pull request or closes an issue.
 
 When the implement stage arrives, protect the default and release branches with a GitHub ruleset as a second line behind the relay's branch limits ([ADR 0062](../blueprint/docs/adr/0062-software-factory.md) §7).

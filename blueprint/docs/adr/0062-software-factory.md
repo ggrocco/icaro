@@ -63,7 +63,7 @@ issue ──► (agent writes a plan) ──► (a person reads it) ──► (a
 **GitLab** (`gitlab.yaml`):
 - `issue.opened` and `issue.updated`: `project`, `project_id`, `issue_iid`, `title`, `description`, `author`, `labels`, `previous_labels`, `labels_added`, `labels_removed`, `state`, `url`. GitLab sends label changes as `changes.labels.previous` and `changes.labels.current`, lists of objects, so the payload uses `pluck(…, 'title')` and `without(…)`.
 - `note.issue`: a note on an issue, with the issue's iid.
-- Actions: `update-issue-labels` (one `PUT` with `add_labels` and `remove_labels`), `create-issue-note`, `create-label`, `create-merge-request`, `get-project-member` (the author's access level, for comment commands, since GitLab notes do not carry it).
+- Actions: `update-issue-labels` (one `PUT` with `add_labels` and `remove_labels`), `create-issue-note`, `create-label`, `create-merge-request`, `get-issue` (the issue's title, description and labels, which a note or a call does not carry), `get-project-member` (the author's access level, for comment commands, since GitLab notes do not carry it).
 
 **Expressions.** Two pure functions join the allow-list: `pluck(list, field)` returns each element's `field`, and `without(a, b)` returns the elements of `a` not in `b`. Both work only on values already in the expression. The `FuzzParse` targets of `internal/expr` and `internal/integration` cover them.
 
@@ -187,6 +187,8 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
 | `factory-implement` | `issues.labeled` with `icaro:ready`, from a person | Sets `icaro:in-progress`, runs an agent step with the issue, the plan comment and `push: [icaro/issue-<n>]`, opens a pull request whose body says `Closes #<n>`, and sets `icaro:review` |
 | `factory-review` | `pull_request_review.submitted` with `changes_requested`, on a head branch `icaro/issue-*` from the same repository | Runs an agent step with the review and its comments in `untrusted`, pushes to the same branch, and comments with a summary |
 | `factory-command` | `issue_comment.created` that is `/icaro plan` or `/icaro retry`, from an `OWNER`, `MEMBER` or `COLLABORATOR` | Removes `icaro:blocked` and calls the stage's workflow with a `call` step. A label the App set would come from a `Bot`, which the stages' triggers ignore, so the command starts the stage itself. `/icaro retry` plans again until the implement stage exists |
+
+On GitLab, `gitlab-plan` and `gitlab-command` do the same for planning. A GitLab note carries no author role, so `gitlab-command` asks `get-project-member` and acts only for Developers and above, and `gitlab-plan` reads the issue with `get-issue`, because neither a note nor a call carries its text.
 
 Each workflow has a `finally` step that sets `icaro:blocked` and comments with a link to the run when it does not succeed. The link needs `daemon.public_url`; without one, the comment names the run id.
 

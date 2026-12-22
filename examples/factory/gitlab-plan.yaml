@@ -1,7 +1,8 @@
 # The software factory's planning stage on GitLab (docs/factory.md,
 # ADR 0062). Same labels as on GitHub; only members with the Planner or
 # Reporter role or more can add them. GitLab steps get no push access yet,
-# so a GitLab factory triages and plans only.
+# so a GitLab factory triages and plans only. gitlab-command calls this
+# workflow for "/icaro plan".
 version: 1
 name: gitlab-plan
 concurrency: forbid
@@ -12,6 +13,7 @@ triggers:
   - integration: gitlab
     event: issue.updated
     filter: contains(trigger.labels_added, 'icaro:triage')
+  - type: call
 steps:
   - id: start
     uses: gitlab.update-issue-labels
@@ -20,8 +22,11 @@ steps:
       issue_iid: ${{ trigger.issue_iid }}
       add: [icaro:in-progress]
       remove: [icaro:triage]
+  - id: issue
+    uses: gitlab.get-issue
+    input: { project_id: "${{ trigger.project_id }}", issue_iid: "${{ trigger.issue_iid }}" }
   - id: plan
-    needs: [start]
+    needs: [start, issue]
     repository: { ref: "https://gitlab.com/${{ trigger.project }}.git" }
     agent:
       prompt: |
@@ -33,7 +38,7 @@ steps:
       params:
         max_turns: 40
       untrusted:
-        issue: "${{ trigger.title }}\n\n${{ trigger.description }}"
+        issue: "${{ steps.issue.outputs.title }}\n\n${{ steps.issue.outputs.description }}"
     timeout: 30m
   - id: post
     needs: [plan]
@@ -47,7 +52,7 @@ steps:
         ${{ steps.plan.outputs.result }}
 
         ---
-        Written by Ícaro run `${{ run.id }}`. Add `icaro:ready` to approve it.
+        Written by Ícaro run `${{ run.id }}`. Add `icaro:ready` to approve it, or comment `/icaro plan` to plan again.
   - id: done
     needs: [post]
     uses: gitlab.update-issue-labels

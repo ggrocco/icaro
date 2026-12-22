@@ -13,7 +13,7 @@ Workflows use them as `triggers: [{integration, event, filter}]` and `uses: <int
 | Integration | Events | Actions |
 |---|---|---|
 | `github` | `pull_request.opened`, `pull_request.synchronize`, `pull_request.closed`, `pull_request_review.submitted`, `push`, `check_suite.completed`, `check_suite.rerequested`, `check_run.rerequested`, `check_run.requested_action`, `issues.opened/labeled/unlabeled/closed`, `issue_comment.created`, `installation.created/deleted/suspend/unsuspend`, `installation_repositories.added/removed` | `create-issue-comment`, `create-issue`, `get-issue`, `list-issue-comments`, `add-issue-labels`, `remove-issue-label`, `create-label`, `create-pull-request`, `list-pull-request-review-comments`, `create-commit-status`, `create-check-run`, `update-check-run` |
-| `gitlab` | `issue.opened/updated/closed`, `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.issue`, `note.merge_request`, `pipeline.updated` | `create-issue-note`, `update-issue-labels`, `create-label`, `create-merge-request`, `get-project-member`, `create-mr-note`, `create-commit-status` |
+| `gitlab` | `issue.opened/updated/closed`, `merge_request.opened/updated/merged/closed`, `push`, `note.created`, `note.issue`, `note.merge_request`, `pipeline.updated` | `create-issue-note`, `update-issue-labels`, `create-label`, `create-merge-request`, `get-issue`, `get-project-member`, `create-mr-note`, `create-commit-status` |
 | `slack` | `app_mention`, `message` | `post-message`, `post-reply`, `update-message` |
 | `jira` | `issue.created`, `issue.updated` | `create-issue`, `add-comment`, `transition` |
 | `linear` | `issue.created`, `issue.updated`, `comment.created` | `create-issue`, `create-comment` |

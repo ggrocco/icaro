@@ -233,6 +233,23 @@ actions:
     outputs:
       iid: "${{ response.body.iid }}"
       url: "${{ response.body.web_url }}"
+  get-issue:
+    description: An issue's title, description, author, labels and state, for a step that a note or a call starts without them.
+    inputs:
+      project_id: { type: number, required: true, description: Numeric project id (trigger.project_id). }
+      issue_iid: { type: number, required: true }
+    request:
+      method: GET
+      url: "${{ config.base_url }}/projects/${{ input.project_id }}/issues/${{ input.issue_iid }}"
+      auth: token
+    expect_status: [200]
+    outputs:
+      title: "${{ response.body.title }}"
+      description: "${{ coalesce(response.body.description) }}"
+      author: "${{ response.body.author.username }}"
+      labels: "${{ response.body.labels }}"
+      state: "${{ response.body.state }}"
+      url: "${{ response.body.web_url }}"
   get-project-member:
     description: "A user's access level in a project, inherited ones included: 0 when not a member, 10 guest, 15 planner, 20 reporter, 30 developer, 40 maintainer, 50 owner."
     inputs:
