@@ -1,5 +1,5 @@
 # The software factory's planning stage on GitLab (docs/factory.md,
-# ADR 0062). Same labels as on GitHub; only members with the Planner or
+# ADR 0063). Same labels as on GitHub; only members with the Planner or
 # Reporter role or more can add them. GitLab steps get no push access yet,
 # so a GitLab factory triages and plans only. gitlab-command calls this
 # workflow for "/icaro plan".

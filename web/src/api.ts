@@ -104,12 +104,12 @@ export interface StepInfo {
   call?: CallStepInfo;
   await?: AwaitInfo;
   bot?: BotStepInfo;
-  // ADR 0062: a step of the finally graph, and the step's recoveries.
+  // ADR 0063: a step of the finally graph, and the step's recoveries.
   finally?: boolean;
   recoveries?: Recovery[];
 }
 
-// One recovery of a step (ADR 0062): the failed attempt an agent read,
+// One recovery of a step (ADR 0063): the failed attempt an agent read,
 // what it decided and why, and why the recovery itself failed, if it
 // did. Its log is kept under log_attempt.
 export interface Recovery {
@@ -193,7 +193,7 @@ export interface RunInfo {
   status: string;
   trigger_kind: string;
   trigger?: Record<string, unknown>;
-  // The rendered concurrency key (ADR 0062); absent covers the workflow.
+  // The rendered concurrency key (ADR 0063); absent covers the workflow.
   concurrency_key?: string;
   rerun_of?: string;
   // Lineage (ADR 0038): a child of a call step names its parent; depth is

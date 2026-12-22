@@ -69,7 +69,7 @@ func (s *Spec) Step(id string) *StepSpec {
 	return nil
 }
 
-// IsFinally reports whether id names a finally step (ADR 0062).
+// IsFinally reports whether id names a finally step (ADR 0063).
 func (s *Spec) IsFinally(id string) bool {
 	for _, st := range s.Finally {
 		if st.ID == id {
@@ -98,7 +98,7 @@ func (s *Spec) FinallySpec() *Spec {
 }
 
 // DefaultFinallyTimeout bounds finally steps after a user cancel, and
-// MaxFinallyTimeout caps limits.finally_timeout (ADR 0062).
+// MaxFinallyTimeout caps limits.finally_timeout (ADR 0063).
 const (
 	DefaultFinallyTimeout = 5 * time.Minute
 	MaxFinallyTimeout     = time.Hour

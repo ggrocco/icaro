@@ -28,7 +28,7 @@ type RunInfo struct {
 	TriggerKind string          `json:"trigger_kind"`
 	Trigger     json.RawMessage `json:"trigger"`
 	Concurrency string          `json:"concurrency"`
-	// ConcurrencyKey is the run's rendered key (ADR 0062); "" covers the
+	// ConcurrencyKey is the run's rendered key (ADR 0063); "" covers the
 	// whole workflow.
 	ConcurrencyKey string `json:"concurrency_key,omitempty"`
 	SessionID      string `json:"session_id,omitempty"`
@@ -87,12 +87,12 @@ type StepInfo struct {
 	Await      *AwaitInfo      `json:"await,omitempty"`
 	Bot        *BotStepInfo    `json:"bot,omitempty"`
 	// Finally marks a step of the workflow's finally graph, and
-	// Recoveries are the step's recoveries, oldest first (ADR 0062).
+	// Recoveries are the step's recoveries, oldest first (ADR 0063).
 	Finally    bool           `json:"finally,omitempty"`
 	Recoveries []RecoveryInfo `json:"recoveries,omitempty"`
 }
 
-// RecoveryInfo is one recovery of a step (ADR 0062).
+// RecoveryInfo is one recovery of a step (ADR 0063).
 type RecoveryInfo = workflow.Recovery
 
 // AwaitInfo is the API view of an await step that started: the event it
@@ -716,7 +716,7 @@ func (s *Service) ListRuns(ctx context.Context, workflowName, status string, lim
 
 // RunQuery filters ListRunsFiltered. Root lists one run tree
 // (ADR 0038): the root and every run that shares it. Key lists the runs
-// of one concurrency key (ADR 0062).
+// of one concurrency key (ADR 0063).
 type RunQuery struct {
 	Workflow, Status, Root, Key string
 	Limit                       int

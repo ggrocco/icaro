@@ -549,7 +549,7 @@ func TestDoctorChecks(t *testing.T) {
 	f.sec.vals["github.app_id"] = "777"
 	check(doctor.OK, "App icaro-x (id 777) accepts the key; no daemon.public_url")
 	// An App made before the manifest grew lacks what the new actions
-	// and events need (ADR 0062); admin counts as write.
+	// and events need (ADR 0063); admin counts as write.
 	f.g.appBody = `{"id":777,"slug":"icaro-x","permissions":{"metadata":"read","issues":"read"},"events":[]}`
 	check(doctor.Warning, "it lacks the permissions issues: write and it does not subscribe to the events push; add them in the App's settings")
 	f.g.appBody = `{"id":777,"slug":"icaro-x","permissions":{"issues":"admin"},"events":["push"]}`

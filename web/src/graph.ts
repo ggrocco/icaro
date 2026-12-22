@@ -4,7 +4,7 @@ export interface GraphStep {
   needs?: string[];
   kind: "image" | "uses" | "approval" | "wait" | "agent" | "call" | "await" | "bot";
   label: string;
-  // A step of the finally graph (ADR 0062): drawn after the main graph.
+  // A step of the finally graph (ADR 0063): drawn after the main graph.
   finally?: boolean;
 }
 

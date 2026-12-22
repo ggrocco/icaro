@@ -1,8 +1,8 @@
-# Phase 27 — Software factory
+# Phase 28 — Software factory
 
-**Objective:** issues and labels in GitHub and GitLab drive agent workflows: a label starts a stage, an agent plans or implements, people approve by changing labels, and the factory opens a pull request for review, as proposed in [ADR 0062](../adr/0062-software-factory.md).
+**Objective:** issues and labels in GitHub and GitLab drive agent workflows: a label starts a stage, an agent plans or implements, people approve by changing labels, and the factory opens a pull request for review, as proposed in [ADR 0063](../adr/0063-software-factory.md).
 
-**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. ADR 0062 is **accepted**; its open questions are settled there:
+**Depends on:** see the [roadmap](../04-roadmap.md#dependencies), which also defines the entry, test, and exit rules every phase follows. ADR 0063 is **accepted**; its open questions are settled there:
 
 - `limits.runs_per_key` has no default (no cap unless set);
 - the daemon does not ignore events sent by the configured GitHub App; triggers filter on `sender_type`;
@@ -27,7 +27,7 @@ The phase is built in four parts, each with its own exit:
   - `pull_request_review.submitted`;
   - `sender_type` in every event payload, `author_association` in `issue_comment.created`, `head_repo` and `base_repo` in `pull_request.*`.
 
-  The fields are those of ADR 0062 §2. Payload fixtures for each event, including App deliveries and a labeled event with several labels.
+  The fields are those of ADR 0063 §2. Payload fixtures for each event, including App deliveries and a labeled event with several labels.
 - [x] **GitHub actions.** `add-issue-labels`, `remove-issue-label`, `create-label`, `create-pull-request`, `get-issue`, `list-issue-comments` and `list-pull-request-review-comments`, each with `auth: [app, token]`, its least `app.permissions` and its `expect_status` (`404` succeeds for `remove-issue-label`, `422` for `create-label`). Request fixtures for each.
 - [x] **GitLab events.** In `gitlab.yaml`: `issue.opened`, `issue.updated` (with `labels`, `previous_labels`, `labels_added`, `labels_removed`) and `note.issue`. Fixtures include an update that adds one label and removes another, and an update that changes no label.
 - [x] **GitLab actions.** `update-issue-labels`, `create-issue-note`, `create-label`, `create-merge-request` and `get-project-member`, with request fixtures.
@@ -50,13 +50,13 @@ The phase is built in four parts, each with its own exit:
 - [x] **`finally`.** In `internal/workflow/engine`:
   - `finally` starts once every main step is in a final state, with `run.status` set from the main graph;
   - after a user cancel it runs within `limits.finally_timeout`, and a second cancel stops it;
-  - a failed `finally` step settles the run as ADR 0062 settles;
+  - a failed `finally` step settles the run as ADR 0063 settles;
   - re-attach after a daemon restart, during the main graph and during `finally`, works as for other steps;
   - the commit-checks reporter ([ADR 0061](../adr/0061-commit-checks.md)) sends the run's final state after `finally`.
 - [x] **Recovery.** When the last attempt of a step with `recover` fails (not on cancel, shutdown or pause), the engine records a recovery on the step run, runs one agent turn in the run's workspace with the built-in instructions, the workflow's prompt and the failure as untrusted input, and reads `decision` and `note` from `/icaro/output.json`. `retry` gives one more attempt with `run.recovery_note` and `run.recoveries` set (and the note as untrusted input on an agent step); anything else fails the step with the reason. At most `max` recoveries per step run; a recovery interrupted by a restart runs again and counts once. A migration in both dialects records recoveries.
 - [x] **`untrusted`.** The engine renders each value, cuts it to 64 KiB with a note, wraps it with `origin.Wrap`, and appends the wrapped values to `/icaro/prompt.md` in key order under the fixed heading. The step's log shows the names and sizes, not the text.
 - [x] **Clients.** `get_run`, `icaro runs get` and the web UI's run page show the concurrency key, a skip's reason, each recovery's decision, note and log, and the `finally` steps after the main graph. The run graph draws `finally` apart. The form editor offers the key, `limits.runs_per_key`, `recover` and `untrusted`; `finally` steps are edited in YAML. `icaro runs` gains `--key` to filter by concurrency key. `go run ./hack/gendocs` regenerates `docs/cli.md`.
-- [x] **Docs.** `docs/workflows.md`: sections on per-key concurrency, `finally` steps, recovery and untrusted input, each with an example in a ```` ```yaml workflow ```` block. [Architecture §6](../01-architecture.md#6-workflow-engine) and ADR 0013 get notes that point to ADR 0062.
+- [x] **Docs.** `docs/workflows.md`: sections on per-key concurrency, `finally` steps, recovery and untrusted input, each with an example in a ```` ```yaml workflow ```` block. [Architecture §6](../01-architecture.md#6-workflow-engine) and ADR 0013 get notes that point to ADR 0063.
 
 ### Part C — pushing from agent steps
 
@@ -75,7 +75,7 @@ The phase is built in four parts, each with its own exit:
 
 ### Part D — the factory
 
-- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0062 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them. *Done for `factory-setup`, `factory-plan` and `factory-command`; `hack/docscheck` resolves their `call` steps against the other examples. `factory-command` calls the stage's workflow instead of setting its label, which the stage would ignore as a `Bot` change. `factory-implement` and `factory-review` wait on Part C.*
+- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0063 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them. *Done for `factory-setup`, `factory-plan` and `factory-command`; `hack/docscheck` resolves their `call` steps against the other examples. `factory-command` calls the stage's workflow instead of setting its label, which the stage would ignore as a `Bot` change. `factory-implement` and `factory-review` wait on Part C.*
 - [x] **GitLab.** `examples/factory/gitlab-plan.yaml` runs the planning stage on GitLab with `issue.updated` and `labels_added`; `factory-command`'s GitLab variant checks the author with `get-project-member`. *Done: `gitlab-command` asks `get-project-member` and calls `gitlab-plan` for Developers and above. A note carries no title or description, so `gitlab-plan` reads the issue with a new `gitlab.get-issue` action.*
 - [x] **Docs.** `docs/factory.md`:
   - the label convention and its diagram;

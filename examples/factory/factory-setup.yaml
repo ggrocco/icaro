@@ -1,4 +1,4 @@
-# The software factory (docs/factory.md, ADR 0062): creates the icaro:*
+# The software factory (docs/factory.md, ADR 0063): creates the icaro:*
 # labels the other factory workflows read and set. Run it once per
 # repository: icaro run factory-setup --set repo=acme/app
 # A label that already exists is left as it is.

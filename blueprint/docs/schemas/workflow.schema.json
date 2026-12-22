@@ -27,7 +27,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Named texts from outside the workflow, such as an issue's body or a review comment (ADR 0062). Each is a template with the prompt's roots, rendered, cut to 64 KiB and wrapped in an untrusted-data envelope after the prompt, so the agent can tell instructions from data.",
+          "description": "Named texts from outside the workflow, such as an issue's body or a review comment (ADR 0063). Each is a template with the prompt's roots, rendered, cut to 64 KiB and wrapped in an untrusted-data envelope after the prompt, so the agent can tell instructions from data.",
           "maxProperties": 20,
           "type": "object"
         }
@@ -240,7 +240,7 @@
     },
     "limits": {
       "additionalProperties": false,
-      "description": "A workflow's brakes (ADR 0062).",
+      "description": "A workflow's brakes (ADR 0063).",
       "properties": {
         "finally_timeout": {
           "description": "How long finally steps may run after a user cancel (default 5m, at most 1h).",
@@ -258,7 +258,7 @@
     },
     "recover": {
       "additionalProperties": false,
-      "description": "A recovery (ADR 0062): an agent turn that reads why a step failed and writes {\"decision\": \"retry\" | \"fail\", \"note\": \"...\"} to /icaro/output.json.",
+      "description": "A recovery (ADR 0063): an agent turn that reads why a step failed and writes {\"decision\": \"retry\" | \"fail\", \"note\": \"...\"} to /icaro/output.json.",
       "properties": {
         "max": {
           "description": "How many recoveries one step run may have (default 1).",
@@ -405,7 +405,7 @@
         },
         "recover": {
           "$ref": "#/$defs/recover",
-          "description": "When the step's last attempt fails, an agent reads why, may change files in the run's workspace, and decides whether the step is retried (ADR 0062). Image, uses and agent steps of the main graph only. The retried attempt reads run.recovery_note and run.recoveries."
+          "description": "When the step's last attempt fails, an agent reads why, may change files in the run's workspace, and decides whether the step is retried (ADR 0063). Image, uses and agent steps of the main graph only. The retried attempt reads run.recovery_note and run.recoveries."
         },
         "repository": {
           "$ref": "#/$defs/repositoryRef"
@@ -473,7 +473,7 @@
       ]
     },
     "concurrency_key": {
-      "description": "Scopes the concurrency policy, and limits.runs_per_key, to runs whose rendered key is equal (ADR 0062), such as ${{ trigger.repo }}#${{ trigger.issue_number }}: one run per issue at a time, many issues in parallel. A template over trigger, env and workflow, rendered at enqueue; not secrets, since the key is stored and shown. A key that renders empty covers the whole workflow.",
+      "description": "Scopes the concurrency policy, and limits.runs_per_key, to runs whose rendered key is equal (ADR 0063), such as ${{ trigger.repo }}#${{ trigger.issue_number }}: one run per issue at a time, many issues in parallel. A template over trigger, env and workflow, rendered at enqueue; not secrets, since the key is stored and shown. A key that renders empty covers the whole workflow.",
       "maxLength": 500,
       "minLength": 1,
       "type": "string"
@@ -490,7 +490,7 @@
       "type": "object"
     },
     "finally": {
-      "description": "Steps that run once every step of the main graph is final, whatever the outcome (ADR 0062): to label an issue blocked or post a comment after a failure. They are image or uses steps, may need only other finally steps, and read run.status (succeeded, failed or cancelled) and every main step's steps.<id>.status and outputs; read outputs of a step that may not have run with has() or coalesce(). After a user cancel they run within limits.finally_timeout; a second cancel stops them. A failed finally step fails a run whose main steps succeeded.",
+      "description": "Steps that run once every step of the main graph is final, whatever the outcome (ADR 0063): to label an issue blocked or post a comment after a failure. They are image or uses steps, may need only other finally steps, and read run.status (succeeded, failed or cancelled) and every main step's steps.<id>.status and outputs; read outputs of a step that may not have run with has() or coalesce(). After a user cancel they run within limits.finally_timeout; a second cancel stops them. A failed finally step fails a run whose main steps succeeded.",
       "items": {
         "$ref": "#/$defs/step"
       },
@@ -499,7 +499,7 @@
     },
     "limits": {
       "$ref": "#/$defs/limits",
-      "description": "The workflow's own brakes (ADR 0062)."
+      "description": "The workflow's own brakes (ADR 0063)."
     },
     "name": {
       "pattern": "^[a-z][a-z0-9-]{2,62}$",

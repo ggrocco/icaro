@@ -201,7 +201,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	active := map[string]running{}
 	done := make(chan string, e.cfg.MaxRuns)
 	start := func(run *store.Run, resumed bool) {
-		// A run has two contexts (ADR 0062): the first cancel ends its
+		// A run has two contexts (ADR 0063): the first cancel ends its
 		// main steps (rctx); its finally steps then run on the hard
 		// context, which a second cancel ends.
 		hctx, hcancel := context.WithCancelCause(ctx)

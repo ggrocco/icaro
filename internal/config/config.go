@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -69,6 +70,80 @@ type Config struct {
 	Vault        VaultConfig                  `yaml:"vault"`
 	Bots         BotsConfig                   `yaml:"bots"`
 	Computers    ComputersConfig              `yaml:"computers"`
+	Auth         AuthConfig                   `yaml:"auth"`
+}
+
+// Auth modes (ADR 0062).
+const (
+	AuthToken    = "token"
+	AuthAccounts = "accounts"
+)
+
+// AuthConfig selects how people sign in to the web UI (ADR 0062).
+type AuthConfig struct {
+	// Mode is token (API tokens and `icaro ui` links open browser
+	// sessions) or accounts (named users sign in with a passkey, or a
+	// one-time code plus TOTP; tokens stay for the API only).
+	Mode string `yaml:"mode"`
+	// RPID is the WebAuthn relying party ID passkeys are bound to: a
+	// domain name, never an IP address. Changing it invalidates every
+	// passkey.
+	RPID string `yaml:"rp_id"`
+	// RPName is the name authenticators show.
+	RPName string `yaml:"rp_name"`
+	// Origins are the browser origins passkey ceremonies may come from.
+	// Empty means http://localhost:<daemon.ui_listen port>. Origins other
+	// than localhost must be https.
+	Origins []string `yaml:"origins"`
+}
+
+// Accounts reports whether auth.mode is accounts.
+func (a AuthConfig) Accounts() bool { return a.Mode == AuthAccounts }
+
+// AuthOrigins returns auth.origins, or the UI listener's localhost origin.
+func (c *Config) AuthOrigins() []string {
+	if len(c.Auth.Origins) > 0 {
+		return c.Auth.Origins
+	}
+	_, port, err := net.SplitHostPort(c.Daemon.UIListen)
+	if err != nil || port == "" {
+		return []string{"http://localhost"}
+	}
+	return []string{"http://localhost:" + port}
+}
+
+func isLocalhostName(h string) bool { return h == "localhost" || strings.HasSuffix(h, ".localhost") }
+
+func (a AuthConfig) validate() []error {
+	var errs []error
+	switch a.Mode {
+	case "", AuthToken:
+		return nil
+	case AuthAccounts:
+	default:
+		return []error{fmt.Errorf("auth.mode must be token or accounts, got %q", a.Mode)}
+	}
+	id := a.RPID
+	if id == "" || net.ParseIP(id) != nil || strings.ContainsAny(id, ":/ ") || strings.ToLower(id) != id {
+		errs = append(errs, fmt.Errorf("auth.rp_id %q must be a lowercase domain name, not an IP address (passkeys cannot bind to an IP)", id))
+	}
+	for _, o := range a.Origins {
+		u, err := url.Parse(o)
+		if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+			errs = append(errs, fmt.Errorf("auth.origins: %q must be a scheme and host, like https://icaro.example.com", o))
+			continue
+		}
+		h := u.Hostname()
+		switch {
+		case u.Scheme == "http" && !isLocalhostName(h):
+			errs = append(errs, fmt.Errorf("auth.origins: %q must be https; passkeys need a secure context outside localhost", o))
+		case u.Scheme != "http" && u.Scheme != "https":
+			errs = append(errs, fmt.Errorf("auth.origins: %q must be http(s)", o))
+		case h != id && !strings.HasSuffix(h, "."+id):
+			errs = append(errs, fmt.Errorf("auth.origins: %q is not on auth.rp_id %q or a subdomain of it", o, id))
+		}
+	}
+	return errs
 }
 
 // ComputersConfig tunes computers: a desktop and browser in their own
@@ -674,6 +749,9 @@ func Defaults() map[string]any {
 		"home":                         paths.Default().Root,
 		"database.driver":              "sqlite",
 		"daemon.ui_listen":             "127.0.0.1:8787",
+		"auth.mode":                    AuthToken,
+		"auth.rp_id":                   "localhost",
+		"auth.rp_name":                 "Ícaro",
 		"limits.timeout":               "30m",
 		"limits.memory_mb":             2048,
 		"limits.cpus":                  2.0,
@@ -776,6 +854,7 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("home is required"))
 	}
 	errs = append(errs, c.Update.validate()...)
+	errs = append(errs, c.Auth.validate()...)
 	if c.Vault.AuditRetention < 0 {
 		errs = append(errs, errors.New("vault.audit_retention must not be negative (0 keeps the audit forever)"))
 	}

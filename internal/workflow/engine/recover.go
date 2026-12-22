@@ -17,7 +17,7 @@ import (
 	"icaro/internal/workflow"
 )
 
-// Recovery and untrusted input (ADR 0062).
+// Recovery and untrusted input (ADR 0063).
 
 const (
 	// maxUntrusted caps each untrusted text an agent is given.
@@ -104,7 +104,7 @@ func recoveryStep(st *workflow.StepSpec) *workflow.StepSpec {
 func isRecovery(attempt int) bool { return attempt > recoveryAttemptBase }
 
 // withoutWorkflowEnv drops the workflow env, which may carry secrets, from
-// a recovery's environment: it gets no secrets (ADR 0062).
+// a recovery's environment: it gets no secrets (ADR 0063).
 func (rx *runExec) withoutWorkflowEnv(env []string) []string {
 	out := env[:0:0]
 	for _, kv := range env {

@@ -1,5 +1,5 @@
 -- +goose Up
--- Software factory (ADR 0062, Phase 27). concurrency_key scopes a
+-- Software factory (ADR 0063, Phase 28). concurrency_key scopes a
 -- workflow's concurrency policy and its runs_per_key cap to the runs
 -- whose rendered key is equal ('' is the whole workflow); the index
 -- serves both checks. recoveries_json lists a step run's recoveries:

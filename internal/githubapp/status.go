@@ -217,7 +217,7 @@ func (s *Setup) checkInstallations(ctx context.Context) doctor.Result {
 
 // appGaps names the permissions and events the bundled actions and
 // triggers need that the App does not ask for: an App created before
-// the manifest grew (ADR 0062 added issues and pull-request writes).
+// the manifest grew (ADR 0063 added issues and pull-request writes).
 func appGaps(t integration.AppTarget, app *appResponse) string {
 	var perms []string
 	for name, want := range t.Permissions {

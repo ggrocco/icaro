@@ -138,7 +138,7 @@ type validator struct {
 	issues Issues
 	index  map[string]int
 	plan   *Plan
-	// fplan is the finally steps' own graph (ADR 0062).
+	// fplan is the finally steps' own graph (ADR 0063).
 	fplan *Plan
 }
 

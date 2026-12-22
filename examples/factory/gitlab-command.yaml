@@ -1,5 +1,5 @@
 # The software factory's comment commands on GitLab (docs/factory.md,
-# ADR 0062).
+# ADR 0063).
 #
 #   /icaro plan    plan the issue again
 #   /icaro retry   run the failed stage again (planning, for now)

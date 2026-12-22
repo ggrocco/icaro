@@ -228,7 +228,7 @@ steps:
 
 ### Untrusted input
 
-Put text from outside the workflow, such as an issue's title and body or a review comment, in `agent.untrusted` instead of the prompt ([ADR 0062](../blueprint/docs/adr/0062-software-factory.md)):
+Put text from outside the workflow, such as an issue's title and body or a review comment, in `agent.untrusted` instead of the prompt ([ADR 0063](../blueprint/docs/adr/0063-software-factory.md)):
 
 ```yaml workflow
 version: 1
@@ -477,7 +477,7 @@ The policy is checked and the run created in one transaction, so concurrent trig
 
 ### One run per issue
 
-`concurrency_key` applies the policy among runs with the same rendered key, not the whole workflow, and `limits.runs_per_key` caps how many runs one key starts in 24 hours ([ADR 0062](../blueprint/docs/adr/0062-software-factory.md)):
+`concurrency_key` applies the policy among runs with the same rendered key, not the whole workflow, and `limits.runs_per_key` caps how many runs one key starts in 24 hours ([ADR 0063](../blueprint/docs/adr/0063-software-factory.md)):
 
 ```yaml workflow
 version: 1

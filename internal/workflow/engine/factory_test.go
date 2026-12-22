@@ -14,7 +14,7 @@ import (
 	"icaro/internal/workflow"
 )
 
-// Finally steps, recovery and untrusted input (ADR 0062).
+// Finally steps, recovery and untrusted input (ADR 0063).
 
 func TestFinallyRunsAfterTheMainGraph(t *testing.T) {
 	f := newFixture(t)

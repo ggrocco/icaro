@@ -100,7 +100,7 @@ type Run struct {
 	// (ADR 0038), "{}" otherwise.
 	OutputsJSON string
 	// ConcurrencyKey is the workflow's concurrency_key, rendered at
-	// enqueue (ADR 0062): the policy, and RunsPerKey, apply among runs
+	// enqueue (ADR 0063): the policy, and RunsPerKey, apply among runs
 	// with the same key. Empty means the whole workflow.
 	ConcurrencyKey string
 	// RunsPerKey caps the runs one key starts within RunsPerKeyWindow;
@@ -138,7 +138,7 @@ type StepRun struct {
 	// BotDeliveryID is the delivery a bot step posted for its latest
 	// attempt (ADR 0052).
 	BotDeliveryID string
-	// RecoveriesJSON lists the step run's recoveries (ADR 0062), a JSON
+	// RecoveriesJSON lists the step run's recoveries (ADR 0063), a JSON
 	// array the engine owns; "[]" when there were none.
 	RecoveriesJSON string
 }
@@ -180,7 +180,7 @@ type RunFilter struct {
 	// RootRunID lists one run tree (ADR 0038): the root and every run
 	// that shares it.
 	RootRunID string
-	// ConcurrencyKey lists the runs of one key (ADR 0062).
+	// ConcurrencyKey lists the runs of one key (ADR 0063).
 	ConcurrencyKey string
 	Limit          int
 }

@@ -30,7 +30,7 @@ type runExec struct {
 	plan *workflow.Plan
 	// fplan is the finally graph (nil: none), and status what run.status
 	// reads: running for main steps, the main outcome for finally steps
-	// (ADR 0062).
+	// (ADR 0063).
 	fplan   *workflow.Plan
 	status  string
 	rows    map[string]*store.StepRun
@@ -232,7 +232,7 @@ func (rx *runExec) order() []string {
 }
 
 // runFinally runs the finally graph once the main graph settled with
-// status (ADR 0062). After a cancel it runs on the hard context, within
+// status (ADR 0063). After a cancel it runs on the hard context, within
 // limits.finally_timeout; a second cancel, or the timeout, cancels what is
 // left of it. A failed finally step fails a run that had succeeded.
 func (rx *runExec) runFinally(hard, ctx context.Context, status, errMsg string, keep bool, outputs string) (string, string, bool, string) {

@@ -12,7 +12,7 @@ import (
 	"icaro/internal/workflow"
 )
 
-// The label lists of issue events (ADR 0062): GitHub's names, and
+// The label lists of issue events (ADR 0063): GitHub's names, and
 // GitLab's before/after lists turned into what was added and removed.
 func TestIssueEventLabelLists(t *testing.T) {
 	cases := []struct {

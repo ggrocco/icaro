@@ -1,6 +1,6 @@
-# ADR 0062 — Software factory: issues and labels drive agent workflows on GitHub and GitLab
+# ADR 0063 — Software factory: issues and labels drive agent workflows on GitHub and GitLab
 
-**Status:** Accepted. Open questions settled for [Phase 27](../phases/27-software-factory.md):
+**Status:** Accepted. Open questions settled for [Phase 28](../phases/28-software-factory.md):
 - `limits.runs_per_key` has no default: a workflow without it has no cap, and the shipped factory workflows set 5;
 - the daemon does not ignore events sent by the configured GitHub App; payloads carry `sender_type`, and each trigger's `filter` decides;
 - a failed `finally` step fails a run whose main graph succeeded;
@@ -219,4 +219,4 @@ Webhooks need the daemon to be reachable. On a laptop without `daemon.public_url
 - The store gains `runs.concurrency_key` in both dialects, and step runs record their recoveries. Whether a step is in `finally` comes from the run's workflow version.
 - The relay's `git-receive-pack` parser is security-boundary code ([03-security](../03-security.md)) and is reviewed as such.
 - Prompt injection through issue text is reduced, not removed. The egress allowlist, the step's GitHub permissions, the push limit and the human gates are the boundaries that hold if the model follows injected text.
-- Implementation is [Phase 27](../phases/27-software-factory.md).
+- Implementation is [Phase 28](../phases/28-software-factory.md).

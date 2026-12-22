@@ -470,7 +470,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                     </Field>
                   )}
                   {(kind === "image" || kind === "uses" || kind === "agent") && (
-                    <Field label="Recoveries" hint="when the last attempt fails, an agent may fix the workspace and retry, at most this many times (ADR 0062)">
+                    <Field label="Recoveries" hint="when the last attempt fails, an agent may fix the workspace and retry, at most this many times (ADR 0063)">
                       <input
                         type="number"
                         min={0}

@@ -145,6 +145,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
 | [Software factory](docs/factory.md) | Issues and labels on GitHub or GitLab drive agent workflows that plan the work, with people at every gate |
 | [MCP and skills](docs/agents.md) and [shared memory](docs/memory.md) | Agent setup, workflow authoring, project context, and handoffs |
+| [User accounts](docs/accounts.md) | Each person signs in to the web UI with a passkey, or a one-time code plus an authenticator app, with recovery codes and admin-managed users |
 | [Installing and upgrading](docs/upgrading.md) | Signed releases, automatic updates, rollback, and startup services |
 | [FAQ](docs/faq.md) | Common questions and troubleshooting |
 | [Architecture and roadmap](blueprint/README.md) | Design decisions and [implementation status](blueprint/docs/04-roadmap.md#status) |

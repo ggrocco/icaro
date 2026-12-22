@@ -1,6 +1,6 @@
 # The software factory
 
-The software factory turns GitHub or GitLab issues into planned work, using labels and agent workflows ([ADR 0062](../blueprint/docs/adr/0062-software-factory.md)). A person labels an issue. A workflow reads the issue and the code, and an agent writes a plan, which it posts as a comment. A person reads the plan and approves it with another label. Ícaro keeps no list of work items: an issue's stage is its labels, which everyone can see.
+The software factory turns GitHub or GitLab issues into planned work, using labels and agent workflows ([ADR 0063](../blueprint/docs/adr/0063-software-factory.md)). A person labels an issue. A workflow reads the issue and the code, and an agent writes a plan, which it posts as a comment. A person reads the plan and approves it with another label. Ícaro keeps no list of work items: an issue's stage is its labels, which everyone can see.
 
 The factory is a set of example workflows in [`examples/factory/`](../examples/factory/), built only from features any workflow can use: integration triggers with filters, `uses` actions, agent steps with `untrusted` input, `concurrency_key`, `limits`, `finally` and `recover` ([Workflows](workflows.md)). Copy them, change them, or write your own stages.
 
@@ -71,7 +71,7 @@ An issue's title, body and comments are written by whoever can open an issue, so
 - **Comment commands check the author.** Anyone can comment, so `factory-command` accepts only `OWNER`, `MEMBER` and `COLLABORATOR` comments. GitLab notes carry no role, so `gitlab-command` asks `gitlab.get-project-member` first and acts only for Developers and above; a note from anyone else ends the run without a reply. Both the remove-label step and the call check the level, because a step skipped by its own `when` lets the steps after it run.
 - **Merging stays with people.** No factory workflow merges, approves a pull request or closes an issue.
 
-When the implement stage arrives, protect the default and release branches with a GitHub ruleset as a second line behind the relay's branch limits ([ADR 0062](../blueprint/docs/adr/0062-software-factory.md) §7).
+When the implement stage arrives, protect the default and release branches with a GitHub ruleset as a second line behind the relay's branch limits ([ADR 0063](../blueprint/docs/adr/0063-software-factory.md) §7).
 
 ## Recovery and failures
 

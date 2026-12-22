@@ -19,7 +19,7 @@ var errShutdown = errors.New("daemon shutting down")
 // runStep executes one step with its retry policy. It owns row until it
 // returns, and persists every state change itself.
 func (rx *runExec) runStep(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, env expr.Env, resume bool) stepResult {
-	// A recovery that said retry grants one more attempt (ADR 0062),
+	// A recovery that said retry grants one more attempt (ADR 0063),
 	// also across a restart.
 	maxAttempts := st.Retry + 1 + retriesGranted(row)
 	first := row.Attempt + 1

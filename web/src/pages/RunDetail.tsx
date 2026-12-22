@@ -184,7 +184,7 @@ export function RunDetail({ id }: { id: string }) {
             {(run.steps ?? []).map((s, i, all) => {
               // A skipped or cancelled step never ran; it has no duration.
               const took = s.status === "skipped" || s.status === "cancelled" ? undefined : duration(s.started_at, s.finished_at);
-              // Finally steps (ADR 0062) follow the main graph under a heading.
+              // Finally steps (ADR 0063) follow the main graph under a heading.
               const first = s.finally && !all[i - 1]?.finally;
               return (
                 <li key={s.id}>
@@ -529,7 +529,7 @@ function BotFacts({ bot: b }: { bot: NonNullable<StepInfo["bot"]> }) {
 }
 
 // Recoveries lists the agent turns that decided whether a failed step was
-// retried (ADR 0062), oldest first, each with a link to its log.
+// retried (ADR 0063), oldest first, each with a link to its log.
 function Recoveries({ runId, step }: { runId: string; step: StepInfo }) {
   return (
     <div aria-label="Recoveries">

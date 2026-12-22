@@ -62,7 +62,7 @@ type PolicyOutcome struct {
 	Blocking *Run
 	// CapReached is the number of runs the key already started within
 	// RunsPerKeyWindow when it reached the run's RunsPerKey cap; no run
-	// was created (ADR 0062).
+	// was created (ADR 0063).
 	CapReached int
 	// Replaced are the runs a replace enqueue cancelled (queued ones) or
 	// flagged for cancellation (running ones), as they were before.
@@ -177,7 +177,7 @@ func (s *Store) enqueue(ctx context.Context, r *Run, steps []StepInit, b *CallBo
 }
 
 // activeRunsTx lists a workflow's queued, running and waiting runs; with
-// a concurrency key, only those with the same key (ADR 0062).
+// a concurrency key, only those with the same key (ADR 0063).
 func (s *Store) activeRunsTx(ctx context.Context, tx *sql.Tx, workflowID, key string) ([]*Run, error) {
 	q := `SELECT ` + runCols + ` FROM runs WHERE workflow_id = ? AND status IN (?, ?, ?)`
 	args := []any{workflowID, RunQueued, RunRunning, RunWaiting}

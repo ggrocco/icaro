@@ -7,7 +7,7 @@ import (
 )
 
 // A concurrency key scopes the policy to runs with the same key (ADR
-// 0062): two issues run side by side, one issue runs once at a time.
+// 0063): two issues run side by side, one issue runs once at a time.
 func TestEnqueueRunConcurrencyKey(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		ctx := context.Background()

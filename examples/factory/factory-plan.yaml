@@ -1,4 +1,4 @@
-# The software factory's planning stage (docs/factory.md, ADR 0062).
+# The software factory's planning stage (docs/factory.md, ADR 0063).
 #
 # A person adds icaro:triage to an issue. The run swaps it for
 # icaro:in-progress, reads the issue and its comments, asks an agent for a

@@ -62,6 +62,9 @@ type UILink struct {
 	// Trusted, because the loopback UI needs no sign-in (ADR 0034).
 	Expires int  `json:"expires_in_seconds,omitempty"`
 	Trusted bool `json:"trusted,omitempty"`
+	// Accounts is set under auth.mode accounts (ADR 0062): people sign in
+	// as users, with a passkey or a login code plus TOTP.
+	Accounts bool `json:"accounts,omitempty"`
 }
 
 // UIPrincipal is who a browser session belongs to.
@@ -134,7 +137,7 @@ type Step struct {
 	Recoveries []Recovery      `json:"recoveries,omitempty"`
 }
 
-// Recovery is one recovery of a step (ADR 0062): the failed attempt an
+// Recovery is one recovery of a step (ADR 0063): the failed attempt an
 // agent read, its decision (retry or fail) and note, and why the
 // recovery itself failed, if it did.
 type Recovery struct {

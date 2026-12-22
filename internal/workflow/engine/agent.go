@@ -136,7 +136,7 @@ func (rx *runExec) agentAttempt(ctx context.Context, st *workflow.StepSpec, row 
 }
 
 // agentRun runs one agent container with a prompt built by the caller:
-// an agent step's attempt, or a recovery (ADR 0062). notes open the log of
+// an agent step's attempt, or a recovery (ADR 0063). notes open the log of
 // a new attempt.
 func (rx *runExec) agentRun(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, env expr.Env, attempt int, reattach bool, prompt string, notes ...string) (map[string]any, error) {
 	e := rx.e

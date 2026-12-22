@@ -8,7 +8,7 @@ import (
 	"icaro/internal/expr"
 )
 
-// Software factory rules (ADR 0062): concurrency_key, limits and recover.
+// Software factory rules (ADR 0063): concurrency_key, limits and recover.
 
 // RootsConcurrencyKey are the names a concurrency_key may reference: it is
 // rendered at enqueue, before any step, and stored with the run.
@@ -94,7 +94,7 @@ func keyEnvOK(val string) bool {
 }
 
 // RenderConcurrencyKey renders a workflow's concurrency key at enqueue
-// (ADR 0062): over the trigger, the workflow's name and version, and the
+// (ADR 0063): over the trigger, the workflow's name and version, and the
 // workflow env values that read only those. The result is cut to
 // MaxConcurrencyKey bytes on a character boundary. An unset key is "".
 func RenderConcurrencyKey(s *Spec, trigger map[string]any, version int) (string, error) {

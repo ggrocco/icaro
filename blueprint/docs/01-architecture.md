@@ -148,7 +148,7 @@ Executor:
 - Configurable global and per-workflow parallelism.
 - The repository is resolved once per `repository_ref + revision`; a temporary worktree is shared only by steps of the same run.
 - An idempotency key for webhook/schedule; an explicit concurrency policy: `forbid`, `queue`, `replace`, `allow`.
-- A workflow's `concurrency_key` narrows its policy to the runs with the same rendered key (one issue or pull request), and `limits.runs_per_key` caps runs per key in 24 hours; `finally` steps run after the DAG whatever its outcome, and a step's `recover` lets an agent decide whether a failed step runs again ([ADR 0062](adr/0062-software-factory.md)).
+- A workflow's `concurrency_key` narrows its policy to the runs with the same rendered key (one issue or pull request), and `limits.runs_per_key` caps runs per key in 24 hours; `finally` steps run after the DAG whatever its outcome, and a step's `recover` lets an agent decide whether a failed step runs again ([ADR 0063](adr/0063-software-factory.md)).
 - The scheduler persists each cron trigger's next fire time; a fire missed while the daemon was down runs once on restart, not once per missed tick.
 
 ## 7. Previews

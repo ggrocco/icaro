@@ -18,11 +18,11 @@ type Spec struct {
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	Concurrency string `json:"concurrency,omitempty" yaml:"concurrency,omitempty"`
 	// ConcurrencyKey scopes the concurrency policy, and limits.runs_per_key,
-	// to runs whose rendered key is equal (ADR 0062): a template over
+	// to runs whose rendered key is equal (ADR 0063): a template over
 	// trigger, env and workflow rendered at enqueue. Empty is the whole
 	// workflow.
 	ConcurrencyKey string `json:"concurrency_key,omitempty" yaml:"concurrency_key,omitempty"`
-	// Limits are the workflow's own brakes (ADR 0062).
+	// Limits are the workflow's own brakes (ADR 0063).
 	Limits   *LimitsSpec       `json:"limits,omitempty" yaml:"limits,omitempty"`
 	Env      map[string]string `json:"env,omitempty" yaml:"env,omitempty"`
 	Triggers []TriggerSpec     `json:"triggers,omitempty" yaml:"triggers,omitempty"`
@@ -36,12 +36,12 @@ type Spec struct {
 	Checks []CheckSpec `json:"checks,omitempty" yaml:"checks,omitempty"`
 	Steps  []StepSpec  `json:"steps" yaml:"steps"`
 	// Finally are steps that run once every step of the main graph is
-	// final, whatever the outcome (ADR 0062): image and uses steps that
+	// final, whatever the outcome (ADR 0063): image and uses steps that
 	// may need only each other and read run.status.
 	Finally []StepSpec `json:"finally,omitempty" yaml:"finally,omitempty"`
 }
 
-// LimitsSpec are a workflow's brakes (ADR 0062).
+// LimitsSpec are a workflow's brakes (ADR 0063).
 type LimitsSpec struct {
 	// RunsPerKey caps the runs one concurrency key starts in 24 hours;
 	// zero is no cap. It needs a concurrency_key.
@@ -52,7 +52,7 @@ type LimitsSpec struct {
 }
 
 // RecoverSpec makes an agent decide, when a step's last attempt fails,
-// whether it is retried (ADR 0062). The agent runs in the run's
+// whether it is retried (ADR 0063). The agent runs in the run's
 // workspace and writes {decision, note} to /icaro/output.json.
 type RecoverSpec struct {
 	// Profile is one of workflows.agent_profiles; empty means the first.
@@ -75,7 +75,7 @@ func (r *RecoverSpec) Recoveries() int {
 	return r.Max
 }
 
-// Recovery is one recovery of a step run (ADR 0062), as kept in
+// Recovery is one recovery of a step run (ADR 0063), as kept in
 // step_runs.recoveries_json: the failed attempt the agent read, what it
 // decided and why, and why the recovery itself failed, if it did (the
 // decision is then fail).
@@ -89,7 +89,7 @@ type Recovery struct {
 	LogAttempt int `json:"log_attempt,omitempty"`
 }
 
-// Recovery decisions an agent writes (ADR 0062).
+// Recovery decisions an agent writes (ADR 0063).
 const (
 	RecoverRetry = "retry"
 	RecoverFail  = "fail"
@@ -184,7 +184,7 @@ type StepSpec struct {
 	Await      *AwaitSpec        `json:"await,omitempty" yaml:"await,omitempty"`
 	Bot        *BotSpec          `json:"bot,omitempty" yaml:"bot,omitempty"`
 	// Recover asks an agent, when the step's last attempt fails, whether
-	// to retry it (ADR 0062).
+	// to retry it (ADR 0063).
 	Recover *RecoverSpec `json:"recover,omitempty" yaml:"recover,omitempty"`
 }
 
@@ -231,7 +231,7 @@ type AgentSpec struct {
 	// Memory gives the step the memory MCP server (default true).
 	Memory *bool `json:"memory,omitempty" yaml:"memory,omitempty"`
 	// Untrusted are named texts from outside the workflow, such as an
-	// issue's body (ADR 0062): templates with the prompt's roots, each
+	// issue's body (ADR 0063): templates with the prompt's roots, each
 	// wrapped in the untrusted-data envelope and added after the prompt.
 	Untrusted map[string]string `json:"untrusted,omitempty" yaml:"untrusted,omitempty"`
 }
