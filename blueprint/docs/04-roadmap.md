@@ -61,6 +61,7 @@ SPINE + 2 + 4 + 7 + 8 + 10 ──> 11
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Bots (post-GA) | 21, 23; [ADR 0055](adr/0055-vault-sign-in.md) accepted; spike S17 |
 | [25 — Automatic updates](phases/25-auto-update.md) | Platform (post-GA) | 8; [ADR 0060](adr/0060-automatic-updates.md) accepted |
 | [26 — Commit checks](phases/26-commit-checks.md) | Automation (post-GA) | 3; [ADR 0061](adr/0061-commit-checks.md) accepted; Phase 18 Part A before GitHub check runs |
+| [27 — User accounts and strong sign-in](phases/27-accounts.md) | Platform (post-GA) | 4; [ADR 0062](adr/0062-accounts-strong-sign-in.md) accepted |
 
 ## Rules for every phase
 
@@ -104,6 +105,7 @@ State of each phase against its acceptance criteria. Each phase file ticks what 
 | [24 — Vault sign-in](phases/24-vault-sign-in.md) | Not started | Waits on Phase 23, on [ADR 0055](adr/0055-vault-sign-in.md) being accepted, and on spike S17 |
 | [25 — Automatic updates](phases/25-auto-update.md) | Done | [ADR 0060](adr/0060-automatic-updates.md) is accepted. The checker, notices, background install, quiet moments (takeovers included, through Phase 23's desktop viewers), handoff watcher, rollback, web UI, desktop app and `release.json` in the release pipeline are built, and the acceptance runs pass in `hack/e2e` |
 | [26 — Commit checks](phases/26-commit-checks.md) | Done | Parts A (reporter, GitLab and GitHub commit statuses) and B (GitHub check runs, annotations, rerun) are built, and the acceptance runs pass in `hack/e2e` against a fake GitHub and GitLab. A check created just before a crash is found again by `external_id` (the reporter's `find`), not created twice |
+| [27 — User accounts](phases/27-accounts.md) | In progress | Built and tested against a software authenticator; the exit check with real passkeys in Chrome, Safari and Firefox is open |
 
 Open spikes:
 

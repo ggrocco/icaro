@@ -312,9 +312,18 @@ func (c *Client) Me(ctx context.Context) (*UIPrincipal, error) {
 
 // UILink mints a one-time sign-in link to the web UI. The daemon serves
 // it to the local user only, over its socket.
-func (c *Client) UILink(ctx context.Context) (*UILink, error) {
+func (c *Client) UILink(ctx context.Context) (*UILink, error) { return c.UILinkFor(ctx, "") }
+
+// UILinkFor is UILink for a user account (auth.mode accounts, ADR 0062):
+// the link carries a 2-minute login code the user completes with their
+// authenticator code. An empty user is UILink.
+func (c *Client) UILinkFor(ctx context.Context, user string) (*UILink, error) {
+	var in any
+	if user != "" {
+		in = map[string]string{"user": user}
+	}
 	var out UILink
-	err := c.doJSON(ctx, http.MethodPost, "/api/v1/ui/link", nil, &out)
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/ui/link", in, &out)
 	return &out, err
 }
 

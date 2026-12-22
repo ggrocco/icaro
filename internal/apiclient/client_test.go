@@ -112,6 +112,22 @@ func TestEndpoints(t *testing.T) {
 
 		{"Me", func(ctx context.Context, c *Client) error { _, err := c.Me(ctx); return err }, "GET", "/api/v1/ui/me", ""},
 		{"UILink", func(ctx context.Context, c *Client) error { _, err := c.UILink(ctx); return err }, "POST", "/api/v1/ui/link", ""},
+		{"UILinkFor", func(ctx context.Context, c *Client) error { _, err := c.UILinkFor(ctx, "alice"); return err }, "POST", "/api/v1/ui/link", `{"user":"alice"}`},
+		{"ListUsers", func(ctx context.Context, c *Client) error { _, err := c.ListUsers(ctx); return err }, "GET", "/api/v1/users", ""},
+		{"CreateUser", func(ctx context.Context, c *Client) error {
+			_, err := c.CreateUser(ctx, NewUser{Name: "a", Scope: "read"})
+			return err
+		}, "POST", "/api/v1/users", `{"display_name":"","name":"a","scope":"read"}`},
+		{"GetUser", func(ctx context.Context, c *Client) error { _, err := c.GetUser(ctx, "a b"); return err }, "GET", "/api/v1/users/a%20b", ""},
+		{"UpdateUser", func(ctx context.Context, c *Client) error {
+			s := "write"
+			_, err := c.UpdateUser(ctx, "a", UserUpdate{Scope: &s})
+			return err
+		}, "PATCH", "/api/v1/users/a", `{"scope":"write"}`},
+		{"DisableUser", func(ctx context.Context, c *Client) error { _, err := c.DisableUser(ctx, "a"); return err }, "POST", "/api/v1/users/a/disable", ""},
+		{"EnableUser", func(ctx context.Context, c *Client) error { _, err := c.EnableUser(ctx, "a"); return err }, "POST", "/api/v1/users/a/enable", ""},
+		{"ResetUser", func(ctx context.Context, c *Client) error { _, err := c.ResetUser(ctx, "a"); return err }, "POST", "/api/v1/users/a/reset", ""},
+		{"DeleteUser", func(ctx context.Context, c *Client) error { return c.DeleteUser(ctx, "a") }, "DELETE", "/api/v1/users/a", ""},
 		{"ListHosts", func(ctx context.Context, c *Client) error { _, err := c.ListHosts(ctx); return err }, "GET", "/api/v1/hosts", ""},
 		{"LoginHost", func(ctx context.Context, c *Client) error {
 			_, err := c.LoginHost(ctx, HostLogin{Alias: "prod", Label: "P", URL: "https://x", Token: "t"})
