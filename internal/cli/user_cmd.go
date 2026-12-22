@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -22,6 +23,8 @@ func newUserCmd(opts *Options) *cobra.Command {
 			"24 hours, where they register a passkey and a TOTP authenticator app and receive\n" +
 			"recovery codes. They then sign in with the passkey, or with a one-time code (a\n" +
 			"recovery code, or `icaro ui --user NAME`) plus their authenticator code.\n" +
+			"With auth.oidc configured, `icaro user link` lets a user sign in at an OpenID\n" +
+			"provider such as Okta as well (ADR 0064).\n" +
 			"Managing users needs admin scope; the local socket always has it.",
 	}
 	var asJSON bool
@@ -164,7 +167,50 @@ func newUserCmd(opts *Options) *cobra.Command {
 	}
 	remove.Flags().BoolVar(&yesRemove, "yes", false, "do not ask for confirmation")
 
-	cmd.AddCommand(add, list, set, disable, enable, reset, remove)
+	var provider, email string
+	link := &cobra.Command{
+		Use:   "link NAME --provider NAME --email EMAIL",
+		Short: "Let a user sign in at an OpenID provider (auth.oidc), as the identity with this email",
+		Long: "The first sign-in at the provider whose ID token carries this email, verified,\n" +
+			"binds the provider's subject to the user; later sign-ins match the subject. A\n" +
+			"sign-in the provider reports without multi-factor authentication also needs the\n" +
+			"user's passkey. The user must be enrolled: a pending, disabled or locked account\n" +
+			"cannot sign in this way.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return userAction(cmd, opts, asJSON, func(c *apiclient.Client) (*apiclient.User, error) {
+				return c.LinkIdentity(cmd.Context(), args[0], provider, email)
+			})
+		},
+	}
+	link.Flags().StringVar(&provider, "provider", "", "the provider's name in auth.oidc")
+	link.Flags().StringVar(&email, "email", "", "the user's email at the provider")
+	_ = link.MarkFlagRequired("provider")
+	_ = link.MarkFlagRequired("email")
+
+	var unProvider string
+	var yesUnlink bool
+	unlink := &cobra.Command{
+		Use:   "unlink NAME --provider NAME",
+		Short: "Remove a user's link to an OpenID provider and end the sessions it opened",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !yesUnlink {
+				ok, err := Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), "Unlink "+args[0]+" from "+unProvider+"?")
+				if err != nil || !ok {
+					return err
+				}
+			}
+			return userAction(cmd, opts, asJSON, func(c *apiclient.Client) (*apiclient.User, error) {
+				return c.UnlinkIdentity(cmd.Context(), args[0], unProvider)
+			})
+		},
+	}
+	unlink.Flags().StringVar(&unProvider, "provider", "", "the provider's name in auth.oidc")
+	unlink.Flags().BoolVar(&yesUnlink, "yes", false, "do not ask for confirmation")
+	_ = unlink.MarkFlagRequired("provider")
+
+	cmd.AddCommand(add, list, set, disable, enable, reset, remove, link, unlink)
 	return cmd
 }
 
@@ -199,7 +245,7 @@ func printCreated(cmd *cobra.Command, c *apiclient.Client, out *apiclient.UserCr
 
 func printUsers(w io.Writer, us []apiclient.User) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSCOPE\tSTATUS\tPASSKEYS\tTOTP\tRECOVERY\tLAST SIGN-IN")
+	fmt.Fprintln(tw, "NAME\tSCOPE\tSTATUS\tPASSKEYS\tTOTP\tRECOVERY\tLINKED\tLAST SIGN-IN")
 	for _, u := range us {
 		status, last := u.Status, "-"
 		if u.LockedUntil != nil {
@@ -212,7 +258,19 @@ func printUsers(w io.Writer, us []apiclient.User) error {
 		if u.TOTP {
 			totp = "yes"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%d\t%s\n", u.Name, u.Scope, status, u.Passkeys, totp, u.RecoveryCodes, last)
+		linked := "-"
+		if len(u.Identities) > 0 {
+			ids := make([]string, 0, len(u.Identities))
+			for _, id := range u.Identities {
+				s := id.Provider + ":" + id.Email
+				if !id.Bound {
+					s += " (not yet used)"
+				}
+				ids = append(ids, s)
+			}
+			linked = strings.Join(ids, ", ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%d\t%s\t%s\n", u.Name, u.Scope, status, u.Passkeys, totp, u.RecoveryCodes, linked, last)
 	}
 	return tw.Flush()
 }

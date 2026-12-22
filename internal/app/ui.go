@@ -117,12 +117,13 @@ func (u *uiListener) KeepOpen() error {
 
 func (u *uiListener) Run(ctx context.Context) error {
 	var srv *http.Server
+	var ln net.Listener
 	var url string
 	open := func() (string, error) {
 		if srv != nil {
 			return url, nil
 		}
-		ln, err := net.Listen("tcp", u.addr)
+		l, err := net.Listen("tcp", u.addr)
 		if err != nil {
 			return "", fmt.Errorf("open UI listener on %s: %w", u.addr, err)
 		}
@@ -132,12 +133,13 @@ func (u *uiListener) Run(ctx context.Context) error {
 			BaseContext:       func(net.Listener) context.Context { return ctx },
 			ConnContext:       u.connContext,
 		}
+		ln = l
 		go func(s *http.Server) {
-			if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				u.log.Log.Error("ui listener", "err", err)
 			}
 		}(srv)
-		url = "http://" + ln.Addr().String()
+		url = "http://" + l.Addr().String()
 		u.log.Log.Info("ui listening", "url", url)
 		return url, nil
 	}
@@ -165,6 +167,10 @@ func (u *uiListener) Run(ctx context.Context) error {
 				sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = srv.Shutdown(sctx)
 				cancel()
+				// Shutdown closes only the listeners Serve has taken; when
+				// Serve has not started yet, it would close this one after
+				// Run returns, and the next daemon could not bind the port.
+				_ = ln.Close()
 			}
 			return nil
 		case reply := <-u.reqs:

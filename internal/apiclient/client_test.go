@@ -132,6 +132,11 @@ func TestEndpoints(t *testing.T) {
 		{"EnableUser", func(ctx context.Context, c *Client) error { _, err := c.EnableUser(ctx, "a"); return err }, "POST", "/api/v1/users/a/enable", ""},
 		{"ResetUser", func(ctx context.Context, c *Client) error { _, err := c.ResetUser(ctx, "a"); return err }, "POST", "/api/v1/users/a/reset", ""},
 		{"DeleteUser", func(ctx context.Context, c *Client) error { return c.DeleteUser(ctx, "a") }, "DELETE", "/api/v1/users/a", ""},
+		{"LinkIdentity", func(ctx context.Context, c *Client) error {
+			_, err := c.LinkIdentity(ctx, "a", "okta", "a@x.com")
+			return err
+		}, "POST", "/api/v1/users/a/identities", `{"email":"a@x.com","provider":"okta"}`},
+		{"UnlinkIdentity", func(ctx context.Context, c *Client) error { _, err := c.UnlinkIdentity(ctx, "a", "okta"); return err }, "DELETE", "/api/v1/users/a/identities/okta", ""},
 		{"ListHosts", func(ctx context.Context, c *Client) error { _, err := c.ListHosts(ctx); return err }, "GET", "/api/v1/hosts", ""},
 		{"LoginHost", func(ctx context.Context, c *Client) error {
 			_, err := c.LoginHost(ctx, HostLogin{Alias: "prod", Label: "P", URL: "https://x", Token: "t"})

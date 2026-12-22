@@ -29,6 +29,11 @@ type (
 	PasskeyStart         = accounts.PasskeyStart
 	PasskeyCreate        = accounts.PasskeyCreate
 	TOTPStart            = accounts.TOTPStart
+	ProviderInfo         = accounts.ProviderInfo
+	Identity             = accounts.Identity
+	OIDCStart            = accounts.OIDCStart
+	OIDCCallback         = accounts.OIDCCallback
+	OIDCResult           = accounts.OIDCResult
 	RegistrationResponse = webauthn.RegistrationResponse
 	AssertionResponse    = webauthn.AssertionResponse
 )
@@ -58,6 +63,14 @@ type Manager interface {
 	TOTPBegin(ctx context.Context, cookie string) (*TOTPStart, error)
 	TOTPFinish(ctx context.Context, cookie, flow, code string) error
 	RegenerateRecovery(ctx context.Context, cookie string) ([]string, error)
+
+	Providers() []ProviderInfo
+	Link(ctx context.Context, name, provider, email string) (*User, error)
+	Unlink(ctx context.Context, name, provider string) (*User, error)
+	OIDCBegin(ctx context.Context, provider string) (*OIDCStart, error)
+	OIDCFinish(ctx context.Context, cb OIDCCallback) (*OIDCResult, error)
+	StepUpBegin(ctx context.Context, token string) (*PasskeyStart, error)
+	StepUpFinish(ctx context.Context, flow string, resp *AssertionResponse) (string, *Principal, error)
 }
 
 // Service serves accounts.
@@ -251,6 +264,8 @@ func mapErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, accounts.ErrProvider):
+		return &service.Upstream{Msg: "the identity provider is unavailable; try again, or sign in with a passkey"}
 	case errors.Is(err, accounts.ErrSignIn):
 		return fmt.Errorf("%w: sign-in failed", service.ErrUnauthorized)
 	case errors.Is(err, accounts.ErrUnauthorized):
@@ -267,4 +282,70 @@ func mapErr(err error) error {
 		return &service.BadRequest{Msg: strings.TrimPrefix(err.Error(), "accounts: invalid: ")}
 	}
 	return err
+}
+
+// --- OpenID providers (ADR 0064) ---
+
+// OIDCFlowTTL bounds a sign-in at a provider; the binding cookie lives
+// as long.
+const OIDCFlowTTL = accounts.OIDCFlowTTL
+
+// CallbackURL is where provider sends the browser back: the redirect URI
+// to register with it.
+func CallbackURL(base, provider string) string {
+	return strings.TrimRight(base, "/") + "/api/v1/auth/oidc/" + url.PathEscape(provider) + "/callback"
+}
+
+// Providers lists the providers the sign-in page offers.
+func (s *Service) Providers() []ProviderInfo { return s.m.Providers() }
+
+// Link links a user to an identity at a provider.
+func (s *Service) Link(ctx context.Context, name, provider, email string) (*User, error) {
+	if provider == "" || email == "" {
+		return nil, &service.BadRequest{Msg: "provider and email are required"}
+	}
+	return wrap(s.m.Link(ctx, name, provider, email))
+}
+
+// Unlink removes a user's link to a provider.
+func (s *Service) Unlink(ctx context.Context, name, provider string) (*User, error) {
+	return wrap(s.m.Unlink(ctx, name, provider))
+}
+
+// OIDCBegin starts a sign-in at a provider.
+func (s *Service) OIDCBegin(ctx context.Context, provider string) (*OIDCStart, error) {
+	return wrap(s.m.OIDCBegin(ctx, provider))
+}
+
+// OIDCFinish handles the provider's callback. It always returns where to
+// send the browser: the UI, the passkey step-up page, or the sign-in page
+// with why it failed. The session is set when sess is not nil.
+func (s *Service) OIDCFinish(ctx context.Context, cb OIDCCallback) (redirect string, sess *Session) {
+	r, err := s.m.OIDCFinish(ctx, cb)
+	switch {
+	case errors.Is(err, accounts.ErrProvider):
+		return s.LinkURL("oidc/unavailable"), nil
+	case err != nil:
+		return s.LinkURL("oidc/failed"), nil
+	case r.StepUp != "":
+		return s.LinkURL("oidc/stepup/" + url.PathEscape(r.StepUp)), nil
+	}
+	return s.base + "/ui/#/", &Session{Cookie: r.Cookie, Principal: r.Principal}
+}
+
+// StepUpBegin starts the passkey step-up of a provider sign-in.
+func (s *Service) StepUpBegin(ctx context.Context, token string) (*PasskeyStart, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, &service.BadRequest{Msg: "token is required"}
+	}
+	return wrap(s.m.StepUpBegin(ctx, token))
+}
+
+// StepUpFinish finishes the step-up and signs the user in.
+func (s *Service) StepUpFinish(ctx context.Context, flow string, resp *AssertionResponse) (*Session, error) {
+	c, p, err := s.m.StepUpFinish(ctx, flow, resp)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Session{Cookie: c, Principal: p}, nil
 }

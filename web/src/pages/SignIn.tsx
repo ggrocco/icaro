@@ -1,12 +1,23 @@
 import { useEffect, useState } from "react";
-import { accounts, createPasskey, getPasskey, passkeysSupported, type SignedIn } from "../accounts";
+import { accounts, createPasskey, getPasskey, oidcStartURL, passkeysSupported, type Provider, type SignedIn } from "../accounts";
 import { ErrorBox, Loading } from "../components/common";
 import { Logo } from "../components/icons";
 
 // AccountsSignIn is the sign-in page under auth.mode accounts (ADR 0062):
 // a passkey first, or a one-time code (from `icaro ui --user`, or a
-// recovery code) together with the authenticator app's code.
-export function AccountsSignIn({ code: linkCode, onSignedIn }: { code: string; onSignedIn: () => void }) {
+// recovery code) together with the authenticator app's code. With
+// auth.oidc, an OpenID provider such as Okta too (ADR 0064).
+export function AccountsSignIn({
+  code: linkCode,
+  providers = [],
+  failed,
+  onSignedIn,
+}: {
+  code: string;
+  providers?: Provider[];
+  failed?: "failed" | "unavailable";
+  onSignedIn: () => void;
+}) {
   const [err, setErr] = useState<Error | undefined>();
   const [busy, setBusy] = useState(false);
   const [fallback, setFallback] = useState(!!linkCode || !passkeysSupported());
@@ -51,11 +62,23 @@ export function AccountsSignIn({ code: linkCode, onSignedIn }: { code: string; o
         <Logo />
         <h1>Sign in to Ícaro</h1>
         <p className="subtitle">Use the passkey on this device, or a one-time code with your authenticator app.</p>
+        {failed && (
+          <p className="warn" role="alert">
+            {failed === "unavailable"
+              ? "The identity provider could not be reached. Try again, or sign in with a passkey."
+              : "That sign-in did not work. Your administrator may not have linked your account to the provider yet."}
+          </p>
+        )}
         {passkeysSupported() && (
           <button className="primary" onClick={passkey} disabled={busy}>
             Sign in with a passkey
           </button>
         )}
+        {providers.map((p) => (
+          <a key={p.name} className="button provider" href={oidcStartURL(p.name)}>
+            Sign in with {p.label}
+          </a>
+        ))}
         {!fallback && (
           <button className="ghost" onClick={() => setFallback(true)}>
             Use a one-time code instead
@@ -183,6 +206,53 @@ export function Enroll({ code, onSignedIn }: { code: string; onSignedIn: () => v
           </form>
         )}
         {err && <ErrorBox error={err} />}
+      </div>
+    </main>
+  );
+}
+
+// StepUp finishes a provider sign-in the provider reported without
+// multi-factor authentication: the account's own passkey confirms it.
+export function StepUp({ token, onSignedIn }: { token: string; onSignedIn: () => void }) {
+  const [err, setErr] = useState<Error | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [start, setStart] = useState<Awaited<ReturnType<typeof accounts.stepUpBegin>> | undefined>();
+  useEffect(() => {
+    // The token is single use: the URL no longer needs it.
+    window.history.replaceState(null, "", window.location.pathname + "#/oidc/stepup");
+    accounts.stepUpBegin(token).then(setStart, setErr);
+  }, [token]);
+  const confirm = async () => {
+    if (!start) return;
+    setErr(undefined);
+    setBusy(true);
+    try {
+      await accounts.stepUpFinish(start.flow, await getPasskey(start.options));
+      onSignedIn();
+    } catch (e) {
+      setErr(e as Error);
+      setStart(undefined); // the flow is spent: sign in again
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="login" id="main">
+      <div className="login-card">
+        <Logo />
+        <h1>Confirm with your passkey</h1>
+        <p className="subtitle">Your identity provider signed you in without a second factor. Use your Ícaro passkey to finish.</p>
+        {start && (
+          <button className="primary" onClick={confirm} disabled={busy || !passkeysSupported()}>
+            Use my passkey
+          </button>
+        )}
+        {err && <ErrorBox error={err} />}
+        {(err || !passkeysSupported()) && (
+          <a className="button ghost" href="#/">
+            Back to sign-in
+          </a>
+        )}
       </div>
     </main>
   );

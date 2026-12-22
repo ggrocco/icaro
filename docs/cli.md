@@ -1597,13 +1597,15 @@ Under auth.mode: accounts the web UI signs in named users, each with a scope
 24 hours, where they register a passkey and a TOTP authenticator app and receive
 recovery codes. They then sign in with the passkey, or with a one-time code (a
 recovery code, or `icaro ui --user NAME`) plus their authenticator code.
+With auth.oidc configured, `icaro user link` lets a user sign in at an OpenID
+provider such as Okta as well (ADR 0064).
 Managing users needs admin scope; the local socket always has it.
 
 ```text
       --json   print JSON
 ```
 
-Subcommands: `add` `disable` `enable` `list` `remove` `reset` `set`
+Subcommands: `add` `disable` `enable` `link` `list` `remove` `reset` `set` `unlink`
 
 ## `icaro user add`
 
@@ -1632,6 +1634,23 @@ Enable a disabled user (also clears a lockout)
 
 ```text
 icaro user enable NAME
+```
+
+## `icaro user link`
+
+The first sign-in at the provider whose ID token carries this email, verified,
+binds the provider's subject to the user; later sign-ins match the subject. A
+sign-in the provider reports without multi-factor authentication also needs the
+user's passkey. The user must be enrolled: a pending, disabled or locked account
+cannot sign in this way.
+
+```text
+icaro user link NAME --provider NAME --email EMAIL [flags]
+```
+
+```text
+      --email string      the user's email at the provider
+      --provider string   the provider's name in auth.oidc
 ```
 
 ## `icaro user list`
@@ -1679,6 +1698,19 @@ icaro user set NAME [--scope read|write|admin] [--display-name NAME] [flags]
 ```text
       --display-name string   the name shown for the user
       --scope string          read, write or admin
+```
+
+## `icaro user unlink`
+
+Remove a user's link to an OpenID provider and end the sessions it opened
+
+```text
+icaro user unlink NAME --provider NAME [flags]
+```
+
+```text
+      --provider string   the provider's name in auth.oidc
+      --yes               do not ask for confirmation
 ```
 
 ## `icaro vault`

@@ -77,6 +77,9 @@ type Options struct {
 	Log   *slog.Logger
 	// Now is the clock; nil is time.Now. The store keeps its own clock.
 	Now func() time.Time
+	// Providers are the OpenID providers accounts may sign in with (ADR
+	// 0064).
+	Providers []Provider
 }
 
 // Manager owns accounts. It keeps no state of its own: the store is the
@@ -87,11 +90,16 @@ type Manager struct {
 	rp  webauthn.RP
 	log *slog.Logger
 	now func() time.Time
+	// providers is read-only after New.
+	providers map[string]*Provider
 }
 
 // New returns a Manager.
 func New(o Options) *Manager {
-	m := &Manager{st: o.Store, key: o.Key, rp: o.RP, log: o.Log, now: o.Now}
+	m := &Manager{st: o.Store, key: o.Key, rp: o.RP, log: o.Log, now: o.Now, providers: map[string]*Provider{}}
+	for i := range o.Providers {
+		m.providers[o.Providers[i].Name] = &o.Providers[i]
+	}
 	if m.log == nil {
 		m.log = slog.Default()
 	}
@@ -127,6 +135,8 @@ type User struct {
 	Passkeys      int        `json:"passkeys"`
 	TOTP          bool       `json:"totp"`
 	RecoveryCodes int        `json:"recovery_codes"`
+	// Identities are the user's links to OpenID providers (ADR 0064).
+	Identities []Identity `json:"identities"`
 }
 
 // Passkey is a registered passkey as the API serves it.
@@ -171,8 +181,12 @@ func (m *Manager) view(ctx context.Context, u *store.UserRow) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	ids, err := m.identities(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
 	out := &User{Name: u.Name, DisplayName: u.DisplayName, Scope: u.Scope, Status: u.Status, CreatedAt: u.CreatedAt,
-		LastLoginAt: u.LastLoginAt, Passkeys: len(pks), TOTP: terr == nil, RecoveryCodes: n}
+		LastLoginAt: u.LastLoginAt, Passkeys: len(pks), TOTP: terr == nil, RecoveryCodes: n, Identities: ids}
 	if u.LockedUntil != nil && u.LockedUntil.After(m.now()) {
 		out.LockedUntil = u.LockedUntil
 	}

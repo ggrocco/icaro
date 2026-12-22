@@ -65,3 +65,37 @@ func TestAuthValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOIDCValidate(t *testing.T) {
+	okta := OIDCProvider{Name: "okta", Issuer: "https://acme.okta.com/oauth2/default", ClientID: "0oa1", ClientSecret: "okta-secret"}
+	acc := func(ps ...OIDCProvider) AuthConfig {
+		return AuthConfig{Mode: AuthAccounts, RPID: "localhost", OIDC: ps}
+	}
+	local := OIDCProvider{Name: "dev-idp", Issuer: "http://127.0.0.1:9000", ClientID: "c", Scopes: []string{"openid"}}
+	if errs := acc(okta, local, OIDCProvider{Name: "kc", Issuer: "http://localhost:8080/realms/x", ClientID: "c"}).validate(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if p, ok := acc(okta, local).OIDCProvider("dev-idp"); !ok || p.ClientID != "c" {
+		t.Fatal(p, ok)
+	}
+	if _, ok := acc(okta).OIDCProvider("nope"); ok {
+		t.Fatal("found a missing provider")
+	}
+	with := func(f func(*OIDCProvider)) OIDCProvider { p := okta; f(&p); return p }
+	for want, a := range map[string]AuthConfig{
+		"needs auth.mode: accounts": {OIDC: []OIDCProvider{okta}},
+		".name \"Okta\" must match": acc(with(func(p *OIDCProvider) { p.Name = "Okta" })),
+		"used twice":                acc(okta, okta),
+		"must be https":             acc(with(func(p *OIDCProvider) { p.Issuer = "http://acme.okta.com" })),
+		"without a query":           acc(with(func(p *OIDCProvider) { p.Issuer = "https://acme.okta.com?x=1" })),
+		"absolute URL":              acc(with(func(p *OIDCProvider) { p.Issuer = "acme.okta.com" })),
+		"client_id is required":     acc(with(func(p *OIDCProvider) { p.ClientID = "" })),
+		"is not a secret name":      acc(with(func(p *OIDCProvider) { p.ClientSecret = "has space" })),
+		"must include openid":       acc(with(func(p *OIDCProvider) { p.Scopes = []string{"email"} })),
+	} {
+		errs := a.validate()
+		if len(errs) == 0 || !strings.Contains(errs[0].Error(), want) {
+			t.Errorf("%q: %v", want, errs)
+		}
+	}
+}

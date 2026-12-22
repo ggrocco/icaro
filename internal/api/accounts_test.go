@@ -20,6 +20,7 @@ import (
 
 	"icaro/internal/accounts"
 	"icaro/internal/crypto"
+	"icaro/internal/oidc/oidctest"
 	"icaro/internal/service"
 	"icaro/internal/service/accountsvc"
 	"icaro/internal/store"
@@ -36,7 +37,7 @@ type acctEnv struct {
 	now time.Time
 }
 
-func newAcctEnv(t *testing.T, trusted bool) *acctEnv {
+func newAcctEnv(t *testing.T, trusted bool, providers ...accounts.Provider) *acctEnv {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, store.SQLite, filepath.Join(t.TempDir(), "t.db"))
@@ -53,7 +54,7 @@ func newAcctEnv(t *testing.T, trusted bool) *acctEnv {
 	s := New(svc, quiet)
 	e := &acctEnv{s: s, now: time.Now()}
 	e.m = accounts.New(accounts.Options{Store: st, Key: key, Log: quiet, Now: func() time.Time { return e.now },
-		RP: webauthn.RP{ID: "localhost", Origins: []string{acctOrigin}}})
+		RP: webauthn.RP{ID: "localhost", Origins: []string{acctOrigin}}, Providers: providers})
 	RegisterAccounts(s, accountsvc.New(e.m, acctOrigin+"/"))
 	s.RegisterUI(UIOptions{Assets: fstest.MapFS{"index.html": {Data: []byte("x")}}, TrustLoopback: trusted,
 		Open: func() (string, error) { return "http://127.0.0.1:1", nil }})
@@ -361,4 +362,145 @@ func accountsTOTP(secret []byte, now time.Time) string {
 	sum := m.Sum(nil)
 	off := sum[len(sum)-1] & 0x0f
 	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(sum[off:off+4])&0x7fffffff)%1_000_000)
+}
+
+// newOIDCEnv is newAcctEnv with the fake IdP as provider "okta", and an
+// enrolled admin ana linked to it.
+func newOIDCEnv(t *testing.T) (*acctEnv, *oidctest.IdP, *wt.Authenticator) {
+	t.Helper()
+	idp := oidctest.New(t)
+	client := *idp.Provider(accountsvc.CallbackURL(acctOrigin, "okta"))
+	e := newAcctEnv(t, false, accounts.Provider{Name: "okta", Label: "Okta", Client: client})
+	a, _, _ := e.enroll(e.browser(), "ana", store.ScopeAdmin)
+	if code, body := e.bearer("POST", "/api/v1/users/ana/identities", `{"provider":"okta","email":"ana@example.com"}`); code != 200 || !strings.Contains(body, `"provider": "okta"`) {
+		t.Fatalf("link = %d %s", code, body)
+	}
+	return e, idp, a
+}
+
+// noFollow is a browser that shows redirects instead of following them.
+func (e *acctEnv) noFollow() *http.Client {
+	b := e.browser()
+	b.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return b
+}
+
+// get sends a GET and returns the status and Location.
+func (e *acctEnv) get(b *http.Client, u string) (int, string) {
+	e.t.Helper()
+	if strings.HasPrefix(u, acctOrigin) {
+		u = e.srv.URL + strings.TrimPrefix(u, acctOrigin)
+	}
+	resp, err := b.Get(u)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+// oidcSignIn runs start, the IdP and the callback in browser b, and
+// returns where the callback sent it.
+func (e *acctEnv) oidcSignIn(b *http.Client, idp *oidctest.IdP) string {
+	e.t.Helper()
+	code, to := e.get(b, e.srv.URL+"/api/v1/auth/oidc/okta/start")
+	if code != http.StatusFound || !strings.HasPrefix(to, idp.URL) {
+		e.t.Fatalf("start = %d %s", code, to)
+	}
+	back, err := idp.Authorize(to)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	code, to = e.get(b, back.String())
+	if code != http.StatusSeeOther {
+		e.t.Fatalf("callback = %d %s", code, to)
+	}
+	return to
+}
+
+func TestOIDCOverHTTP(t *testing.T) {
+	e, idp, a := newOIDCEnv(t)
+	if code, body := e.do(http.DefaultClient, "GET", "/api/v1/auth/mode", "", false); code != 200 || !strings.Contains(body, `"label": "Okta"`) {
+		t.Fatalf("mode = %d %s", code, body)
+	}
+	// With MFA at the IdP: signed in straight away.
+	b := e.noFollow()
+	if to := e.oidcSignIn(b, idp); to != acctOrigin+"/ui/#/" {
+		t.Fatal(to)
+	}
+	if code, body := e.do(b, "GET", "/api/v1/account", "", false); code != 200 || !strings.Contains(body, `"method": "oidc:okta"`) {
+		t.Fatalf("account = %d %s", code, body)
+	}
+	// Without: the passkey step-up page.
+	idp.Next.AMR = []string{"pwd"}
+	b = e.noFollow()
+	to := e.oidcSignIn(b, idp)
+	prefix := acctOrigin + "/ui/#/oidc/stepup/"
+	if !strings.HasPrefix(to, prefix) {
+		t.Fatal(to)
+	}
+	if code, _ := e.do(b, "GET", "/api/v1/account", "", false); code != http.StatusUnauthorized {
+		t.Fatalf("signed in before the step-up: %d", code)
+	}
+	tok := strings.TrimPrefix(to, prefix)
+	code, body := e.do(b, "POST", "/api/v1/auth/oidc/stepup/begin", mustJSON(map[string]string{"token": tok}), true)
+	if code != 200 {
+		t.Fatalf("stepup begin = %d %s", code, body)
+	}
+	st := decode[accountsvc.PasskeyStart](t, body)
+	code, body = e.do(b, "POST", "/api/v1/auth/oidc/stepup/finish", mustJSON(map[string]any{"flow": st.Flow, "credential": a.Get(st.Options)}), true)
+	if code != 200 || !strings.Contains(body, `"method": "oidc:okta+passkey"`) {
+		t.Fatalf("stepup finish = %d %s", code, body)
+	}
+	if code, body := e.do(b, "GET", "/api/v1/account", "", false); code != 200 || !strings.Contains(body, `"oidc:okta+passkey"`) {
+		t.Fatalf("account = %d %s", code, body)
+	}
+	for _, c := range []struct{ path, body string }{
+		{"/api/v1/auth/oidc/stepup/begin", `{`},
+		{"/api/v1/auth/oidc/stepup/finish", `{`},
+		{"/api/v1/auth/oidc/stepup/begin", `{"token":"icf_nope"}`},
+	} {
+		if code, _ := e.do(b, "POST", c.path, c.body, true); code < 400 || code >= 500 {
+			t.Errorf("%s %s = %d", c.path, c.body, code)
+		}
+	}
+	if code, _ := e.do(b, "POST", "/api/v1/auth/oidc/stepup/begin", `{"token":"x"}`, false); code != http.StatusForbidden {
+		t.Fatalf("step-up without the CSRF header = %d", code)
+	}
+
+	// The callback in another browser (no binding cookie) is refused.
+	idp.Next.AMR = []string{"mfa"}
+	b = e.noFollow()
+	_, start := e.get(b, e.srv.URL+"/api/v1/auth/oidc/okta/start")
+	back, _ := idp.Authorize(start)
+	other := e.noFollow()
+	if code, to := e.get(other, back.String()); code != http.StatusSeeOther || to != acctOrigin+"/ui/#/oidc/failed" {
+		t.Fatal(code, to)
+	}
+	if code, _ := e.do(other, "GET", "/api/v1/account", "", false); code != http.StatusUnauthorized {
+		t.Fatal(code)
+	}
+	if code, to := e.get(b, e.srv.URL+"/api/v1/auth/oidc/nope/start"); code != http.StatusSeeOther || to != acctOrigin+"/ui/#/oidc/failed" {
+		t.Fatal(code, to)
+	}
+
+	// Admin routes.
+	if code, body := e.bearer("POST", "/api/v1/users/ana/identities", `{`); code != 400 {
+		t.Fatal(code, body)
+	}
+	if code, body := e.bearer("DELETE", "/api/v1/users/ana/identities/okta", ""); code != 200 || strings.Contains(body, `"okta"`) {
+		t.Fatal(code, body)
+	}
+	if code, _ := e.do(b, "GET", "/api/v1/account", "", false); code != http.StatusUnauthorized {
+		t.Fatalf("unlink kept the session it opened: %d", code)
+	}
+	if code, _ := e.bearer("DELETE", "/api/v1/users/ana/identities/okta", ""); code != 404 {
+		t.Fatal(code)
+	}
+
+	// The IdP down: the unavailable page.
+	idp.Close()
+	if code, to := e.get(e.noFollow(), e.srv.URL+"/api/v1/auth/oidc/okta/start"); code != http.StatusSeeOther || to != acctOrigin+"/ui/#/oidc/unavailable" {
+		t.Fatal(code, to)
+	}
 }

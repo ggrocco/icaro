@@ -339,3 +339,23 @@ func waitServing(t *testing.T, url string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// TestUIListenerFreesItsPortOnStop is a regression test: Run returned
+// before the listener was closed when it stopped right after opening
+// (Serve had not started, so Shutdown had no listener to close), and the
+// next daemon could not bind the port.
+func TestUIListenerFreesItsPortOnStop(t *testing.T) {
+	addr := fixedLoopback(t)
+	for i := 0; i < 200; i++ {
+		u, stop := startReopenUI(t, addr, t.TempDir(), time.Now())
+		if _, err := u.Open(); err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("round %d: the stopped listener still holds its port: %v", i, err)
+		}
+		_ = ln.Close()
+	}
+}
