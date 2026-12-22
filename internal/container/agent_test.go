@@ -44,6 +44,13 @@ func TestAgentSpecBuild(t *testing.T) {
 		t.Fatalf("mounts:\n%v\nwant\n%v", got, want)
 	}
 	for _, m := range spec.HostConfig.Mounts {
+		// Docker must not copy the image's /home/icaro into the home
+		// volume: copying gives the volume's root the image directory's
+		// owner, and the session user (the daemon's uid) could not write
+		// its own home, nor the daemon remove it.
+		if m.Target == HomePath && (m.VolumeOptions == nil || !m.VolumeOptions.NoCopy) {
+			t.Fatalf("home volume is mounted without nocopy: %+v", m)
+		}
 		// The container user (never root) must be able to write in a
 		// masked directory; Docker's default tmpfs mode does not allow it.
 		if m.Target == "/home/host/.ssh" && (m.TmpfsOptions == nil || m.TmpfsOptions.Mode != 0o777) {

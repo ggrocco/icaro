@@ -447,11 +447,8 @@ func (rx *runExec) createAgentContainer(ctx context.Context, st *workflow.StepSp
 		}
 	}
 	// The home is the step session's own layer over the profile's seed.
-	switch {
-	case as.Home.Volume != "":
-		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeVolume, Source: as.Home.Volume, Target: icontainer.HomePath})
-	case as.Home.Dir != "":
-		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeBind, Source: as.Home.Dir, Target: icontainer.HomePath})
+	if m, ok := as.Home.Mount(); ok {
+		hc.Mounts = append(hc.Mounts, m)
 	}
 	if as.MCPSocket != "" {
 		hc.Mounts = append(hc.Mounts, mount.Mount{Type: mount.TypeBind, Source: as.MCPSocket, Target: creds.MCPSocket})

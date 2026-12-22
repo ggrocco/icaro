@@ -37,6 +37,24 @@ type HomeMount struct {
 	Dir    string
 }
 
+// Mount is the home's mount at HomePath, and false when there is none.
+//
+// A volume is mounted with nocopy. Otherwise Docker fills an empty volume
+// with the image's /home/icaro and gives the volume's root that
+// directory's owner (the image's user, uid 1000): the session's uid, the
+// daemon's, could then neither write its home nor, afterwards, remove the
+// overlay's upper layer. A home directory is a bind mount, which Docker
+// never fills, so both kinds start with the seed alone.
+func (h HomeMount) Mount() (mount.Mount, bool) {
+	switch {
+	case h.Volume != "":
+		return mount.Mount{Type: mount.TypeVolume, Source: h.Volume, Target: HomePath, VolumeOptions: &mount.VolumeOptions{NoCopy: true}}, true
+	case h.Dir != "":
+		return mount.Mount{Type: mount.TypeBind, Source: h.Dir, Target: HomePath}, true
+	}
+	return mount.Mount{}, false
+}
+
 // AgentSpec describes a session's agent container.
 type AgentSpec struct {
 	Name    string
@@ -76,11 +94,8 @@ func (a AgentSpec) Build() (docker.Spec, docker.NetSpec) {
 	if a.GitDir != "" {
 		mounts = append(mounts, gitMounts(a.Workspace, a.GitDir)...)
 	}
-	switch {
-	case a.Home.Volume != "":
-		mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: a.Home.Volume, Target: HomePath})
-	case a.Home.Dir != "":
-		bind(a.Home.Dir, HomePath, false)
+	if m, ok := a.Home.Mount(); ok {
+		mounts = append(mounts, m)
 	}
 	if a.IcaroDir != "" {
 		bind(a.IcaroDir, IcaroPath, false)

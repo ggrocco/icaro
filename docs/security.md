@@ -56,6 +56,7 @@ A workflow file cannot weaken any of this. Preview stacks run your own container
 
 - the daemon lock, socket and PID;
 - permissions on `~/.icaro`;
+- that every session and bot home layer belongs to the daemon's user;
 - that Docker is reachable;
 - pending migrations;
 - the master-key backend, and that no plaintext `master.key` from an early release is left in `~/.icaro/secrets` (an error; `icaro init` moves it into the OS key store or a password-protected file);

@@ -240,6 +240,7 @@ func mapErr(err error) error {
 	var unavailable *session.ErrUnavailable
 	var busy *session.ErrBusy
 	var push *session.ErrPush
+	var home *session.ErrHomeLayer
 	switch {
 	case err == nil:
 		return nil
@@ -247,6 +248,8 @@ func mapErr(err error) error {
 		return &service.Upstream{Msg: push.Msg}
 	case errors.As(err, &busy):
 		return &service.Conflict{Msg: busy.Msg}
+	case errors.As(err, &home):
+		return &service.Conflict{Msg: home.Msg}
 	case errors.Is(err, session.ErrNotFound):
 		return service.ErrNotFound
 	case errors.As(err, &inv):
