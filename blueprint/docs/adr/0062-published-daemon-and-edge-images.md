@@ -5,7 +5,7 @@
 Relations:
 - Extends [ADR 0021](0021-release-signing-and-updates.md): releases also publish the daemon as a container image, signed with cosign keyless like the agent images.
 - Keeps [ADR 0001](0001-single-daemon.md): the container is the one daemon per user, holding the same lock on the same state root.
-- Interacts with [ADR 0060](0060-automatic-updates.md): a daemon in the image never replaces its own binary.
+- Amends [ADR 0060](0060-automatic-updates.md): install detection gains a container marker, and a daemon in the image never replaces its own binary.
 
 ## Context
 
@@ -40,5 +40,4 @@ The browser image is not built on edge: it is being retired ([ADR 0053](0053-com
 - Trying Ícaro, or a commit on `main`, is a `docker pull`. A contributor can test against the published edge agent and computer images instead of building them.
 - GHCR gains a package, `icaro`, created private on its first push like the others. A maintainer sets it to public once.
 - Every push to `main` builds three multi-arch images. The arm64 daemon image cross-compiles, so only its last stage runs under emulation. The agent and computer images build under emulation, as they do for releases.
-- The image's binary sits in a directory its user cannot write, so `icaro update` and `update.auto: install` only notify. Their message tells the user to run `icaro update --yes` as a user who can write the binary, which is wrong for a container: the fix is to pull a newer image, as `docs/docker.md` says. A container install mode in `internal/update` would give the right message; it is left for later.
-- Running the container as root makes the binary writable, so an automatic update would replace a binary that the next container start discards. The guide always passes `--user`.
+- The image puts a marker, `.icaro-container`, next to its binary. `internal/update` reads it before anything else and reports the install as `unsupported`, with the reason "this daemon runs from a container image; pull a newer image and recreate the container". So `icaro update`, `update.auto: install`, the web UI and the desktop app tell the user to pull a new image. None of them offers to replace a binary that the next container start would discard, even when the container runs as root and could write it.

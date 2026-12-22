@@ -21,6 +21,14 @@ const (
 // MarkerFile is what install.sh writes next to the binary it installs.
 const MarkerFile = ".icaro-install"
 
+// ContainerMarkerFile is what the daemon image (the root Dockerfile, ADR
+// 0062) puts next to its binary. That binary lives and dies with the
+// container, so it is never replaced, even by a root user who could.
+const ContainerMarkerFile = ".icaro-container"
+
+// containerReason is what a daemon in a container tells the user to do.
+const containerReason = "this daemon runs from a container image; pull a newer image and recreate the container"
+
 // Install is how this binary was installed and whether it may update
 // itself.
 type Install struct {
@@ -55,6 +63,9 @@ func DetectInstall(exe, goos string, p Probe) Install {
 	}
 	dir := filepath.Dir(exe)
 	slash := filepath.ToSlash(exe)
+	if p.Exists(filepath.Join(dir, ContainerMarkerFile)) {
+		return Install{Mode: ModeUnsupported, Reason: containerReason}
+	}
 	// install.sh's marker wins: it may install into /usr/bin with --bin-dir.
 	marked := p.Exists(filepath.Join(dir, MarkerFile))
 	switch {

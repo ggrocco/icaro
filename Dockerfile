@@ -45,6 +45,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/icaro /usr/local/bin/icaro
+# The marker makes the daemon never replace this binary, and tell the user
+# to pull a newer image instead (internal/update, ContainerMarkerFile).
+RUN touch /usr/local/bin/.icaro-container
 # Run it as the host user (--user uid:gid), who owns the repositories and
 # has no passwd entry here: HOME only gives git a writable place.
 ENV HOME=/tmp

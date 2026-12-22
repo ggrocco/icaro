@@ -191,8 +191,11 @@ func printDaemonUpdate(w io.Writer, st *apiclient.UpdateStatus) {
 	switch {
 	case st.Available:
 		fmt.Fprintf(w, "update available: %s -> %s\n", st.Current, st.Latest)
-		if st.Install.Mode == apiclient.UpdateModePackageManager {
+		switch st.Install.Mode {
+		case apiclient.UpdateModePackageManager:
 			fmt.Fprintf(w, "installed by a package manager: run %s\n", st.Install.Command)
+		case apiclient.UpdateModeUnsupported:
+			fmt.Fprintf(w, "the daemon cannot update itself: %s\n", st.Install.Reason)
 		}
 	case st.Latest != "" && (st.Latest == st.Skipped || st.Latest == st.Failed):
 		fmt.Fprintf(w, "icaro %s: %s is not offered (skipped or rolled back); icaro update --version %s --yes installs it\n", st.Current, st.Latest, st.Latest)

@@ -85,7 +85,7 @@ If the daemon container is stopped, a native CLI starts a native daemon of its o
 
 ## Upgrade
 
-The binary in the image does not update itself: `icaro update` and automatic updates only notify (`update.auto: install` needs a writable binary). To move to a new release, pull and recreate the container:
+The binary in the image never replaces itself, whoever the container runs as. When a release is out, `icaro update --check`, the web UI and the desktop app say so and add that this daemon runs from a container image; `icaro update --yes` and `update.auto: install` refuse with the same reason. To move to a new release, pull and recreate the container:
 
 ```sh
 docker pull ghcr.io/ggrocco/icaro:latest

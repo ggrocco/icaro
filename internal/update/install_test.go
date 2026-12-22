@@ -42,6 +42,9 @@ func TestDetectInstall(t *testing.T) {
 		{"install.sh", "/home/me/.local/bin/icaro", "linux", []string{"/home/me/.local/bin/" + MarkerFile}, true, ModeSelf, ""},
 		{"go install", "/home/me/go/bin/icaro", "linux", nil, true, ModeSelf, ""},
 		{"unwritable", "/opt/icaro/icaro", "linux", nil, false, ModeUnsupported, "cannot write /opt/icaro"},
+		{"container image", "/usr/local/bin/icaro", "linux", []string{"/usr/local/bin/" + ContainerMarkerFile}, false, ModeUnsupported, "pull a newer image"},
+		{"container image run as root", "/usr/local/bin/icaro", "linux", []string{"/usr/local/bin/" + ContainerMarkerFile}, true, ModeUnsupported, "recreate the container"},
+		{"container marker wins over install.sh", "/usr/local/bin/icaro", "linux", []string{"/usr/local/bin/" + ContainerMarkerFile, "/usr/local/bin/" + MarkerFile}, true, ModeUnsupported, "container image"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := DetectInstall(tc.exe, tc.goos, probe(tc.existing, tc.writable))
