@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { accounts, type AccountUser, type UserCreated } from "../accounts";
+import { accounts, type AccountUser, type Provider, type UserCreated } from "../accounts";
 import { ErrorBox, Loading, PageHeader, When, useLoad } from "../components/common";
 import { Icon } from "../components/icons";
 
@@ -10,6 +10,8 @@ const SCOPES = ["read", "write", "admin"];
 // person; it is shown here once.
 export function Users() {
   const users = useLoad(accounts.users, []);
+  const info = useLoad(accounts.info, []);
+  const providers = info.data?.providers ?? [];
   const [err, setErr] = useState<Error | undefined>();
   const [link, setLink] = useState<UserCreated | undefined>();
   const act = async (f: () => Promise<unknown>) => {
@@ -46,6 +48,7 @@ export function Users() {
                 <th scope="col">Scope</th>
                 <th scope="col">Status</th>
                 <th scope="col">Factors</th>
+                {providers.length > 0 && <th scope="col">Identity providers</th>}
                 <th scope="col">Last sign-in</th>
                 <th scope="col">
                   <span className="sr-only">Actions</span>
@@ -76,6 +79,27 @@ export function Users() {
                     {u.passkeys} passkey{u.passkeys === 1 ? "" : "s"}
                     {u.totp ? " · authenticator" : ""} · {u.recovery_codes} recovery
                   </td>
+                  {providers.length > 0 && (
+                    <td className="small">
+                      {(u.identities ?? []).map((i) => (
+                        <div key={i.provider}>
+                          {i.provider}: {i.email}
+                          {!i.bound && <span className="muted"> (not used yet)</span>}{" "}
+                          <button
+                            className="ghost"
+                            aria-label={`Unlink ${u.name} from ${i.provider}`}
+                            onClick={() =>
+                              window.confirm(`Unlink ${u.name} from ${i.provider}? Their sessions from it end.`) &&
+                              act(() => accounts.unlinkIdentity(u.name, i.provider))
+                            }
+                          >
+                            <Icon name="trash" />
+                          </button>
+                        </div>
+                      ))}
+                      {!u.identities?.length && <span className="muted">none</span>}
+                    </td>
+                  )}
                   <td className="muted">{u.last_login_at ? <When ts={u.last_login_at} /> : "never"}</td>
                   <td className="actions">
                     {u.status === "disabled" ? (
@@ -116,6 +140,9 @@ export function Users() {
           users.reload();
         }}
       />
+      {providers.length > 0 && users.data && users.data.length > 0 && (
+        <LinkIdentity users={users.data} providers={providers} onLinked={users.reload} />
+      )}
     </section>
   );
 }
@@ -179,6 +206,75 @@ function AddUser({ onCreated }: { onCreated: (c: UserCreated) => void }) {
       </div>
       <button className="primary" type="submit" disabled={busy || !form.name}>
         Add user
+      </button>
+      {err && <ErrorBox error={err} />}
+    </form>
+  );
+}
+
+// LinkIdentity lets a user sign in at an OpenID provider (ADR 0063): the
+// first sign-in there whose verified email matches binds that identity.
+function LinkIdentity({ users, providers, onLinked }: { users: AccountUser[]; providers: Provider[]; onLinked: () => void }) {
+  const [form, setForm] = useState({
+    name: users[0].name,
+    provider: providers[0].name,
+    email: "",
+  });
+  const [err, setErr] = useState<Error | undefined>();
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(undefined);
+    setBusy(true);
+    try {
+      await accounts.linkIdentity(form.name, form.provider, form.email.trim());
+      setForm({ ...form, email: "" });
+      onLinked();
+    } catch (e) {
+      setErr(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="card form" onSubmit={submit} aria-labelledby="link-identity-title">
+      <h2 id="link-identity-title">Link an identity provider</h2>
+      <p className="muted small">
+        The user can then also sign in at the provider. Their account must be enrolled; a sign-in the provider reports without a second factor also
+        asks for their passkey.
+      </p>
+      <div className="row">
+        <label className="field">
+          <span className="label">User</span>
+          <select value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}>
+            {users.map((u) => (
+              <option key={u.name}>{u.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">Provider</span>
+          <select value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })}>
+            {providers.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">Email at the provider</span>
+          <input
+            type="email"
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            placeholder="name@example.com"
+            required
+          />
+        </label>
+      </div>
+      <button className="primary" type="submit" disabled={busy || !form.email}>
+        Link
       </button>
       {err && <ErrorBox error={err} />}
     </form>

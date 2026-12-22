@@ -8,6 +8,8 @@ import {
   fromB64url,
   getPasskey,
   methodLabel,
+  oidcRoute,
+  oidcStartURL,
   registrationJSON,
   requestOptions,
   toB64url,
@@ -139,6 +141,21 @@ describe("routes and labels", () => {
     expect(methodLabel("recovery+totp")).toBe("Recovery code and authenticator");
     expect(methodLabel("login-code+totp")).toBe("One-time code and authenticator");
     expect(methodLabel("other")).toBe("other");
+    expect(methodLabel("oidc:okta")).toBe("okta");
+    expect(methodLabel("oidc:okta+passkey")).toBe("okta and passkey");
+    expect(methodLabel("oidc:Bad")).toBe("oidc:Bad");
+  });
+
+  it("routes OpenID sign-ins", () => {
+    expect(oidcStartURL("a b")).toBe("/api/v1/auth/oidc/a%20b/start");
+    expect(oidcRoute(["oidc", "stepup", "icf_x"])).toEqual({ stepUp: "icf_x" });
+    expect(oidcRoute(["oidc", "stepup"])).toEqual({});
+    expect(oidcRoute(["oidc", "failed"])).toEqual({ failed: "failed" });
+    expect(oidcRoute(["oidc", "unavailable"])).toEqual({
+      failed: "unavailable",
+    });
+    expect(oidcRoute(["oidc", "other"])).toEqual({});
+    expect(oidcRoute(["runs"])).toEqual({});
   });
 });
 
@@ -152,7 +169,13 @@ describe("accounts api", () => {
       vi.fn(async (path: string, init: RequestInit) => {
         const h = init.headers as Record<string, string>;
         calls.push(`${init.method} ${path}${init.body ? " " + init.body : ""}${h["X-Icaro-CSRF"] ? " csrf" : ""}`);
-        if (path === "/api/v1/auth/mode") return new Response(JSON.stringify({ mode: "accounts" }));
+        if (path === "/api/v1/auth/mode")
+          return new Response(
+            JSON.stringify({
+              mode: "accounts",
+              providers: calls.length > 1 ? null : [{ name: "okta", label: "Okta" }],
+            }),
+          );
         if (path === "/api/v1/users" && init.method === "GET") return new Response(JSON.stringify({ users: null }));
         if (path === "/api/v1/account/recovery-codes") return new Response(JSON.stringify({ recovery_codes: ["a"] }));
         if (init.method === "DELETE" || path.endsWith("totp/finish")) return new Response(null, { status: 204 });
@@ -160,6 +183,7 @@ describe("accounts api", () => {
       }),
     );
     expect(await accounts.mode()).toBe("accounts");
+    expect(await accounts.info()).toEqual({ mode: "accounts", providers: [] });
     expect(await accounts.users()).toEqual([]);
     expect(await accounts.regenerateRecovery()).toEqual(["a"]);
     await accounts.fallback("ana", "icu_x", "123456");
@@ -173,7 +197,22 @@ describe("accounts api", () => {
     await accounts.enableUser("ana");
     await accounts.resetUser("ana");
     await accounts.deleteUser("ana");
+    await accounts.linkIdentity("ana", "okta", "ana@example.com");
+    await accounts.unlinkIdentity("ana", "a/b");
+    await accounts.stepUpBegin("icf_t");
+    await accounts.stepUpFinish("icf_f", {
+      id: "i",
+      rawId: "i",
+      type: "public-key",
+      response: {
+        clientDataJSON: "",
+        authenticatorData: "",
+        signature: "",
+        userHandle: "",
+      },
+    });
     expect(calls).toEqual([
+      "GET /api/v1/auth/mode",
       "GET /api/v1/auth/mode",
       "GET /api/v1/users",
       "POST /api/v1/account/recovery-codes csrf",
@@ -188,6 +227,10 @@ describe("accounts api", () => {
       "POST /api/v1/users/ana/enable csrf",
       "POST /api/v1/users/ana/reset csrf",
       "DELETE /api/v1/users/ana csrf",
+      'POST /api/v1/users/ana/identities {"provider":"okta","email":"ana@example.com"} csrf',
+      "DELETE /api/v1/users/ana/identities/a%2Fb csrf",
+      'POST /api/v1/auth/oidc/stepup/begin {"token":"icf_t"} csrf',
+      expect.stringMatching(/^POST \/api\/v1\/auth\/oidc\/stepup\/finish \{"flow":"icf_f".* csrf$/),
     ]);
   });
 });

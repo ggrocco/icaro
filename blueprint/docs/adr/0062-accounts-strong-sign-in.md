@@ -112,6 +112,8 @@ The browser session is unchanged: an `HttpOnly`, `SameSite=Strict` cookie, valid
 
 ### Okta and other OIDC providers (later)
 
+> Superseded by [ADR 0063](0063-oidc-sign-in.md), which builds this.
+
 This decision is built so that OIDC can be added without a new session model.
 
 - A future `user_identities(provider, subject, user_id)` table links an IdP subject to an account. An account can be provisioned on first sign-in, or only linked to one an admin created.

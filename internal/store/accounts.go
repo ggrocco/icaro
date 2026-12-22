@@ -408,16 +408,23 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, id string) error {
 // session, in one transaction. A lost race is ErrConflict.
 func (s *Store) PasskeySignIn(ctx context.Context, id string, oldCount, newCount int64, backupState bool, sess *UISessionRow) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_passkeys SET sign_count = ?, backup_state = ?, last_used_at = ? WHERE id = ? AND sign_count = ?`),
-			newCount, b2i(backupState), ts(Now()), id, oldCount)
-		if err != nil {
+		if err := s.usePasskey(ctx, tx, &PasskeyUse{ID: id, OldCount: oldCount, NewCount: newCount, BackupState: backupState}); err != nil {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return ErrConflict
 		}
 		return s.signedIn(ctx, tx, sess)
 	})
+}
+
+func (s *Store) usePasskey(ctx context.Context, tx *sql.Tx, u *PasskeyUse) error {
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_passkeys SET sign_count = ?, backup_state = ?, last_used_at = ? WHERE id = ? AND sign_count = ?`),
+		u.NewCount, b2i(u.BackupState), ts(Now()), u.ID, u.OldCount)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // --- TOTP ---

@@ -101,4 +101,72 @@ The passkey verifier is part of Ícaro, written on Go's standard library ([`inte
 
 Authenticator secrets are sealed with the daemon's master key. Recovery codes and one-time codes are stored only as hashes. See [Security](security.md).
 
-Signing in with Okta or another OIDC provider is planned. The account model is built for it, but it is not built yet.
+To also sign in with Okta or another OpenID provider, see [Sign in with Okta](#sign-in-with-okta-or-another-openid-provider).
+
+## Sign in with Okta or another OpenID provider
+
+Accounts can also sign in at an OpenID Connect provider such as Okta, next to passkeys. The sign-in page shows a **Sign in with Okta** button. Passkeys and the one-time code with an authenticator stay, so you can still get in when the provider is down. The design is [ADR 0063](../blueprint/docs/adr/0063-oidc-sign-in.md).
+
+A provider sign-in never creates an account. An admin adds the user as above, the user enrolls a passkey and an authenticator as usual, and the admin then **links** the account to the person's email at the provider.
+
+### 1. Create the application in Okta
+
+In the Okta admin console, create an app integration:
+
+- **Sign-in method:** OIDC - OpenID Connect. **Application type:** Web Application.
+- **Grant type:** Authorization Code. Okta's web apps use PKCE when the client sends it, and Ícaro always does.
+- **Sign-in redirect URI:** your first `auth.origins` entry followed by `/api/v1/auth/oidc/okta/callback`, for example `https://icaro.example.com/api/v1/auth/oidc/okta/callback`. The last-but-one part is the provider's `name` below.
+- **Assignments:** the people who may use Ícaro.
+
+Note the **Client ID** and **Client secret**, and your issuer: `https://<your-org>.okta.com` for the org authorization server, or `https://<your-org>.okta.com/oauth2/default` for a custom one.
+
+### 2. Store the client secret
+
+The secret is an Ícaro secret, bound to the issuer's host, so it is sealed like every other secret and can be rotated without a restart:
+
+```sh
+icaro secret set okta-icaro --host acme.okta.com
+```
+
+### 3. Configure the provider
+
+```yaml
+auth:
+  mode: accounts
+  rp_id: icaro.example.com
+  origins: ["https://icaro.example.com"]
+  oidc:
+    - name: okta
+      label: Okta
+      issuer: https://acme.okta.com
+      client_id: 0oa1b2c3d4e5f6
+      client_secret: okta-icaro
+```
+
+`name` is lower case, at most 32 characters, and appears in the redirect URI. Optional keys: `scopes` (default `openid`, `email`, `profile`; it must include `openid`), and `mfa`, the `amr` values that count as multi-factor (default `mfa`, `hwk`, `swk`). Leave out `client_secret` for a public client, protected by PKCE alone. The issuer must be `https`. Restart the daemon.
+
+### 4. Link each person
+
+```sh
+icaro user link ana --provider okta --email ana@example.com
+```
+
+Or use **Link an identity provider** on the **Users** page. The first time Ana signs in with Okta, Ícaro matches the email, but only if Okta reports it as verified, and from then on it matches Okta's user ID instead. If Ana's email changes at Okta she keeps her account, and nobody who later gets her old address can take it over. `icaro user list` shows each link, and `(not yet used)` until the first sign-in.
+
+`icaro user unlink ana --provider okta --yes` removes the link and ends the sessions it opened.
+
+Only an enrolled, active account can sign in with a provider. A pending, disabled or locked account is refused.
+
+### Multi-factor and the passkey step-up
+
+When Okta's ID token reports a multi-factor sign-in in its `amr` claim, Ana is signed in at once. When it does not, for example because the Okta policy allows a password alone, Ícaro asks for **Ana's own Ícaro passkey** before it opens the session. Requiring MFA in the Okta app's authentication policy avoids the extra step.
+
+The Account page shows how the current session signed in: `okta`, or `okta and passkey` after a step-up.
+
+### What the daemon checks
+
+- The sign-in uses the authorization code flow with PKCE (`S256`), a single-use state valid for 10 minutes, and a nonce.
+- The browser that comes back must be the one that started: a cookie set at the start binds the two, so a sign-in link opened by someone else signs no one in.
+- The ID token's signature (`RS256` with a 2048-bit or larger key, or `ES256`, with keys from the provider's JWKS), issuer, audience, authorized party, expiry and nonce. The verifier is part of Ícaro, written on Go's standard library ([`internal/oidc`](../internal/oidc)).
+
+A failed provider sign-in shows a generic message; the daemon log says why. Okta's logout and deprovisioning do not reach Ícaro: a session opened through Okta lasts until it expires (12 hours) or you disable or unlink the account.

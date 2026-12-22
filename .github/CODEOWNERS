@@ -12,6 +12,7 @@
 /internal/api/ @ggrocco
 /internal/accounts/ @ggrocco
 /internal/webauthn/ @ggrocco
+/internal/oidc/ @ggrocco
 /internal/integration/ @ggrocco
 /internal/netguard/ @ggrocco
 /internal/update/ @ggrocco

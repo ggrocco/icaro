@@ -95,6 +95,32 @@ type AuthConfig struct {
 	// Empty means http://localhost:<daemon.ui_listen port>. Origins other
 	// than localhost must be https.
 	Origins []string `yaml:"origins"`
+	// OIDC are OpenID providers, such as Okta, that may sign in accounts
+	// an admin linked to them (ADR 0063).
+	OIDC []OIDCProvider `yaml:"oidc"`
+}
+
+// OIDCProvider is an OpenID provider and this daemon's client
+// registration with it (ADR 0063).
+type OIDCProvider struct {
+	// Name is the short name in URLs, links and `icaro user link`.
+	Name string `yaml:"name"`
+	// Label is the sign-in button's text; empty is Name.
+	Label string `yaml:"label"`
+	// Issuer is the provider's issuer URL, exactly as its tokens name it
+	// (Okta: https://<org>.okta.com, or https://<org>.okta.com/oauth2/default
+	// for a custom authorization server).
+	Issuer   string `yaml:"issuer"`
+	ClientID string `yaml:"client_id"`
+	// ClientSecret names the secret (icaro secret set NAME --host
+	// <issuer host>) holding the client secret. Empty is a public client,
+	// protected by PKCE alone.
+	ClientSecret string `yaml:"client_secret"`
+	// Scopes asked for; empty is openid email profile.
+	Scopes []string `yaml:"scopes"`
+	// MFA are the amr values that count as multi-factor; empty is mfa, hwk
+	// and swk. A sign-in without one also needs the account's passkey.
+	MFA []string `yaml:"mfa"`
 }
 
 // Accounts reports whether auth.mode is accounts.
@@ -118,6 +144,9 @@ func (a AuthConfig) validate() []error {
 	var errs []error
 	switch a.Mode {
 	case "", AuthToken:
+		if len(a.OIDC) > 0 {
+			return []error{errors.New("auth.oidc needs auth.mode: accounts: an OpenID provider signs in accounts")}
+		}
 		return nil
 	case AuthAccounts:
 	default:
@@ -143,7 +172,65 @@ func (a AuthConfig) validate() []error {
 			errs = append(errs, fmt.Errorf("auth.origins: %q is not on auth.rp_id %q or a subdomain of it", o, id))
 		}
 	}
+	errs = append(errs, validateOIDC(a.OIDC)...)
 	return errs
+}
+
+var oidcNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+func validateOIDC(ps []OIDCProvider) []error {
+	var errs []error
+	seen := map[string]bool{}
+	for i, p := range ps {
+		at := fmt.Sprintf("auth.oidc[%d]", i)
+		if !oidcNameRe.MatchString(p.Name) {
+			errs = append(errs, fmt.Errorf("%s.name %q must match %s", at, p.Name, oidcNameRe))
+		} else if seen[p.Name] {
+			errs = append(errs, fmt.Errorf("%s.name %q is used twice", at, p.Name))
+		}
+		seen[p.Name] = true
+		if err := checkIssuer(p.Issuer); err != nil {
+			errs = append(errs, fmt.Errorf("%s.issuer: %w", at, err))
+		}
+		if p.ClientID == "" {
+			errs = append(errs, fmt.Errorf("%s.client_id is required", at))
+		}
+		if p.ClientSecret != "" && !secretNameRe.MatchString(p.ClientSecret) {
+			errs = append(errs, fmt.Errorf("%s.client_secret: %q is not a secret name (set one with icaro secret set NAME --host <issuer host>)", at, p.ClientSecret))
+		}
+		if len(p.Scopes) > 0 && !slices.Contains(p.Scopes, "openid") {
+			errs = append(errs, fmt.Errorf("%s.scopes must include openid", at))
+		}
+	}
+	return errs
+}
+
+// checkIssuer accepts an https URL, or http on a loopback host (a provider
+// on this machine).
+func checkIssuer(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("%q must be an absolute URL without a query", raw)
+	}
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && (h == "localhost" || (ip != nil && ip.IsLoopback())):
+		return nil
+	}
+	return fmt.Errorf("%q must be https", raw)
+}
+
+// OIDCProvider returns the provider named name.
+func (a AuthConfig) OIDCProvider(name string) (OIDCProvider, bool) {
+	for _, p := range a.OIDC {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return OIDCProvider{}, false
 }
 
 // ComputersConfig tunes computers: a desktop and browser in their own

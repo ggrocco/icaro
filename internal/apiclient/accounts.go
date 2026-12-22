@@ -62,3 +62,18 @@ func (c *Client) ResetUser(ctx context.Context, name string) (*UserCreated, erro
 func (c *Client) DeleteUser(ctx context.Context, name string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/v1/users/"+url.PathEscape(name), nil, nil)
 }
+
+// LinkIdentity links a user to an identity at an OpenID provider.
+func (c *Client) LinkIdentity(ctx context.Context, name, provider, email string) (*User, error) {
+	var out User
+	err := c.doJSON(ctx, http.MethodPost, "/api/v1/users/"+url.PathEscape(name)+"/identities",
+		map[string]string{"provider": provider, "email": email}, &out)
+	return &out, err
+}
+
+// UnlinkIdentity removes a user's link to an OpenID provider.
+func (c *Client) UnlinkIdentity(ctx context.Context, name, provider string) (*User, error) {
+	var out User
+	err := c.doJSON(ctx, http.MethodDelete, "/api/v1/users/"+url.PathEscape(name)+"/identities/"+url.PathEscape(provider), nil, &out)
+	return &out, err
+}

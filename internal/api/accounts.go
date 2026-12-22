@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -27,6 +28,13 @@ func RegisterAccounts(s *Server, as *accountsvc.Service) {
 	m.HandleFunc("POST /api/v1/auth/passkey/begin", h.csrf(h.passkeyBegin))
 	m.HandleFunc("POST /api/v1/auth/passkey/finish", h.csrf(h.passkeyFinish))
 	m.HandleFunc("POST /api/v1/auth/fallback", h.csrf(h.fallback))
+	// OpenID providers (ADR 0063). start and callback are top-level
+	// navigations, so they cannot carry the CSRF header: the state, the
+	// nonce and a binding cookie set at start protect them instead.
+	m.HandleFunc("GET /api/v1/auth/oidc/{provider}/start", h.oidcStart)
+	m.HandleFunc("GET /api/v1/auth/oidc/{provider}/callback", h.oidcCallback)
+	m.HandleFunc("POST /api/v1/auth/oidc/stepup/begin", h.csrf(h.stepUpBegin))
+	m.HandleFunc("POST /api/v1/auth/oidc/stepup/finish", h.csrf(h.stepUpFinish))
 
 	m.Handle("GET /api/v1/account", s.auth(service.ScopeRead, h.account))
 	m.Handle("POST /api/v1/account/passkeys/begin", s.auth(service.ScopeRead, h.addPasskeyBegin))
@@ -44,6 +52,8 @@ func RegisterAccounts(s *Server, as *accountsvc.Service) {
 	m.Handle("POST /api/v1/users/{name}/disable", s.auth(service.ScopeAdmin, h.disable))
 	m.Handle("POST /api/v1/users/{name}/enable", s.auth(service.ScopeAdmin, h.enable))
 	m.Handle("POST /api/v1/users/{name}/reset", s.auth(service.ScopeAdmin, h.reset))
+	m.Handle("POST /api/v1/users/{name}/identities", s.auth(service.ScopeAdmin, h.link))
+	m.Handle("DELETE /api/v1/users/{name}/identities/{provider}", s.auth(service.ScopeAdmin, h.unlink))
 }
 
 type accountHandlers struct {
@@ -267,4 +277,94 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, value string) {
 		Name: SessionCookie, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: r.TLS != nil, MaxAge: int(service.UISessionTTL / time.Second),
 	})
+}
+
+// OIDCBindingCookie binds a sign-in at an OpenID provider to the browser
+// that started it, so a callback URL replayed into another browser (login
+// CSRF) is refused. SameSite=Lax: the callback is a top-level navigation
+// from the provider's site, which a Strict cookie would not reach.
+const OIDCBindingCookie = "icaro_oidc"
+
+const oidcPath = "/api/v1/auth/oidc/"
+
+func (h *accountHandlers) oidcStart(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	st, err := h.as.OIDCBegin(r.Context(), r.PathValue("provider"))
+	if err != nil {
+		var up *service.Upstream
+		to := h.as.LinkURL("oidc/failed")
+		if errors.As(err, &up) {
+			to = h.as.LinkURL("oidc/unavailable")
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure under TLS only, as the session cookie
+		Name: OIDCBindingCookie, Value: st.Binding, Path: oidcPath, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: r.TLS != nil, MaxAge: int(accountsvc.OIDCFlowTTL / time.Second),
+	})
+	http.Redirect(w, r, st.URL, http.StatusFound)
+}
+
+func (h *accountHandlers) oidcCallback(w http.ResponseWriter, r *http.Request) {
+	// The URL carries the code: keep it out of the next page's Referer.
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+	q := r.URL.Query()
+	binding := ""
+	if c, err := r.Cookie(OIDCBindingCookie); err == nil {
+		binding = c.Value
+	}
+	to, sess := h.as.OIDCFinish(r.Context(), accountsvc.OIDCCallback{
+		Provider: r.PathValue("provider"), State: q.Get("state"), Code: q.Get("code"), Error: q.Get("error"), Binding: binding,
+	})
+	http.SetCookie(w, &http.Cookie{Name: OIDCBindingCookie, Value: "", Path: oidcPath, HttpOnly: true, SameSite: http.SameSiteLaxMode, //nolint:gosec // as above
+		Secure: r.TLS != nil, MaxAge: -1})
+	if sess != nil {
+		setSessionCookie(w, r, sess.Cookie)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func (h *accountHandlers) stepUpBegin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		h.s.writeError(w, err)
+		return
+	}
+	v, err := h.as.StepUpBegin(r.Context(), in.Token)
+	h.reply(w, v, err)
+}
+
+func (h *accountHandlers) stepUpFinish(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Flow       string                        `json:"flow"`
+		Credential *accountsvc.AssertionResponse `json:"credential"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		h.s.writeError(w, err)
+		return
+	}
+	sess, err := h.as.StepUpFinish(r.Context(), in.Flow, in.Credential)
+	h.signedIn(w, r, sess, err)
+}
+
+func (h *accountHandlers) link(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Provider string `json:"provider"`
+		Email    string `json:"email"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		h.s.writeError(w, err)
+		return
+	}
+	v, err := h.as.Link(r.Context(), r.PathValue("name"), in.Provider, in.Email)
+	h.reply(w, v, err)
+}
+
+func (h *accountHandlers) unlink(w http.ResponseWriter, r *http.Request) {
+	v, err := h.as.Unlink(r.Context(), r.PathValue("name"), r.PathValue("provider"))
+	h.reply(w, v, err)
 }

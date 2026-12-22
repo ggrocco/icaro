@@ -144,7 +144,7 @@ Workflows support parallel steps with dependencies, retries, timeouts, cancellat
 | [Bots](docs/bots.md) | Persistent agents you message from the web UI, the CLI or a workflow, each with its own login, memory, workspace and threads |
 | [Integrations](docs/integrations.md) | Events, credentials, webhooks, deliveries, actions, and packs |
 | [MCP and skills](docs/agents.md) and [shared memory](docs/memory.md) | Agent setup, workflow authoring, project context, and handoffs |
-| [User accounts](docs/accounts.md) | Each person signs in to the web UI with a passkey, or a one-time code plus an authenticator app, with recovery codes and admin-managed users |
+| [User accounts](docs/accounts.md) | Each person signs in to the web UI with a passkey, or a one-time code plus an authenticator app, with recovery codes and admin-managed users; optionally with Okta or another OpenID provider, stepped up with the passkey when the provider reports no MFA |
 | [Installing and upgrading](docs/upgrading.md) | Signed releases, automatic updates, rollback, and startup services |
 | [FAQ](docs/faq.md) | Common questions and troubleshooting |
 | [Architecture and roadmap](blueprint/README.md) | Design decisions and [implementation status](blueprint/docs/04-roadmap.md#status) |
