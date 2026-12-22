@@ -14,7 +14,9 @@
 #     -v "$HOME/src:$HOME/src" -e ICARO_PASSWORD \
 #     ghcr.io/ggrocco/icaro:latest
 #
-# docs/docker.md has the whole procedure. Build from the repository root:
+# On macOS (experimental) the daemon listens on TCP instead, published on
+# the Mac's loopback: docs/docker.md#macos-experimental. docs/docker.md has
+# the whole procedure. Build from the repository root:
 #   make image-daemon
 #
 # Every base image is pinned by digest (Dependabot bumps them). The UI and
@@ -39,10 +41,13 @@ ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X icaro/internal/cli.version=${VERSION}" -o /out/icaro ./cmd/icaro
 
 # Debian rather than distroless: the daemon runs git for worktrees, the
-# project identity and integration packs.
+# project identity and integration packs. The docker CLI is for the
+# commands that open a terminal in a container (icaro login, sh, claude,
+# session attach): run through `docker exec -it`, they reach the engine by
+# the same mounted socket as the daemon.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git tini \
+ && apt-get install -y --no-install-recommends ca-certificates docker-cli git tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/icaro /usr/local/bin/icaro
 # The marker makes the daemon never replace this binary, and tell the user

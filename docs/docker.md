@@ -1,8 +1,8 @@
 # Run the daemon in Docker
 
-The `icaro` daemon is published as a container image, so you can run it without installing a binary or building the UI ([ADR 0062](../blueprint/docs/adr/0062-published-daemon-and-edge-images.md)). The image holds `icaro serve` with the web UI embedded, plus `git`. It drives your host's Docker engine through its socket, like the native daemon does.
+The `icaro` daemon is published as a container image, so you can run it without installing a binary or building the UI ([ADR 0062](../blueprint/docs/adr/0062-published-daemon-and-edge-images.md)). The image holds `icaro serve` with the web UI embedded, plus `git` and the `docker` CLI. It drives your host's Docker engine through its socket, like the native daemon does.
 
-This is supported on **Linux**. On macOS, install the native binary ([quickstart](quickstart.md)): the daemon's Unix socket cannot cross Docker Desktop's VM, so a host CLI could not reach it.
+This is supported on **Linux**. On macOS it is **experimental**: see [macOS (experimental)](#macos-experimental). The native binary and the desktop app remain the supported way to run Ícaro on a Mac ([quickstart](quickstart.md)).
 
 ## Images and tags
 
@@ -79,9 +79,94 @@ docker exec icaro icaro ui --print
 
 Run `icaro setup` before your first session, as with a native install: it writes the profiles and pulls the agent image.
 
-Commands that open a terminal in a session (`icaro sh`, `icaro claude`, `icaro login`) attach with the `docker` CLI, so run them from a native CLI on the host.
+Commands that open a terminal in a session (`icaro sh`, `icaro claude`, `icaro login`, `icaro session attach`) attach with the `docker` CLI. Run them from a native CLI on the host, or through the container's own CLI with a terminal: `docker exec -it icaro icaro login claude`.
 
 If the daemon container is stopped, a native CLI starts a native daemon of its own on the same state root. Stop that one (`icaro service` or `kill`) before you start the container again; the two share a lock, so only one runs at a time.
+
+## macOS (experimental)
+
+On a Mac, the daemon runs in Docker Desktop's Linux VM, not on the Mac itself. Three things change from Linux:
+
+- **The CLI reaches the daemon over TCP, not the Unix socket.** A Unix socket does not cross the VM boundary. The daemon listens on TCP inside the container, Docker publishes that port on the Mac's loopback only, and a host CLI connects with a URL and an API token, as the [Windows client](windows.md#connect-it-to-a-daemon) does.
+- **There is no host networking.** `--network host` does not put the daemon on the Mac's loopback, so `icaro ui` cannot open its listener where a browser can reach it. Open the UI at the published port and sign in with a token instead.
+- **Host-only commands run in the container.** `setup`, `login`, `sh`, `claude`, `token` and `doctor` act on the daemon's machine, which is now the VM. Run them with `docker exec`.
+
+Paths still have to match. Docker Desktop shares `/Users` with its VM by default, so `~/.icaro` and repositories under your home work as they are. A repository elsewhere needs its folder added in Docker Desktop's **Settings → Resources → File sharing**.
+
+**What is not verified yet.** This layout passes [`hack/docker-macos-check.sh`](../hack/docker-macos-check.sh) on Linux. It has not been run on a Mac. The open questions are:
+
+- whether a container can connect to the Unix sockets the daemon creates in `~/.icaro/run` (the memory MCP, credential injection, computers), since inside a container they are created on Docker Desktop's shared file system;
+- which user can reach Docker Desktop's socket from inside a container;
+- whether git accepts repositories on the shared file system as owned by the container's user.
+
+Run the check on your Mac before relying on this, and please report its summary:
+
+```sh
+hack/docker-macos-check.sh ghcr.io/ggrocco/icaro:edge
+```
+
+It uses a scratch state root under your home and removes what it created.
+
+### Start it on macOS
+
+Keep the password file as in [Start it](#start-it), then initialize and start the daemon. The TCP listener uses port 8788 inside the container, because `icaro ui` reserves 8787 there:
+
+```sh
+mkdir -p ~/.icaro
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$HOME/.icaro:$HOME/.icaro" -e ICARO_HOME="$HOME/.icaro" \
+  --env-file ~/.icaro-password.env \
+  ghcr.io/ggrocco/icaro:latest init
+
+docker run -d --name icaro --restart unless-stopped \
+  --user "$(id -u):$(id -g)" --group-add 0 \
+  -p 127.0.0.1:8787:8788 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$HOME/.icaro:$HOME/.icaro" -e ICARO_HOME="$HOME/.icaro" \
+  -v "$HOME/src:$HOME/src" \
+  --env-file ~/.icaro-password.env \
+  ghcr.io/ggrocco/icaro:latest serve --listen 0.0.0.0:8788 --allow-remote
+```
+
+`--allow-remote` is needed because `0.0.0.0` is the container's own interface; the daemon logs a warning about it. What keeps the listener off your network is `-p 127.0.0.1:…`, which publishes it on the Mac's loopback only. Never publish it on another address. Every TCP request needs a token.
+
+`--group-add 0` gives your user Docker Desktop's socket, which belongs to root inside containers. If the check reports that your user cannot reach the socket, leave out `--user` and `--group-add` and run the container as root.
+
+### Use it on macOS
+
+Create a token, then run `icaro setup`:
+
+```sh
+docker exec icaro icaro token create --name mac --scope admin
+docker exec -it icaro icaro setup
+```
+
+Point a native CLI at the daemon with a client config file of its own, **not** `~/.icaro/config/icaro.yaml`. The daemon and the CLI inside its container read that file too, and with `daemon.url` in it, `docker exec icaro icaro …` would look for a daemon on the container's own loopback.
+
+```sh
+cat > ~/.icaro-client.yaml <<'EOF'
+daemon:
+  url: http://127.0.0.1:8787
+  token: <the token>
+EOF
+chmod 600 ~/.icaro-client.yaml
+export ICARO_CONFIG=~/.icaro-client.yaml
+icaro session create fix-login --repo ~/src/myapp
+```
+
+With `daemon.url` set, the CLI never starts a daemon of its own. The [desktop app](desktop.md) takes the same file with `--config`.
+
+Do not run host-only commands (`setup`, `login`, `sh`, `claude`, `token`, `doctor`, `migrate`) from a native CLI on the Mac. They do not go through the daemon: they would act on `~/.icaro` directly, beside the daemon running in the VM.
+
+For the web UI, open `http://127.0.0.1:8787/ui/` and paste a token into the sign-in page.
+
+Run the host-only commands through the container, with a terminal for the interactive ones:
+
+```sh
+docker exec -it icaro icaro login claude
+docker exec -it icaro icaro sh fix-login
+docker exec icaro icaro doctor
+```
 
 ## Upgrade
 
