@@ -48,6 +48,10 @@ type IdP struct {
 	rsa  *rsa.PrivateKey
 	ec   *ecdsa.PrivateKey
 	auth sync.Map // code -> grant
+	// redirects are the registered redirect URIs, as a real provider
+	// keeps them: Provider registers one, and authorize sends the browser
+	// only to a registered URI.
+	redirects sync.Map // uri -> uri
 }
 
 type grant struct {
@@ -79,8 +83,9 @@ func New(t testing.TB) *IdP {
 	return p
 }
 
-// Provider is a client of this IdP.
+// Provider is a client of this IdP, with redirect registered.
 func (p *IdP) Provider(redirect string) *oidc.Provider {
+	p.redirects.Store(redirect, redirect)
 	return &oidc.Provider{Issuer: p.URL, ClientID: p.ClientID, ClientSecret: p.ClientSecret, RedirectURL: redirect, HTTP: p.srv.Client()}
 }
 
@@ -109,18 +114,23 @@ func (p *IdP) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad authorization request", http.StatusBadRequest)
 		return
 	}
-	code := token()
-	p.auth.Store(code, grant{nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri"), user: p.Next})
-	back, err := url.Parse(q.Get("redirect_uri"))
+	registered, ok := p.redirects.Load(q.Get("redirect_uri"))
+	if !ok {
+		http.Error(w, "redirect_uri is not registered", http.StatusBadRequest)
+		return
+	}
+	back, err := url.Parse(registered.(string))
 	if err != nil {
 		http.Error(w, "bad redirect_uri", http.StatusBadRequest)
 		return
 	}
+	code := token()
+	p.auth.Store(code, grant{nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirect: back.String(), user: p.Next})
 	bq := back.Query()
 	bq.Set("code", code)
 	bq.Set("state", q.Get("state"))
 	back.RawQuery = bq.Encode()
-	http.Redirect(w, r, back.String(), http.StatusFound) //nolint:gosec // G710: a fake IdP for tests; the client names its own redirect
+	http.Redirect(w, r, back.String(), http.StatusFound) //nolint:gosec // G710: only to a URI Provider registered
 }
 
 func (p *IdP) token(w http.ResponseWriter, r *http.Request) {

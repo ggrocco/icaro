@@ -46,8 +46,12 @@ func TestIdPRefusals(t *testing.T) {
 	idp := New(t)
 	p := idp.Provider("http://localhost/cb")
 	m, _ := p.Discover(ctx)
-	// Bad authorization requests.
+	// Bad authorization requests, among them a redirect URI nobody
+	// registered (an open redirect at a real provider) and a registered
+	// one that is not a URL.
+	idp.Provider("://bad")
 	for _, q := range []string{"client_id=other", "client_id=icaro-client&code_challenge_method=plain&response_type=code",
+		"client_id=icaro-client&code_challenge_method=S256&response_type=code&redirect_uri=https%3A%2F%2Fevil.example%2Fcb",
 		"client_id=icaro-client&code_challenge_method=S256&response_type=code&redirect_uri=%3A%2F%2Fbad"} {
 		res, err := http.Get(idp.URL + "/authorize?" + q) //nolint:noctx // test
 		if err != nil {
