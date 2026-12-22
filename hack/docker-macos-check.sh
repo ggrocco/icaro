@@ -56,7 +56,12 @@ cleanup() {
 	comm -13 <(echo "$before_networks") <(docker network ls -q --no-trunc | sort) | while read -r id; do
 		case $(docker network inspect -f '{{.Name}}' "$id" 2>/dev/null) in icaro-*) docker network rm "$id" >/dev/null 2>&1 ;; esac
 	done
-	rm -rf "$WORK"
+	# A session's home layer keeps the agent image's owner (uid 1000) on
+	# copy-up, which is not yours when your uid is not 1000.
+	if ! rm -rf "$WORK" 2>/dev/null; then
+		docker run --rm --user 0:0 -v "$WORK:$WORK" --entrypoint find "$IMAGE" "$WORK" -mindepth 1 -delete
+		rm -rf "$WORK"
+	fi
 }
 trap cleanup EXIT
 
@@ -155,9 +160,12 @@ else
 	fail "the memory MCP socket answers from the agent container"
 fi
 AGENT_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$SC" 2>/dev/null)
+# The sockets are 0600 and belong to the daemon's user, so the sibling
+# runs as that user, as the containers the daemon starts do.
+if [ ${#USER_ARGS[@]} -gt 0 ]; then SIBLING_USER=$(id -u):$(id -g); else SIBLING_USER=0:0; fi
 while read -r sock; do
 	[ -n "$sock" ] || continue
-	docker run --rm -v "$HOMEDIR/run:$HOMEDIR/run" --entrypoint curl "$AGENT_IMAGE" \
+	docker run --rm --user "$SIBLING_USER" -v "$HOMEDIR/run:$HOMEDIR/run" --entrypoint curl "$AGENT_IMAGE" \
 		-s -o /dev/null --max-time 5 --unix-socket "$sock" http://icaro/ >/dev/null 2>&1
 	rc=$?
 	# 7 is curl's "could not connect"; anything else reached a listener.
