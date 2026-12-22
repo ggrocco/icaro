@@ -1164,6 +1164,7 @@ icaro runs list [flags]
 ```
 
 ```text
+      --key string        filter by concurrency key, such as acme/app#7
       --limit int         max rows (default 50)
       --root string       list the tree of runs under this root run (call steps)
       --status string     filter by status

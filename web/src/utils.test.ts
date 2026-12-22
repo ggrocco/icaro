@@ -3,7 +3,7 @@ import { diffLines } from "./diff";
 import { layout, shortLabel, stepSummary, stepsFromSpec } from "./graph";
 import { stepIssues } from "./components/FormEditor";
 import { loadCollapsed, saveCollapsed } from "./prefs";
-import { canonicalJSON, parse, pointerToPath, rangeFor, setIn } from "./yamldoc";
+import { canonicalJSON, parse, pointerToPath, rangeFor, setIn, stepCount } from "./yamldoc";
 import { pathAtLine, propertiesAt } from "./schema";
 import { triggerFields } from "./pages/WorkflowDetail";
 import { fmtCost, summarizeUsage } from "./usage";
@@ -109,6 +109,32 @@ describe("graph", () => {
     expect(stepSummary({ id: "gate", approval: {}, needs: ["a", "b"] })).toBe("approval · after a, b");
     expect(stepSummary({ id: "first", image: "alpine" })).toBe("alpine");
     expect(stepSummary(null)).toBe("");
+  });
+  it("draws finally steps after the main graph", () => {
+    const steps = stepsFromSpec({
+      steps: [{ id: "a", image: "x" }, { id: "b", needs: ["a"], image: "x" }],
+      finally: [{ id: "report", uses: "github.add-comment" }, { id: "label", needs: ["report"], image: "x" }, null, {}],
+    });
+    expect(steps.map((s) => [s.id, !!s.finally])).toEqual([
+      ["a", false],
+      ["b", false],
+      ["report", true],
+      ["label", true],
+      ["step-5", true],
+    ]);
+    expect(layout(steps).map((p) => [p.id, p.depth])).toEqual([
+      ["a", 0],
+      ["b", 1],
+      ["report", 2],
+      ["label", 3],
+      ["step-5", 2],
+    ]);
+    expect(layout(stepsFromSpec({ finally: [{ id: "only", image: "x" }] })).map((p) => p.depth)).toEqual([0]);
+    expect(stepsFromSpec({ steps: "nope" })).toEqual([]);
+  });
+  it("counts main and finally steps", () => {
+    const d = parse("steps: [{id: a}, {id: b}]\nfinally: [{id: c}]\n");
+    expect([stepCount(d), stepCount(d, "finally"), stepCount(parse("name: x\n"), "finally")]).toEqual([2, 1, 0]);
   });
   it("survives cycles", () => {
     const placed = layout([

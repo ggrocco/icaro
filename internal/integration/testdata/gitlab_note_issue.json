@@ -1,0 +1,1 @@
+{"object_kind":"note","event_type":"note","user":{"id":4,"username":"maintainer"},"project_id":15,"project":{"id":15,"path_with_namespace":"acme/app"},"object_attributes":{"id":1250,"note":"/icaro plan","noteable_type":"Issue","author_id":4,"url":"https://gitlab.com/acme/app/-/issues/23#note_1250"},"issue":{"id":77,"iid":23,"title":"Add dark mode"}}

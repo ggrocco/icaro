@@ -156,7 +156,7 @@ steps:
 - `when` and `filter` are boolean expressions: `== != < <= > >= && || !`,
   literals, references, and the functions `contains startsWith endsWith
   lower upper trim length toJSON fromJSON join split format coalesce
-  string number has`. A missing key is an error; guard optional fields
+  string number pluck without has`. A missing key is an error; guard optional fields
   with `has(trigger.x)`.
 - `${{ secrets.NAME }}` is resolved by the daemon and redacted from logs
   and outputs. It cannot read an integration credential (a host-bound

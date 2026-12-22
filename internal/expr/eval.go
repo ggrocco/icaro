@@ -463,6 +463,18 @@ func str(v any) (string, error) {
 	return s, nil
 }
 
+// listOrNull reads an array; null reads as an empty one, so a payload
+// field that a provider leaves out needs no guard.
+func listOrNull(v any) ([]any, error) {
+	switch x := v.(type) {
+	case nil:
+		return nil, nil
+	case []any:
+		return x, nil
+	}
+	return nil, fmt.Errorf("want an array, got %s", typeName(v))
+}
+
 func str2(args []any, fn func(a, b string) any) (any, error) {
 	a, err := str(args[0])
 	if err != nil {
@@ -586,6 +598,46 @@ var funcs = map[string]function{
 			}
 		}
 		return nil, nil
+	}},
+	"pluck": {2, 2, func(a []any) (any, error) {
+		list, err := listOrNull(a[0])
+		if err != nil {
+			return nil, err
+		}
+		field, err := str(a[1])
+		if err != nil {
+			return nil, err
+		}
+		out := make([]any, 0, len(list))
+		for i, x := range list {
+			m, ok := x.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("element %d: want an object, got %s", i, typeName(x))
+			}
+			out = append(out, m[field])
+		}
+		return out, nil
+	}},
+	"without": {2, 2, func(a []any) (any, error) {
+		list, err := listOrNull(a[0])
+		if err != nil {
+			return nil, err
+		}
+		drop, err := listOrNull(a[1])
+		if err != nil {
+			return nil, err
+		}
+		out := make([]any, 0, len(list))
+	next:
+		for _, x := range list {
+			for _, d := range drop {
+				if Equal(x, d) {
+					continue next
+				}
+			}
+			out = append(out, x)
+		}
+		return out, nil
 	}},
 	"string": {1, 1, func(a []any) (any, error) { return Stringify(a[0]), nil }},
 	"number": {1, 1, func(a []any) (any, error) {

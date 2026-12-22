@@ -1,0 +1,42 @@
+# The software factory's comment commands (docs/factory.md, ADR 0063).
+#
+#   /icaro plan    plan the issue again
+#   /icaro retry   run the failed stage again (planning, for now)
+#
+# Anyone can comment, so the filter only accepts comments from people with
+# write access to the repository (OWNER, MEMBER, COLLABORATOR). The command
+# calls the stage's workflow: a label set by the App would come from a Bot,
+# and the stages' triggers ignore those.
+version: 1
+name: factory-command
+concurrency: forbid
+concurrency_key: ${{ trigger.repo }}#${{ trigger.issue_number }}
+limits:
+  runs_per_key: 10
+triggers:
+  - integration: github
+    event: issue_comment.created
+    filter: >-
+      !trigger.is_pull_request && trigger.sender_type != 'Bot' &&
+      (trigger.author_association == 'OWNER' || trigger.author_association == 'MEMBER' || trigger.author_association == 'COLLABORATOR') &&
+      (trim(trigger.comment) == '/icaro plan' || trim(trigger.comment) == '/icaro retry')
+steps:
+  - id: unblock
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:blocked" }
+  - id: plan
+    needs: [unblock]
+    call:
+      workflow: factory-plan
+      input:
+        repo: ${{ trigger.repo }}
+        issue_number: ${{ trigger.issue_number }}
+    timeout: 1h
+finally:
+  - id: report
+    when: run.status != 'succeeded'
+    uses: github.create-issue-comment
+    input:
+      repo: ${{ trigger.repo }}
+      number: ${{ trigger.issue_number }}
+      body: "Ícaro could not run `${{ trim(trigger.comment) }}` (run `${{ run.id }}` ${{ run.status }}); see `icaro runs get ${{ run.id }}`."

@@ -108,8 +108,8 @@ const TriggerCron = "cron"
 
 // RunQuery filters ListRunsQuery; empty fields do not filter.
 type RunQuery struct {
-	Workflow, Status, Root string
-	Limit                  int
+	Workflow, Status, Root, Key string
+	Limit                       int
 }
 
 // Bot statuses (Bot.Status).

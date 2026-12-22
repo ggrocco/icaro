@@ -4,6 +4,8 @@ export interface GraphStep {
   needs?: string[];
   kind: "image" | "uses" | "approval" | "wait" | "agent" | "call" | "await" | "bot";
   label: string;
+  // A step of the finally graph (ADR 0063): drawn after the main graph.
+  finally?: boolean;
 }
 
 export interface Placed extends GraphStep {
@@ -13,12 +15,17 @@ export interface Placed extends GraphStep {
 }
 
 export function stepsFromSpec(spec: unknown): GraphStep[] {
-  const steps = (spec as { steps?: unknown[] })?.steps;
-  if (!Array.isArray(steps)) return [];
+  const { steps, finally: fin } = (spec ?? {}) as { steps?: unknown; finally?: unknown };
+  const main = Array.isArray(steps) ? graphSteps(steps, 0) : [];
+  if (!Array.isArray(fin)) return main;
+  return [...main, ...graphSteps(fin, main.length).map((s) => ({ ...s, finally: true }))];
+}
+
+function graphSteps(steps: unknown[], offset: number): GraphStep[] {
   return steps
     .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
     .map((s, i) => ({
-      id: typeof s.id === "string" && s.id ? s.id : `step-${i + 1}`,
+      id: typeof s.id === "string" && s.id ? s.id : `step-${offset + i + 1}`,
       needs: Array.isArray(s.needs) ? s.needs.filter((n): n is string => typeof n === "string") : [],
       kind: s.uses
         ? "uses"
@@ -104,9 +111,11 @@ export function layout(steps: GraphStep[], colWidth = 240, rowHeight = 96): Plac
     depth.set(id, v);
     return v;
   };
+  // Finally steps start in the column after the main graph's last one.
+  const mainDepth = Math.max(-1, ...steps.filter((s) => !s.finally).map((s) => d(s.id)));
   const rows = new Map<number, number>();
   return steps.map((s) => {
-    const dep = d(s.id);
+    const dep = d(s.id) + (s.finally ? mainDepth + 1 : 0);
     const row = rows.get(dep) ?? 0;
     rows.set(dep, row + 1);
     return { ...s, depth: dep, x: dep * colWidth, y: row * rowHeight };

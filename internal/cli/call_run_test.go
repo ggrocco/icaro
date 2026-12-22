@@ -66,3 +66,23 @@ func TestPrintBotStep(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintFactoryRun(t *testing.T) {
+	run := &apiclient.Run{ID: "r1", Workflow: "plan", Status: "failed", ConcurrencyKey: "acme/app#7", Outputs: json.RawMessage(`{}`),
+		Steps: []apiclient.Step{
+			{ID: "build", Kind: "image", Status: "failed", Attempt: 2, Outputs: json.RawMessage(`{}`), Recoveries: []apiclient.Recovery{
+				{Attempt: 1, Decision: "retry", Note: "regenerated the file", LogAttempt: 1001},
+				{Attempt: 2, Decision: "fail", Error: "the agent wrote no decision"},
+			}},
+			{ID: "report", Kind: "uses", Status: "succeeded", Finally: true, Outputs: json.RawMessage(`{}`)},
+		}}
+	var b strings.Builder
+	printRun(&b, run)
+	for _, want := range []string{"concurrency key: acme/app#7", "report (finally)",
+		`build recovery 1 after attempt 1: retry  note="regenerated the file"  log: icaro runs logs r1 build --attempt 1001`,
+		`build recovery 2 after attempt 2: fail  error="the agent wrote no decision"`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+}

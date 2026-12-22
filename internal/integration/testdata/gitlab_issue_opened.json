@@ -1,0 +1,1 @@
+{"object_kind":"issue","event_type":"issue","user":{"id":9,"username":"ana"},"project":{"id":15,"path_with_namespace":"acme/app"},"object_attributes":{"iid":24,"title":"Crash on save","description":null,"state":"opened","action":"open","url":"https://gitlab.com/acme/app/-/issues/24"},"labels":[],"changes":{"title":{"previous":null,"current":"Crash on save"}}}

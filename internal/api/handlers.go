@@ -155,7 +155,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		name = r.URL.Query().Get("workflow")
 	}
 	runs, err := s.svc.ListRunsFiltered(r.Context(), service.RunQuery{
-		Workflow: name, Status: r.URL.Query().Get("status"), Root: r.URL.Query().Get("root"), Limit: queryInt(r, "limit", 50),
+		Workflow: name, Status: r.URL.Query().Get("status"), Root: r.URL.Query().Get("root"), Key: r.URL.Query().Get("key"), Limit: queryInt(r, "limit", 50),
 	})
 	if err != nil {
 		s.writeError(w, err)

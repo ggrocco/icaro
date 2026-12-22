@@ -191,16 +191,32 @@ func (e *Engine) Cancel(runID string) {
 // step containers without killing them, so the next start re-attaches.
 func (e *Engine) Run(ctx context.Context) error {
 	type running struct {
-		cancel context.CancelCauseFunc
+		soft, hard context.CancelCauseFunc
+		// requests counts the cancels asked of this run. The heartbeat
+		// also ends the main steps on a stored request, so whether the
+		// run's context is done cannot tell a second cancel from the
+		// first one; the count can.
+		requests int
 	}
 	active := map[string]running{}
 	done := make(chan string, e.cfg.MaxRuns)
 	start := func(run *store.Run, resumed bool) {
-		rctx, cancel := context.WithCancelCause(ctx)
-		active[run.ID] = running{cancel: cancel}
+		// A run has two contexts (ADR 0063): the first cancel ends its
+		// main steps (rctx); its finally steps then run on the hard
+		// context, which a second cancel ends.
+		hctx, hcancel := context.WithCancelCause(ctx)
+		rctx, cancel := context.WithCancelCause(hctx)
+		r := running{soft: cancel, hard: hcancel}
+		if run.CancelRequestedAt != nil {
+			// A run claimed or resumed with a cancel already asked for:
+			// the next request is the second.
+			r.requests = 1
+		}
+		active[run.ID] = r
 		go func() {
+			defer hcancel(nil)
 			defer cancel(nil)
-			e.executeRun(rctx, cancel, run, resumed)
+			e.executeRun(hctx, rctx, cancel, run, resumed)
 			done <- run.ID
 		}()
 	}
@@ -246,7 +262,12 @@ func (e *Engine) Run(ctx context.Context) error {
 			delete(active, id)
 		case id := <-e.cancel:
 			if r, ok := active[id]; ok {
-				r.cancel(errCancelled)
+				r.requests++
+				active[id] = r
+				if r.requests > 1 {
+					r.hard(errCancelled)
+				}
+				r.soft(errCancelled)
 			}
 		case <-e.wake:
 		case <-ticker.C:
@@ -263,8 +284,16 @@ func StepInits(spec *workflow.Spec) ([]store.StepInit, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]store.StepInit, 0, len(plan.Order))
-	for i, id := range plan.Order {
+	order := plan.Order
+	if len(spec.Finally) > 0 {
+		fplan, err := workflow.NewPlan(spec.FinallySpec())
+		if err != nil {
+			return nil, err
+		}
+		order = append(append([]string{}, order...), fplan.Order...)
+	}
+	out := make([]store.StepInit, 0, len(order))
+	for i, id := range order {
 		out = append(out, store.StepInit{StepID: id, Idx: i, Kind: spec.Step(id).Kind()})
 	}
 	return out, nil
