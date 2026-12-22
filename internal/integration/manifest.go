@@ -37,6 +37,12 @@ type Reporter struct {
 	Target map[string]Input `json:"target" yaml:"target"`
 	Create string           `json:"create" yaml:"create"`
 	Update string           `json:"update,omitempty" yaml:"update,omitempty"`
+	// Find names an action whose output checks lists the provider's
+	// checks, each with id and external_id. A check that may already
+	// exist on the provider (an earlier create failed, or was sent by a
+	// daemon that stopped before it recorded the id) is looked up by its
+	// external_id before it is created, and updated if found.
+	Find string `json:"find,omitempty" yaml:"find,omitempty"`
 	// Inputs are the actions' inputs, as templates over check.*.
 	Inputs map[string]any `json:"inputs" yaml:"inputs"`
 	// States maps every check state to check.state.

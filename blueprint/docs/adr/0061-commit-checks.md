@@ -13,6 +13,9 @@ Settled while building Part B:
 - `check_suite.rerequested` reruns the **latest** run of each workflow that reported to that commit and allows reruns, not every past run: pressing "Re-run all" twice must not double the runs.
 - A rerun refused for any reason is recorded on the delivery as skipped, with the reason, and a rerun started is recorded with `rerun_of`.
 
+Settled by the acceptance runs:
+- A check is not created twice when the provider kept a create whose answer the daemon never recorded, after a crash or a failed request. A reporter declares `find: <action>`, whose `checks` output lists the provider's checks with `id` and `external_id`; it needs `update`. A check without an id is looked up by `external_id` before it is created when its last create failed or an earlier daemon recorded it. Found, it is updated; not found, created; a failed lookup creates nothing and is retried. GitHub's `check-runs` reporter uses `find-check-runs` (`GET /repos/{repo}/commits/{sha}/check-runs?check_name=`, `checks: read`). Commit statuses need no `find`: posting again moves the status a name and SHA already have.
+
 Relations:
 - Extends [ADR 0007](0007-integration-manifests.md) and [ADR 0015](0015-manifest-schema-webhook-pipeline.md): manifest schema v1 gains a `checks` section, which maps Ícaro's run and step states to a provider's actions. Manifests still execute no code.
 - Extends [ADR 0013](0013-workflow-execution-semantics.md): a workflow gains a `checks` block, published by the daemon outside the step graph, so a failed or cancelled run still reports.

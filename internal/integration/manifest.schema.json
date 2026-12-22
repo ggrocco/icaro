@@ -64,6 +64,7 @@
         },
         "create": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "The action called for a check's first report (and every report without update). Its output id, if any, becomes ${{ check.id }}."},
         "update": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "The action called for later reports."},
+        "find": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "An action that lists the provider's checks as its output checks, each with id and external_id. Before a check that may already exist (its create failed, or a daemon that has since stopped created it) is created, it is looked up by external_id and updated if found. Needs update."},
         "inputs": {
           "type": "object",
           "description": "The actions' inputs, as templates over ${{ check.* }}.",

@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -556,5 +557,54 @@ func TestStoreErrors(t *testing.T) {
 	}
 	if finished(store.StepSkipped) != true || finished(store.StepCancelled) != true || finished(store.StepRunning) {
 		t.Fatal("finished")
+	}
+}
+
+// A check without a provider id may still be on the provider when its
+// create failed, or when an earlier daemon recorded it before it heard
+// the id. Its report says so, so a reporter with find looks it up rather
+// than create a second check; a fresh check, or one with an id, does not.
+func TestReportSaysACheckMayExist(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	single := strings.Replace(specYAML, "    steps: [build, test]\n", "", 1)
+	run := f.run(t, single, `{"repo":"o/r","sha":"abc"}`)
+	f.forge.errs <- errors.New("HTTP 502")
+	f.r.sync(ctx, run.ID) // fresh: created without a lookup, and fails
+	f.r.sync(ctx, run.ID) // that create may have been kept
+	if _, err := f.st.ClaimRun(ctx, "daemon"); err != nil {
+		t.Fatal(err)
+	}
+	f.r.sync(ctx, run.ID) // has its id
+	var got []bool
+	for _, rs := range f.reports() {
+		for _, r := range rs {
+			got = append(got, r.MayExist)
+		}
+	}
+	if fmt.Sprint(got) != "[false true false]" {
+		t.Fatalf("may exist: %v", got)
+	}
+
+	// Recorded, but never sent, by a daemon that then stopped.
+	other := f.run(t, single, `{"repo":"o/r","sha":"def"}`)
+	spec, err := f.r.spec(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.ensure(ctx, other, spec); err != nil {
+		t.Fatal(err)
+	}
+	later := New(Options{Store: f.st, Events: f.bus, Publisher: f.forge, Catalog: fakeCatalog{},
+		Now: func() time.Time { return time.Now().Add(time.Minute) }})
+	later.sync(ctx, other.ID)
+	rs := f.reports()
+	if len(rs) != 1 {
+		t.Fatalf("%v", rs)
+	}
+	for _, r := range rs {
+		if len(r) != 1 || !r[0].MayExist {
+			t.Fatalf("after a restart: %+v", r)
+		}
 	}
 }

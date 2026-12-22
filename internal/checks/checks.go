@@ -76,6 +76,9 @@ type Reporter struct {
 	o     Options
 	log   *slog.Logger
 	specs map[specKey]*workflow.Spec
+	// started is when this reporter was built: a check recorded before
+	// it was recorded by an earlier daemon, which may have sent it.
+	started time.Time
 }
 
 type specKey struct {
@@ -103,7 +106,7 @@ func New(o Options) *Reporter {
 	if o.Log == nil {
 		o.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Reporter{o: o, log: o.Log.With("component", "checks"), specs: map[specKey]*workflow.Spec{}}
+	return &Reporter{o: o, log: o.Log.With("component", "checks"), specs: map[specKey]*workflow.Spec{}, started: o.Now()}
 }
 
 // Name names the component.
@@ -241,6 +244,10 @@ func (r *Reporter) send(ctx context.Context, run *store.Run, spec *workflow.Spec
 	rep := integration.CheckReport{
 		Integration: c.Integration, Reporter: c.Reporter, Name: c.Name, Step: c.StepID, State: want,
 		ExternalID: c.ExternalID, ID: c.CheckID, Target: decodeTarget(c.TargetJSON),
+		// Without an id, the check may still be on the provider: a create
+		// failed after the provider kept it, or the daemon that sent it
+		// stopped before recording the answer.
+		MayExist: c.CheckID == "" && (c.Attempts > 0 || c.CreatedAt.Before(r.started)),
 	}
 	if r.o.PublicURL != "" {
 		rep.DetailsURL = strings.TrimRight(r.o.PublicURL, "/") + "/#/runs/" + run.ID
