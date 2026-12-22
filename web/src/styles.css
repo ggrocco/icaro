@@ -1149,6 +1149,10 @@ h1 .badge {
 .graph .react-flow__node.st-waiting {
   border-color: var(--warn);
 }
+/* Finally steps (ADR 0063) run after the main graph, whatever its outcome. */
+.graph .react-flow__node.finally {
+  border-style: dashed;
+}
 .graph .react-flow__controls {
   border-radius: 8px;
   overflow: hidden;
@@ -1971,4 +1975,27 @@ code.secret {
 }
 td.actions {
   white-space: nowrap;
+}
+
+/* ---------- OpenID providers (ADR 0064) ---------- */
+.login-card .button.provider {
+  width: 100%;
+  min-height: 38px;
+  margin-top: 12px;
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.login-card .button.provider:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.login-card > .button.ghost {
+  width: 100%;
+  margin-top: 12px;
+}
+.identity-list {
+  margin: 0;
+  padding-left: 18px;
 }

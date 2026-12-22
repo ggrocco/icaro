@@ -485,6 +485,9 @@ type appResponse struct {
 	Owner   struct {
 		Login string `json:"login"`
 	} `json:"owner"`
+	// Permissions and Events are what the App asks of its installations.
+	Permissions map[string]string `json:"permissions"`
+	Events      []string          `json:"events"`
 }
 
 func getApp(ctx context.Context, t integration.AppTarget, jwt string) (*appResponse, error) {

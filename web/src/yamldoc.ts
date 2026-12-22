@@ -56,8 +56,8 @@ export function getIn<T = unknown>(doc: Document.Parsed, path: (string | number)
   return v as T | undefined;
 }
 
-export function stepCount(doc: Document.Parsed): number {
-  const steps = doc.getIn(["steps"], true);
+export function stepCount(doc: Document.Parsed, list: "steps" | "finally" = "steps"): number {
+  const steps = doc.getIn([list], true);
   return isSeq(steps) ? steps.items.length : 0;
 }
 

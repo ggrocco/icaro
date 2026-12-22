@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -167,6 +169,9 @@ func (s *Setup) checkApp(ctx context.Context, integ string) doctor.Result {
 		return fail(doctor.Error, "%s.%s is %s, but the key belongs to App %d", integ, integration.CredAppID, id, app.ID)
 	}
 	detail := fmt.Sprintf("App %s (id %s) accepts the key", app.Slug, id)
+	if gaps := appGaps(t, app); gaps != "" {
+		return fail(doctor.Warning, "%s, but %s; add them in the App's settings on GitHub, then accept them on each installation", detail, gaps)
+	}
 	if s.o.PublicURL == "" {
 		return doctor.Result{Severity: doctor.OK, Detail: detail + "; no daemon.public_url, so its webhook is not checked"}
 	}
@@ -208,4 +213,32 @@ func (s *Setup) checkInstallations(ctx context.Context) doctor.Result {
 		return fail(doctor.Warning, "suspended installation(s): %s; actions on their repositories fail until they are unsuspended on GitHub", strings.Join(suspended, ", "))
 	}
 	return doctor.Result{Severity: doctor.OK, Detail: fmt.Sprintf("%d installation(s) recorded, none suspended", live)}
+}
+
+// appGaps names the permissions and events the bundled actions and
+// triggers need that the App does not ask for: an App created before
+// the manifest grew (ADR 0063 added issues and pull-request writes).
+func appGaps(t integration.AppTarget, app *appResponse) string {
+	var perms []string
+	for name, want := range t.Permissions {
+		got := app.Permissions[name]
+		if got == "" || (want == "write" && got != "write" && got != "admin") {
+			perms = append(perms, name+": "+want)
+		}
+	}
+	var events []string
+	for _, ev := range t.Events {
+		if !slices.Contains(app.Events, ev) {
+			events = append(events, ev)
+		}
+	}
+	sort.Strings(perms)
+	var parts []string
+	if len(perms) > 0 {
+		parts = append(parts, "it lacks the permissions "+strings.Join(perms, ", "))
+	}
+	if len(events) > 0 {
+		parts = append(parts, "it does not subscribe to the events "+strings.Join(events, ", "))
+	}
+	return strings.Join(parts, " and ")
 }

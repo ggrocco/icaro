@@ -16,14 +16,15 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { RunTable, WorkflowDetail } from "./pages/WorkflowDetail";
 import { Workflows } from "./pages/Workflows";
 import { href, useRoute } from "./router";
-import { accounts, codeFromRoute, type AuthMode } from "./accounts";
+import { accounts, codeFromRoute, oidcRoute, type AuthMode, type Provider } from "./accounts";
 import { Account } from "./pages/Account";
-import { AccountsSignIn, Enroll } from "./pages/SignIn";
+import { AccountsSignIn, Enroll, StepUp } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>();
   const [mode, setMode] = useState<AuthMode | undefined>();
+  const [providers, setProviders] = useState<Provider[]>([]);
   const route = useRoute();
   const load = () => {
     api
@@ -34,7 +35,13 @@ export function App() {
   useEffect(() => {
     load();
     // An older daemon has no /auth/mode: it signs in with tokens.
-    accounts.mode().then(setMode, () => setMode("token"));
+    accounts.info().then(
+      (i) => {
+        setMode(i.mode);
+        setProviders(i.providers);
+      },
+      () => setMode("token"),
+    );
   }, []);
   if (me === undefined || mode === undefined) return <Loading what="session" />;
   const signedIn = () => {
@@ -50,10 +57,13 @@ export function App() {
   if (enroll) return <Enroll key={enroll} code={enroll} onSignedIn={signedIn} />;
   if (me === null) {
     if (mode === "accounts") {
+      const o = oidcRoute(route);
+      // A provider sign-in that needs the account's passkey too.
+      if (o.stepUp) return <StepUp key={o.stepUp} token={o.stepUp} onSignedIn={signedIn} />;
       const code = codeFromRoute(route, "signin");
       // Keyed by the code, so a login link opened over the sign-in page
       // fills it in.
-      return <AccountsSignIn key={code} code={code} onSignedIn={signedIn} />;
+      return <AccountsSignIn key={code} code={code} providers={providers} failed={o.failed} onSignedIn={signedIn} />;
     }
     return <Login onLogin={setMe} />;
   }

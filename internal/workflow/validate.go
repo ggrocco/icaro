@@ -138,7 +138,21 @@ type validator struct {
 	issues Issues
 	index  map[string]int
 	plan   *Plan
+	// fplan is the finally steps' own graph (ADR 0063).
+	fplan *Plan
 }
+
+// step returns the step at global index i: main steps first, then the
+// finally steps.
+func (v *validator) step(i int) *StepSpec {
+	if i < len(v.s.Steps) {
+		return &v.s.Steps[i]
+	}
+	return &v.s.Finally[i-len(v.s.Steps)]
+}
+
+// isFinally reports whether global index i is a finally step.
+func (v *validator) isFinally(i int) bool { return i >= len(v.s.Steps) }
 
 // addExpr records an expression error, moving a nearest-match suggestion
 // from the message into the hint.
@@ -176,6 +190,7 @@ func (s *Spec) Validate(opts Options) Issues {
 		v.add("/version", fmt.Sprintf("unsupported version %d", s.Version), "use version: 1")
 	}
 	v.checkSteps()
+	v.checkFactory()
 	v.checkCallGraph()
 	v.checkWorkflowOutputs()
 	v.checkChecks()
@@ -185,26 +200,42 @@ func (s *Spec) Validate(opts Options) Issues {
 	return v.issues
 }
 
-func (v *validator) stepPath(i int) string { return fmt.Sprintf("/steps/%d", i) }
+func (v *validator) stepPath(i int) string {
+	if v.isFinally(i) {
+		return fmt.Sprintf("/finally/%d", i-len(v.s.Steps))
+	}
+	return fmt.Sprintf("/steps/%d", i)
+}
 
 func (v *validator) checkSteps() {
 	s := v.s
-	for i, st := range s.Steps {
+	all := s.AllSteps()
+	for i, st := range all {
 		base := v.stepPath(i)
 		if prev, dup := v.index[st.ID]; dup {
-			v.add(base+"/id", fmt.Sprintf("duplicate step id %q (also used by step %d)", st.ID, prev))
+			v.add(base+"/id", fmt.Sprintf("duplicate step id %q (also used by %s)", st.ID, strings.TrimPrefix(v.stepPath(prev), "/")))
 			continue
 		}
 		v.index[st.ID] = i
 	}
-	ids := s.StepIDs()
-	needsOK := true
-	for i, st := range s.Steps {
+	mainIDs, finallyIDs := s.StepIDs(), s.FinallySpec().StepIDs()
+	needsOK, finallyOK := true, true
+	for i, st := range all {
 		base := v.stepPath(i)
+		ids := mainIDs
+		if v.isFinally(i) {
+			ids = finallyIDs
+		}
 		for j, n := range st.Needs {
 			switch {
 			case n == st.ID:
 				v.add(fmt.Sprintf("%s/needs/%d", base, j), "a step cannot need itself")
+				needsOK, finallyOK = needsOK && v.isFinally(i), finallyOK && !v.isFinally(i)
+			case v.isFinally(i) && contains(mainIDs, n):
+				v.add(fmt.Sprintf("%s/needs/%d", base, j), fmt.Sprintf("a finally step may need only finally steps; %q is a main step", n), "finally steps run after every main step is final; read steps."+n+".status instead")
+				finallyOK = false
+			case !v.isFinally(i) && contains(finallyIDs, n):
+				v.add(fmt.Sprintf("%s/needs/%d", base, j), fmt.Sprintf("%q is a finally step; a main step cannot need it", n), "finally steps run after the main steps")
 				needsOK = false
 			case !contains(ids, n):
 				msg := fmt.Sprintf("unknown step %q", n)
@@ -213,30 +244,50 @@ func (v *validator) checkSteps() {
 				} else {
 					v.add(fmt.Sprintf("%s/needs/%d", base, j), msg, "known steps: "+strings.Join(ids, ", "))
 				}
-				needsOK = false
+				if v.isFinally(i) {
+					finallyOK = false
+				} else {
+					needsOK = false
+				}
 			}
 		}
-		v.checkStepShape(i, &s.Steps[i])
+		v.checkStepShape(i, st)
 	}
-	if !needsOK || len(v.index) != len(s.Steps) {
+	if len(v.index) != len(all) {
 		return
 	}
+	if needsOK {
+		v.plan = v.planOf(s, "/steps")
+	}
+	if finallyOK && len(s.Finally) > 0 {
+		v.fplan = v.planOf(s.FinallySpec(), "/finally")
+	}
+}
+
+// planOf plans one graph, reporting a cycle on its first step.
+func (v *validator) planOf(s *Spec, path string) *Plan {
 	p, err := NewPlan(s)
 	var ce *CycleError
 	if errors.As(err, &ce) {
 		first := v.index[ce.Path[0]]
 		v.add(v.stepPath(first)+"/needs", ce.Error(), "remove one of the needs edges in the cycle")
-		return
+		return nil
 	}
 	if err != nil {
-		v.add("/steps", err.Error())
-		return
+		v.add(path, err.Error())
+		return nil
 	}
-	v.plan = p
+	return p
 }
 
 func (v *validator) checkStepShape(i int, st *StepSpec) {
 	base := v.stepPath(i)
+	if v.isFinally(i) && st.Kind() != "" && st.Kind() != KindImage && st.Kind() != KindUses {
+		v.add(base, fmt.Sprintf("a finally step runs an image or a uses action; this is a %s step", st.Kind()), "finally steps report and clean up; they cannot pause, call a workflow or run an agent")
+	}
+	if st.Recover != nil {
+		v.checkRecover(i, st)
+	}
 	switch st.Kind() {
 	case "":
 		if st.Agent != nil && st.Image != "" {
@@ -524,7 +575,7 @@ func (v *validator) checkWorkflowEnv() {
 
 // checkExpressions validates every interpolated field of every step.
 func (v *validator) checkExpressions() {
-	for i, st := range v.s.Steps {
+	for i, st := range v.s.AllSteps() {
 		base := v.stepPath(i)
 		if st.Command != "" {
 			v.checkTemplate(base+"/command", st.Command, RootsStep, i)
@@ -542,6 +593,12 @@ func (v *validator) checkExpressions() {
 		}
 		if st.Agent != nil {
 			v.checkPrompt(base+"/agent/prompt", st.Agent.Prompt, i)
+			for _, k := range sortedKeys(st.Agent.Untrusted) {
+				v.checkPrompt(base+"/agent/untrusted/"+escape(k), st.Agent.Untrusted[k], i)
+			}
+		}
+		if st.Recover != nil {
+			v.checkPrompt(base+"/recover/prompt", st.Recover.Prompt, i)
 		}
 		if st.Call != nil && st.Call.Input != nil {
 			expr.WalkTemplates(map[string]any(st.Call.Input), func(ptr, s string) {
@@ -702,9 +759,17 @@ func (v *validator) checkStepRef(path string, r expr.Ref, step int) {
 		}
 		return
 	}
-	if step >= 0 && v.plan != nil && !v.plan.Ancestors[v.s.Steps[step].ID][id] {
-		v.add(path, fmt.Sprintf("steps.%s is not an ancestor of step %s", id, v.s.Steps[step].ID), fmt.Sprintf("add %q to needs", id))
-		return
+	if step >= 0 {
+		from := v.step(step).ID
+		switch {
+		case !v.isFinally(step) && v.isFinally(target):
+			v.add(path, fmt.Sprintf("steps.%s is a finally step; step %s runs before it", id, from), "only finally steps read finally steps")
+			return
+		case !v.isFinally(step) && v.plan != nil && !v.plan.Ancestors[from][id],
+			v.isFinally(step) && v.isFinally(target) && v.fplan != nil && !v.fplan.Ancestors[from][id]:
+			v.add(path, fmt.Sprintf("steps.%s is not an ancestor of step %s", id, from), fmt.Sprintf("add %q to needs", id))
+			return
+		}
 	}
 	if len(r.Path) < 3 {
 		return
@@ -726,7 +791,7 @@ func (v *validator) checkStepRef(path string, r expr.Ref, step int) {
 		return
 	}
 	key := r.Path[3]
-	ts := &v.s.Steps[target]
+	ts := v.step(target)
 	var declared []string
 	switch ts.Kind() {
 	case KindImage:
@@ -849,7 +914,8 @@ func TriggerFields(s *Spec) (required, optional []string) {
 	for _, val := range s.Outputs {
 		tmpl(val)
 	}
-	for _, st := range s.Steps {
+	tmpl(s.ConcurrencyKey)
+	for _, st := range s.AllSteps() {
 		tmpl(st.Command)
 		for _, val := range st.Env {
 			tmpl(val)
@@ -862,6 +928,12 @@ func TriggerFields(s *Spec) (required, optional []string) {
 		}
 		if st.Agent != nil {
 			tmpl(st.Agent.Prompt)
+			for _, val := range st.Agent.Untrusted {
+				tmpl(val)
+			}
+		}
+		if st.Recover != nil {
+			tmpl(st.Recover.Prompt)
 		}
 		if st.Call != nil && st.Call.Input != nil {
 			expr.WalkTemplates(map[string]any(st.Call.Input), func(_, s string) { tmpl(s) })
@@ -900,7 +972,7 @@ func SecretRefs(s *Spec) []string {
 	for _, val := range s.Env {
 		tmpl(val)
 	}
-	for _, st := range s.Steps {
+	for _, st := range s.AllSteps() {
 		tmpl(st.Command)
 		for _, val := range st.Env {
 			tmpl(val)

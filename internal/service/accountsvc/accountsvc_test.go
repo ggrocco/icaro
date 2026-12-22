@@ -12,7 +12,10 @@ import (
 )
 
 // fake answers every call with err, or with a zero value.
-type fake struct{ err error }
+type fake struct {
+	err    error
+	result *OIDCResult
+}
 
 func (f *fake) Create(context.Context, NewUser) (*User, string, error) {
 	return &User{Name: "a"}, "ice_x/y", f.err
@@ -52,6 +55,22 @@ func (f *fake) RemovePasskey(context.Context, string, string) error          { r
 func (f *fake) TOTPBegin(context.Context, string) (*TOTPStart, error)        { return &TOTPStart{}, f.err }
 func (f *fake) TOTPFinish(context.Context, string, string, string) error     { return f.err }
 func (f *fake) RegenerateRecovery(context.Context, string) ([]string, error) { return nil, f.err }
+func (f *fake) Providers() []ProviderInfo                                    { return []ProviderInfo{{Name: "okta"}} }
+func (f *fake) Link(context.Context, string, string, string) (*User, error)  { return &User{}, f.err }
+func (f *fake) Unlink(context.Context, string, string) (*User, error)        { return &User{}, f.err }
+func (f *fake) OIDCBegin(context.Context, string) (*OIDCStart, error)        { return &OIDCStart{}, f.err }
+func (f *fake) OIDCFinish(context.Context, OIDCCallback) (*OIDCResult, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.result, nil
+}
+func (f *fake) StepUpBegin(context.Context, string) (*PasskeyStart, error) {
+	return &PasskeyStart{}, f.err
+}
+func (f *fake) StepUpFinish(context.Context, string, *AssertionResponse) (string, *Principal, error) {
+	return "c", &Principal{Name: "a"}, f.err
+}
 
 func calls(s *Service) []func() error {
 	ctx := context.Background()
@@ -77,6 +96,11 @@ func calls(s *Service) []func() error {
 		func() error { _, err := s.TOTPBegin(ctx, "c"); return err },
 		func() error { return s.TOTPFinish(ctx, "c", "f", "1") },
 		func() error { _, err := s.RegenerateRecovery(ctx, "c"); return err },
+		func() error { _, err := s.Link(ctx, "a", "okta", "a@x.com"); return err },
+		func() error { _, err := s.Unlink(ctx, "a", "okta"); return err },
+		func() error { _, err := s.OIDCBegin(ctx, "okta"); return err },
+		func() error { _, err := s.StepUpBegin(ctx, "icf_x"); return err },
+		func() error { _, err := s.StepUpFinish(ctx, "f", nil); return err },
 	}
 }
 
@@ -139,5 +163,43 @@ func TestMapErr(t *testing.T) {
 	}
 	if strings.Contains(mapErr(fmt.Errorf("%w: bad", accounts.ErrInvalid)).Error(), "accounts:") {
 		t.Fatal("the package prefix must not reach the client")
+	}
+}
+
+func TestOIDC(t *testing.T) {
+	ctx := context.Background()
+	if u := CallbackURL("https://icaro.example.com/", "okta"); u != "https://icaro.example.com/api/v1/auth/oidc/okta/callback" {
+		t.Fatal(u)
+	}
+	f := &fake{result: &OIDCResult{Cookie: "c", Principal: &Principal{Name: "a"}}}
+	s := New(f, "http://localhost:8787")
+	if p := s.Providers(); len(p) != 1 || p[0].Name != "okta" {
+		t.Fatal(p)
+	}
+	if to, sess := s.OIDCFinish(ctx, OIDCCallback{}); to != "http://localhost:8787/ui/#/" || sess.Cookie != "c" || sess.Principal.Name != "a" {
+		t.Fatal(to, sess)
+	}
+	f.result = &OIDCResult{StepUp: "icf_a/b"}
+	if to, sess := s.OIDCFinish(ctx, OIDCCallback{}); to != "http://localhost:8787/ui/#/oidc/stepup/icf_a%2Fb" || sess != nil {
+		t.Fatal(to, sess)
+	}
+	f.err = accounts.ErrSignIn
+	if to, sess := s.OIDCFinish(ctx, OIDCCallback{}); to != "http://localhost:8787/ui/#/oidc/failed" || sess != nil {
+		t.Fatal(to, sess)
+	}
+	f.err = fmt.Errorf("%w: okta", accounts.ErrProvider)
+	if to, _ := s.OIDCFinish(ctx, OIDCCallback{}); to != "http://localhost:8787/ui/#/oidc/unavailable" {
+		t.Fatal(to)
+	}
+	var up *service.Upstream
+	if _, err := s.OIDCBegin(ctx, "okta"); !errors.As(err, &up) || !strings.Contains(err.Error(), "passkey") {
+		t.Fatal(err)
+	}
+	var br *service.BadRequest
+	if _, err := s.Link(ctx, "a", "", "a@x.com"); !errors.As(err, &br) {
+		t.Fatal(err)
+	}
+	if _, err := s.StepUpBegin(ctx, " "); !errors.As(err, &br) {
+		t.Fatal(err)
 	}
 }

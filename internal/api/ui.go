@@ -48,11 +48,11 @@ func (s *Server) RegisterUI(o UIOptions) {
 	// How the browser signs in: before sign-in, the UI needs to know
 	// whether to offer passkeys (ADR 0062) or a token.
 	m.HandleFunc("GET /api/v1/auth/mode", func(w http.ResponseWriter, _ *http.Request) {
-		mode := "token"
-		if s.accounts != nil {
-			mode = "accounts"
+		if s.accounts == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"mode": "token"})
+			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"mode": mode})
+		writeJSON(w, http.StatusOK, map[string]any{"mode": "accounts", "providers": s.accounts.Providers()})
 	})
 	m.HandleFunc("POST /api/v1/ui/logout", s.handleUILogout)
 	m.Handle("GET /api/v1/ui/me", s.auth(service.ScopeRead, func(w http.ResponseWriter, r *http.Request) {

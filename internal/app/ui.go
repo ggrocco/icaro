@@ -27,6 +27,15 @@ const (
 // uiWait is how long a call waits for the listener's goroutine.
 var uiWait = 5 * time.Second
 
+// A reopen after a handoff retries while the port is still held: the
+// daemon it replaces may still be closing its listener, and a closed
+// listener frees its port only once its Accept returns, which can lag
+// under load. uiReopenTries attempts, uiReopenBackoff apart.
+var (
+	uiReopenTries   = 50
+	uiReopenBackoff = 100 * time.Millisecond
+)
+
 func init() {
 	RegisterWirer(75, "ui", func(_ context.Context, a *App) error {
 		ui := &uiListener{addr: a.Cfg.Daemon.UIListen, handler: a.Handler, log: a, reqs: make(chan chan uiResult), keep: make(chan chan error),
@@ -108,12 +117,13 @@ func (u *uiListener) KeepOpen() error {
 
 func (u *uiListener) Run(ctx context.Context) error {
 	var srv *http.Server
+	var ln net.Listener
 	var url string
 	open := func() (string, error) {
 		if srv != nil {
 			return url, nil
 		}
-		ln, err := net.Listen("tcp", u.addr)
+		l, err := net.Listen("tcp", u.addr)
 		if err != nil {
 			return "", fmt.Errorf("open UI listener on %s: %w", u.addr, err)
 		}
@@ -123,18 +133,31 @@ func (u *uiListener) Run(ctx context.Context) error {
 			BaseContext:       func(net.Listener) context.Context { return ctx },
 			ConnContext:       u.connContext,
 		}
+		ln = l
 		go func(s *http.Server) {
-			if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				u.log.Log.Error("ui listener", "err", err)
 			}
 		}(srv)
-		url = "http://" + ln.Addr().String()
+		url = "http://" + l.Addr().String()
 		u.log.Log.Info("ui listening", "url", url)
 		return url, nil
 	}
 	if u.reopenAsked() {
-		if _, err := open(); err != nil {
-			u.log.Log.Warn("ui listener not reopened after the update", "err", err)
+		for try := 1; ; try++ {
+			_, err := open()
+			if err == nil {
+				break
+			}
+			if try >= uiReopenTries {
+				u.log.Log.Warn("ui listener not reopened after the update", "err", err, "tries", try)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(uiReopenBackoff):
+			}
 		}
 	}
 	for {
@@ -144,6 +167,10 @@ func (u *uiListener) Run(ctx context.Context) error {
 				sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = srv.Shutdown(sctx)
 				cancel()
+				// Shutdown closes only the listeners Serve has taken; when
+				// Serve has not started yet, it would close this one after
+				// Run returns, and the next daemon could not bind the port.
+				_ = ln.Close()
 			}
 			return nil
 		case reply := <-u.reqs:

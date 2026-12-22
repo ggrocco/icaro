@@ -1,0 +1,53 @@
+# The software factory's comment commands on GitLab (docs/factory.md,
+# ADR 0063).
+#
+#   /icaro plan    plan the issue again
+#   /icaro retry   run the failed stage again (planning, for now)
+#
+# GitLab notes carry no author role, and anyone who can see an issue can
+# comment, so the run first asks GitLab for the author's access level and
+# acts only for Developers and above (30). A note from anyone else ends the
+# run without a reply. The command calls gitlab-plan, which reads the issue
+# itself: a note carries no title or description to pass.
+version: 1
+name: gitlab-command
+concurrency: forbid
+concurrency_key: ${{ trigger.project }}#${{ trigger.issue_iid }}
+limits:
+  runs_per_key: 10
+triggers:
+  - integration: gitlab
+    event: note.issue
+    filter: trim(trigger.note) == '/icaro plan' || trim(trigger.note) == '/icaro retry'
+steps:
+  - id: member
+    uses: gitlab.get-project-member
+    input: { project_id: "${{ trigger.project_id }}", user_id: "${{ trigger.author_id }}" }
+  - id: unblock
+    needs: [member]
+    when: steps.member.outputs.access_level >= 30
+    uses: gitlab.update-issue-labels
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      remove: [icaro:blocked]
+  - id: plan
+    needs: [unblock]
+    # A step skipped by its own when still lets the steps that need it run
+    # (ADR 0013), so the call repeats the check.
+    when: steps.member.outputs.access_level >= 30
+    call:
+      workflow: gitlab-plan
+      input:
+        project: ${{ trigger.project }}
+        project_id: ${{ trigger.project_id }}
+        issue_iid: ${{ trigger.issue_iid }}
+    timeout: 1h
+finally:
+  - id: report
+    when: run.status != 'succeeded'
+    uses: gitlab.create-issue-note
+    input:
+      project_id: ${{ trigger.project_id }}
+      issue_iid: ${{ trigger.issue_iid }}
+      body: "Ícaro could not run `${{ trim(trigger.note) }}` (run `${{ run.id }}` ${{ run.status }}); see `icaro runs get ${{ run.id }}`."

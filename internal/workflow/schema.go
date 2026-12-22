@@ -43,6 +43,8 @@ var (
 	typeAwait      = reflect.TypeOf(AwaitSpec{})
 	typeBot        = reflect.TypeOf(BotSpec{})
 	typeCheck      = reflect.TypeOf(CheckSpec{})
+	typeLimits     = reflect.TypeOf(LimitsSpec{})
+	typeRecover    = reflect.TypeOf(RecoverSpec{})
 )
 
 // triggerVariants splits TriggerSpec into the builtin and integration forms.
@@ -59,6 +61,8 @@ var objectDefs = []defSpec{
 	{name: "await", typ: typeAwait, required: []string{"integration", "event", "key", "match"}, description: awaitDescription},
 	{name: "bot", typ: typeBot, required: []string{"name", "message"}, description: botDescription},
 	{name: "check", typ: typeCheck, required: []string{"integration", "name", "target"}, description: checkDescription},
+	{name: "limits", typ: typeLimits, description: limitsDescription},
+	{name: "recover", typ: typeRecover, description: recoverDescription},
 	{name: "step", typ: typeStep, required: []string{"id"}, description: stepDescription, oneOfRequired: []string{"image", "uses", "approval", "wait", "agent", "call", "await", "bot"}},
 }
 
@@ -83,6 +87,10 @@ func refName(t reflect.Type) string {
 		return "bot"
 	case typeCheck:
 		return "check"
+	case typeLimits:
+		return "limits"
+	case typeRecover:
+		return "recover"
 	}
 	return ""
 }

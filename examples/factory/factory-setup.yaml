@@ -1,0 +1,52 @@
+# The software factory (docs/factory.md, ADR 0063): creates the icaro:*
+# labels the other factory workflows read and set. Run it once per
+# repository: icaro run factory-setup --set repo=acme/app
+# A label that already exists is left as it is.
+version: 1
+name: factory-setup
+concurrency: forbid
+triggers:
+  - type: manual
+steps:
+  - id: triage
+    uses: github.create-label
+    input:
+      repo: ${{ trigger.repo }}
+      name: icaro:triage
+      color: "fbca04"
+      description: "A person asks the factory to plan this issue"
+  - id: plan-review
+    uses: github.create-label
+    input:
+      repo: ${{ trigger.repo }}
+      name: icaro:plan-review
+      color: "c5def5"
+      description: "The factory posted a plan; a person reads it"
+  - id: ready
+    uses: github.create-label
+    input:
+      repo: ${{ trigger.repo }}
+      name: icaro:ready
+      color: "0e8a16"
+      description: "A person approved the plan"
+  - id: in-progress
+    uses: github.create-label
+    input:
+      repo: ${{ trigger.repo }}
+      name: icaro:in-progress
+      color: "1d76db"
+      description: "A factory run is working on this issue"
+  - id: review
+    uses: github.create-label
+    input:
+      repo: ${{ trigger.repo }}
+      name: icaro:review
+      color: "5319e7"
+      description: "The factory opened a pull request"
+  - id: blocked
+    uses: github.create-label
+    input:
+      repo: ${{ trigger.repo }}
+      name: icaro:blocked
+      color: "b60205"
+      description: "A factory run failed; a person decides what next"

@@ -121,7 +121,7 @@ func (s *Store) DeleteWorkflow(ctx context.Context, id string) ([]*Run, error) {
 		if err := affected(res); err != nil {
 			return err
 		}
-		if active, err = s.activeRunsTx(ctx, tx, id); err != nil {
+		if active, err = s.activeRunsTx(ctx, tx, id, ""); err != nil {
 			return err
 		}
 		for _, r := range active {

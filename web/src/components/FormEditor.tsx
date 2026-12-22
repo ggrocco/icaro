@@ -128,7 +128,24 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
             ))}
           </select>
         </Field>
+        <Field label="Concurrency key" hint="the policy applies per key, e.g. ${{ trigger.repo }}#${{ trigger.issue_number }}; reads trigger, env and workflow">
+          <input value={String(getIn(doc, ["concurrency_key"]) ?? "")} onChange={(e) => update(["concurrency_key"], e.target.value || undefined)} />
+        </Field>
+        <Field label="Runs per key" hint="at most this many runs of one key in 24 hours; empty is no cap">
+          <input
+            type="number"
+            min={1}
+            max={1000}
+            value={String(getIn(doc, ["limits", "runs_per_key"]) ?? "")}
+            onChange={(e) => update(["limits", "runs_per_key"], e.target.value === "" ? undefined : Number(e.target.value))}
+          />
+        </Field>
         <KVEditor label="Environment" value={(getIn<KV>(doc, ["env"]) ?? {}) as KV} onChange={(v) => update(["env"], Object.keys(v).length ? v : undefined)} />
+        {stepCount(doc, "finally") > 0 && (
+          <p className="muted small">
+            {stepCount(doc, "finally")} finally step(s) run after the main steps; edit them in YAML.
+          </p>
+        )}
       </fieldset>
 
       <fieldset>
@@ -301,6 +318,7 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                     memory={getIn(doc, ["steps", i, "agent", "memory"]) !== false}
                     env={(getIn<KV>(doc, p("env")) ?? {}) as KV}
                     outputs={(getIn<KV>(doc, p("outputs")) ?? {}) as KV}
+                    untrusted={(getIn<KV>(doc, ["steps", i, "agent", "untrusted"]) ?? {}) as KV}
                     update={(k, v) => update(["steps", i, "agent", ...k], v)}
                     updateStep={(k, v) => update(p(k), v)}
                   />
@@ -449,6 +467,20 @@ export function FormEditor({ yaml, onChange, integrations, agentProfiles = [], w
                       }
                     >
                       <input placeholder={kind === "approval" ? "24h" : kind === "await" ? "2h" : "10m"} value={String(getIn(doc, p("timeout")) ?? "")} onChange={(e) => update(p("timeout"), e.target.value)} />
+                    </Field>
+                  )}
+                  {(kind === "image" || kind === "uses" || kind === "agent") && (
+                    <Field label="Recoveries" hint="when the last attempt fails, an agent may fix the workspace and retry, at most this many times (ADR 0063)">
+                      <input
+                        type="number"
+                        min={0}
+                        max={3}
+                        value={getIn(doc, p("recover")) === undefined ? "" : String(getIn(doc, [...p("recover"), "max"]) ?? 1)}
+                        onChange={(e) => {
+                          const v = e.target.value === "" || e.target.value === "0" ? undefined : Number(e.target.value);
+                          mutate((d) => (v === undefined ? d.deleteIn(p("recover")) : d.setIn([...p("recover"), "max"], v)));
+                        }}
+                      />
                     </Field>
                   )}
                   {!pauses && (
@@ -655,10 +687,11 @@ function AgentFields(props: {
   memory: boolean;
   env: KV;
   outputs: KV;
+  untrusted: KV;
   update: (path: string[], v: unknown) => void;
   updateStep: (key: string, v: unknown) => void;
 }) {
-  const { profiles, profile, prompt, params, memory, env, outputs, update, updateStep } = props;
+  const { profiles, profile, prompt, params, memory, env, outputs, untrusted, update, updateStep } = props;
   const chosen = profiles.find((x) => x.name === profile) ?? (profile ? undefined : profiles[0]);
   if (profiles.length === 0) {
     return (
@@ -708,6 +741,12 @@ function AgentFields(props: {
       <Field label="Memory" hint="the project memory tools, scoped by the daemon">
         <input type="checkbox" checked={memory} onChange={(e) => update(["memory"], e.target.checked ? undefined : false)} />
       </Field>
+      <KVEditor
+        label="Untrusted input"
+        hint="text from outside, such as ${{ trigger.body }}: each is wrapped in an untrusted-data envelope after the prompt"
+        value={untrusted}
+        onChange={(v) => update(["untrusted"], Object.keys(v).length ? v : undefined)}
+      />
       <KVEditor label="Environment" hint="pass secrets the agent needs here, not in the prompt" value={env} onChange={(v) => updateStep("env", Object.keys(v).length ? v : undefined)} />
       <KVEditor
         label="Outputs"

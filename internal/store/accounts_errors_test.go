@@ -68,6 +68,15 @@ func accountCalls(ctx context.Context, s *Store) map[string]func() error {
 		"DeleteNonUserUISessions": func() error { _, err := s.DeleteNonUserUISessions(ctx); return err },
 		"EnableUser":              func() error { return s.EnableUser(ctx, "u1") },
 		"SetUserDisplayName":      func() error { return s.SetUserDisplayName(ctx, "u1", "x") },
+		"LinkIdentity": func() error {
+			return s.LinkIdentity(ctx, &IdentityRow{ID: "i9", UserID: "u1", Provider: "okta", Email: "a@x"})
+		},
+		"UnlinkIdentity": func() error { return s.UnlinkIdentity(ctx, "u1", "idp") },
+		"ListIdentities": func() error { _, err := s.ListIdentities(ctx, "u1"); return err },
+		"FindIdentity":   func() error { _, err := s.FindIdentity(ctx, "idp", "sub1", "a@x"); return err },
+		"IdentitySignIn": func() error {
+			return s.IdentitySignIn(ctx, "i0", "sub1", &PasskeyUse{ID: "pk1", NewCount: 1}, sess("s6"))
+		},
 	}
 }
 
@@ -99,12 +108,13 @@ func seedAccount(t *testing.T, s *Store) {
 	}
 	_ = s.CreateUserCode(ctx, &UserCodeRow{ID: "e1", UserID: "u1", Kind: CodeEnroll, ExpiresAt: &exp})
 	_ = s.CreateAuthFlow(ctx, &AuthFlowRow{ID: "f1", Kind: "k", Challenge: []byte{1}, ExpiresAt: exp})
+	_ = s.LinkIdentity(ctx, &IdentityRow{ID: "i0", UserID: "u1", Provider: "idp", Email: "a@x"})
 }
 
 // TestAccountsTableGone fails each table under every call: a call that
 // touches the table returns an error and writes nothing half-way.
 func TestAccountsTableGone(t *testing.T) {
-	for _, tbl := range []string{"ui_sessions", "user_passkeys", "user_totp", "user_codes", "auth_flows", "users"} {
+	for _, tbl := range []string{"ui_sessions", "user_passkeys", "user_totp", "user_codes", "auth_flows", "user_identities", "users"} {
 		t.Run(tbl, func(t *testing.T) {
 			ctx := context.Background()
 			for name := range accountCalls(ctx, sqliteStore(t)) {

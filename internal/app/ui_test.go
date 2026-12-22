@@ -175,6 +175,48 @@ func startReopenUI(t *testing.T, addr, dir string, now time.Time) (*uiListener, 
 	}
 }
 
+// Regression: a reopen that finds the port still held, as when the
+// daemon it replaces has not let go of it yet, retries until it is free.
+func TestUIListenerReopenWaitsForThePort(t *testing.T) {
+	defer func(n int, d time.Duration) { uiReopenTries, uiReopenBackoff = n, d }(uiReopenTries, uiReopenBackoff)
+	uiReopenTries, uiReopenBackoff = 100, 10*time.Millisecond
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	if err := os.WriteFile(filepath.Join(dir, uiReopenFile), []byte(now.Format(time.RFC3339)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addr := fixedLoopback(t)
+	held, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := startReopenUI(t, addr, dir, now.Add(time.Minute))
+	defer stop()
+	time.Sleep(50 * time.Millisecond)
+	_ = held.Close()
+	waitServing(t, "http://"+addr)
+}
+
+// A stop during the retries ends Run at once.
+func TestUIListenerReopenStops(t *testing.T) {
+	defer func(n int, d time.Duration) { uiReopenTries, uiReopenBackoff = n, d }(uiReopenTries, uiReopenBackoff)
+	uiReopenTries, uiReopenBackoff = 1000, time.Hour
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	if err := os.WriteFile(filepath.Join(dir, uiReopenFile), []byte(now.Format(time.RFC3339)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addr := fixedLoopback(t)
+	held, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	_, stop := startReopenUI(t, addr, dir, now.Add(time.Minute))
+	time.Sleep(20 * time.Millisecond)
+	stop()
+}
+
 func TestUIListenerReopensAfterAHandoff(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
@@ -227,6 +269,8 @@ func TestUIListenerReopensAfterAHandoff(t *testing.T) {
 }
 
 func TestUIListenerReopenFailures(t *testing.T) {
+	defer func(n int, d time.Duration) { uiReopenTries, uiReopenBackoff = n, d }(uiReopenTries, uiReopenBackoff)
+	uiReopenTries, uiReopenBackoff = 2, time.Millisecond
 	dir := t.TempDir()
 	now := time.Now()
 	if err := os.WriteFile(filepath.Join(dir, uiReopenFile), []byte(now.UTC().Format(time.RFC3339)), 0o600); err != nil {
@@ -293,5 +337,25 @@ func waitServing(t *testing.T, url string) {
 			t.Fatalf("%s is not served: %v", url, err)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestUIListenerFreesItsPortOnStop is a regression test: Run returned
+// before the listener was closed when it stopped right after opening
+// (Serve had not started, so Shutdown had no listener to close), and the
+// next daemon could not bind the port.
+func TestUIListenerFreesItsPortOnStop(t *testing.T) {
+	addr := fixedLoopback(t)
+	for i := 0; i < 200; i++ {
+		u, stop := startReopenUI(t, addr, t.TempDir(), time.Now())
+		if _, err := u.Open(); err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("round %d: the stopped listener still holds its port: %v", i, err)
+		}
+		_ = ln.Close()
 	}
 }

@@ -57,6 +57,28 @@ export function Account() {
             <dd>
               {methodLabel(a.method)}, <When ts={a.signed_in_at} />
             </dd>
+            {!!a.identities?.length && (
+              <>
+                <dt>Identity providers</dt>
+                <dd>
+                  <ul className="identity-list">
+                    {a.identities.map((i) => (
+                      <li key={i.provider}>
+                        {i.provider}: {i.email}
+                        {i.last_used_at ? (
+                          <span className="muted">
+                            {" "}
+                            · last used <When ts={i.last_used_at} />
+                          </span>
+                        ) : (
+                          <span className="muted"> · not used yet</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </>
+            )}
           </dl>
           {!a.recent && <p className="muted small">To change how you sign in, sign out and sign in again first: changes need a sign-in in the last ten minutes.</p>}
 

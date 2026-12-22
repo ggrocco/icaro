@@ -260,7 +260,7 @@ func newRunsCmd(opts *Options) *cobra.Command {
 	var asJSON bool
 	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
 
-	var wfName, status, root string
+	var wfName, status, root, key string
 	var limit int
 	list := &cobra.Command{
 		Use:   "list",
@@ -271,7 +271,7 @@ func newRunsCmd(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			runs, err := c.ListRunsQuery(cmd.Context(), apiclient.RunQuery{Workflow: wfName, Status: status, Root: root, Limit: limit})
+			runs, err := c.ListRunsQuery(cmd.Context(), apiclient.RunQuery{Workflow: wfName, Status: status, Root: root, Key: key, Limit: limit})
 			if err != nil {
 				return err
 			}
@@ -296,6 +296,7 @@ func newRunsCmd(opts *Options) *cobra.Command {
 	list.Flags().StringVar(&wfName, "workflow", "", "filter by workflow")
 	list.Flags().StringVar(&status, "status", "", "filter by status")
 	list.Flags().StringVar(&root, "root", "", "list the tree of runs under this root run (call steps)")
+	list.Flags().StringVar(&key, "key", "", "filter by concurrency key, such as acme/app#7")
 	list.Flags().IntVar(&limit, "limit", 50, "max rows")
 
 	get := &cobra.Command{
