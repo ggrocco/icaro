@@ -40,7 +40,8 @@ test("the desktop page of a session without a desktop reports the refusal", asyn
   await login(page);
   await page.goto("/ui/#/sessions/no-such-session/desktop");
   await expect(page.getByRole("heading", { name: "Session desktop" })).toBeVisible();
-  await expect(page.getByRole("status")).toContainText(/refused or lost/);
+  // The page's own status, not a notice in the shell (an update, say).
+  await expect(page.getByRole("status").filter({ hasText: /refused or lost/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Take control" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Reconnect" })).toBeVisible();
 });

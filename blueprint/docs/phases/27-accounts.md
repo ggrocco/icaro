@@ -56,3 +56,32 @@
 - The user signs in with that passkey, then with a recovery code plus TOTP.
 - Six wrong codes lock the account.
 - An API token pasted on the sign-in page is refused.
+
+### Automated, in Chromium
+
+`web/e2e/accounts.spec.ts` runs the exit in CI against the built daemon, in its own `auth.mode: accounts` daemon. Each person gets their own browser context, with Chromium's virtual WebAuthn authenticator: a CTAP2 platform authenticator that holds discoverable credentials and verifies its user. The test computes TOTP codes from the setup key the page shows (RFC 6238). It covers:
+
+- the first admin added with `icaro user add`, then a second user added on the **Users** page;
+- both users enrolling: a passkey, an authenticator code, and ten recovery codes;
+- signing in with the passkey, with no user name typed;
+- signing in with a recovery code plus TOTP, after which the same recovery code is refused;
+- an API token pasted on the sign-in page refused, and `POST /api/v1/ui/login` answering `403`;
+- five failed sign-ins locking the account: the sixth attempt is refused even with a good recovery code and authenticator code, a passkey is refused too, and `icaro user list` shows the lock.
+
+### Manual, with real passkeys
+
+The virtual authenticator stands in for the platform's. What it cannot show is each browser's own passkey prompt, a hardware or platform authenticator, and Safari and Firefox at all. The manual run checks those:
+
+- [ ] **Chrome**, with the platform passkey (macOS Touch ID, Windows Hello or Google Password Manager) or a security key.
+- [ ] **Safari** on macOS, with iCloud Keychain.
+- [ ] **Firefox**, with the platform passkey or a security key.
+
+In each browser:
+
+1. Set `auth.mode: accounts`, restart the daemon, and run `icaro user add NAME --scope write`.
+2. Open the enrollment link at `http://localhost:<port>`, never `127.0.0.1`: a passkey cannot bind to an IP address. Create the passkey when the browser asks, add the setup key to an authenticator app, and type its code. Save the recovery codes.
+3. Sign out, then press **Sign in with a passkey**. The browser offers the passkey without a user name, and asks for user verification (PIN, fingerprint or face).
+4. Sign out, then use **Use a one-time code instead** with a recovery code and the app's code.
+5. Sign out, and type five wrong codes. The sixth attempt, with a good recovery code, says `sign-in failed`, and `icaro user list` shows the account locked.
+6. Paste an API token (`icaro token create --name x`) into the one-time code field: it says `sign-in failed`.
+7. Clean up with `icaro user remove NAME --yes`, and remove the passkey from the browser's or the platform's password manager.
