@@ -17,13 +17,14 @@ The phase is built in three parts, each with its own exit:
 - **Part C**, step access, starts only after spike S13 has passed.
 
 ## Spike S13 — GitHub tools through the relay
-
 Run before Part C, with a test App installed on a scratch repository and a step container behind a run's egress proxy.
 
-- [ ] git: `clone`, `fetch` and `push` over smart HTTP with the `insteadOf` rewrite from `GIT_CONFIG_COUNT`/`KEY`/`VALUE`, including a large pack and an authenticated push.
-- [ ] `gh` (with `GH_TOKEN`, `GH_HOST` and an API URL override), Octokit (with `baseUrl`) and `curl` against `GITHUB_API_URL`: one read and one write each.
-- [ ] Check that the installation token never appears in the container's environment, files, process list or the responses it receives.
-- [ ] Record what works, with versions, in ADR 0041. Pass: git and at least one API client. Otherwise the fallback the ADR settles applies.
+*Run against a fake GitHub on 2026-12-24 and passed: [`hack/spike-s13`](../../../hack/spike-s13/main.go), [results](../../../hack/spike-s13/RESULTS.md). The boxes below are ticked for that run. The live run with a test App, a scratch repository and a step container is still open, and Part C is not done until it passes.*
+
+- [x] git: `clone`, `fetch` and `push` over smart HTTP with the `insteadOf` rewrite from `GIT_CONFIG_COUNT`/`KEY`/`VALUE`, including a large pack and an authenticated push. *The rewrite needs an `extraHeader` with the placeholder as well.*
+- [x] `gh` (with `GH_TOKEN`, `GH_HOST` and an API URL override), Octokit (with `baseUrl`) and `curl` against `GITHUB_API_URL`: one read and one write each. *gh works only with `GH_HOST=github.localhost` through the egress proxy.*
+- [x] Check that the installation token never appears in the container's environment, files, process list or the responses it receives. *Checked on host processes with a clean environment, not yet in a container.*
+- [x] Record what works, with versions, in ADR 0041. Pass: git and at least one API client. Otherwise the fallback the ADR settles applies.
 
 ## Deliverables
 
