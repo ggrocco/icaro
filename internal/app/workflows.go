@@ -62,6 +62,10 @@ func wireWorkflows(_ context.Context, a *App) error {
 	if a.BotInbox != nil {
 		deps.Bots = a.BotInbox
 	}
+	// Image steps' GitHub access (ADR 0041), wired by integrations.
+	if a.GitHubSteps != nil {
+		deps.GitHub = a.GitHubSteps
+	}
 	w.Engine = engine.New(engine.Config{
 		Concurrency:    cfg.Workflows.Concurrency,
 		MaxRuns:        cfg.Workflows.MaxRuns,
@@ -81,6 +85,7 @@ func wireWorkflows(_ context.Context, a *App) error {
 		RunsDir: a.Layout.Runs(),
 		// Agent steps (ADR 0037): the profiles the operator listed.
 		AgentProfiles: AgentOptions(cfg).Profiles,
+		GitHubCeiling: cfg.GitHubStepPermissions(),
 	}, deps)
 
 	for _, c := range AgentStepsChecks(context.Background(), cfg, a.Store, a.Docker) {

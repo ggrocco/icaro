@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +140,54 @@ func TestServeWithInjection(t *testing.T) {
 	// A listener that cannot start stops both.
 	if err := ServeWithInjection(context.Background(), "127.0.0.1:0", newProxy(t, nil), "256.0.0.1:0", NewForwarder("/x", nil)); err == nil {
 		t.Fatal("a bad injection address must fail")
+	}
+}
+
+// TestGHLocalRoute: gh's development host reaches the relay as
+// /github/api, with its token for the daemon to check, and nothing else.
+func TestGHLocalRoute(t *testing.T) {
+	sock := fakeDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Seen", r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	p := newProxy(t, nil)
+	p.Relay = NewForwarder(sock, nil)
+	srv := httptest.NewServer(p)
+	defer srv.Close()
+	proxyURL, _ := url.Parse(srv.URL)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	req, _ := http.NewRequest("POST", "http://API.github.localhost/repos/acme/app/pulls?x=1", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "token icaro-injected.gh-G.s")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTeapot || resp.Header.Get("X-Seen") != "POST /github/api/repos/acme/app/pulls?x=1 token icaro-injected.gh-G.s" {
+		t.Fatal(resp.StatusCode, resp.Header.Get("X-Seen"))
+	}
+	esc, _ := client.Get("http://api.github.localhost/repos/acme/a%2Fb")
+	_ = esc.Body.Close()
+	if !strings.Contains(esc.Header.Get("X-Seen"), "/github/api/repos/acme/a%2Fb") {
+		t.Fatal("an escaped path reaches the relay as sent, for it to refuse:", esc.Header.Get("X-Seen"))
+	}
+	for _, u := range []string{"http://api.github.localhost:8080/repos/acme/app"} {
+		r2, err := client.Get(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r2.Body.Close()
+		if r2.StatusCode != http.StatusForbidden {
+			t.Fatal(u, r2.StatusCode)
+		}
+	}
+	p.Relay = nil
+	r3, err := client.Get("http://api.github.localhost/repos/acme/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r3.Body.Close()
+	if r3.StatusCode != http.StatusForbidden {
+		t.Fatal("no relay, no route:", r3.StatusCode)
 	}
 }

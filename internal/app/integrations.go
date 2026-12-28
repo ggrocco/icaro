@@ -52,6 +52,11 @@ func init() {
 			o.Apps = apps
 		}
 		hub := integration.NewHub(o)
+		if apps != nil {
+			// The repository cache fetches GitHub repositories with a read
+			// token when the App can read them (ADR 0041).
+			a.RepoAuth = &githubapp.RepoAuth{Tokens: apps, Targets: hub}
+		}
 		rerun.Catalog = hub.Catalog()
 		sched := scheduler.New(scheduler.Options{Store: a.Store, Log: a.Log.With("component", "scheduler")})
 		sched.SetSpecSource(integration.StoreSpecs{Store: a.Store})
@@ -73,6 +78,15 @@ func init() {
 			}
 			if a.Store != nil {
 				so.Store = a.Store
+			}
+			if a.Store != nil && a.Key != nil {
+				// GitHub step access (ADR 0041): grants for image steps,
+				// served by the workflows profile's relay.
+				a.GitHubSteps = &githubapp.Steps{
+					Store: a.Store, Key: a.Key, Tokens: apps, Targets: hub,
+					Profile: a.Cfg.Workflows.Profile, Log: a.Log.With("component", "github-steps"),
+				}
+				a.Add(a.GitHubSteps)
 			}
 			setup := githubapp.NewSetup(so)
 			a.Add(setup)

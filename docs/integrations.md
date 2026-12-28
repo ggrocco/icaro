@@ -111,6 +111,26 @@ The daemon checks that `app_id` is a number and that the key is an RSA private k
 
 Every `github` action lists its auth as `[app, token]`: it uses the App when `github.app_id` is set, and otherwise falls back to `github.token`, so a personal token keeps working unchanged. `installation.*` and `installation_repositories.*` deliveries keep the daemon's record of where the App is installed current.
 
+#### GitHub step access
+
+With the App configured, workflow steps can use it too:
+
+- **Private repositories in `repository:`.** The repository cache fetches `https://github.com/OWNER/NAME` (or your GHES host) with a `contents: read` token for that repository, when the App is installed on it. git gets the token in the fetch's environment only, so it is never written to the cache's config or remotes. A repository the App cannot read is fetched without a token, as before.
+- **The `github` step field.** An image step can clone, push and call the REST API for the repositories it names, through the relay on the workflows profile's egress proxy. It never sees a token. See [GitHub access](workflows.md#github-access).
+
+A step can ask for no more than the operator allows:
+
+```yaml
+integrations:
+  github:
+    step_permissions:          # the ceiling for steps' `github.permissions`
+      contents: write
+      pull_requests: write
+      metadata: read
+```
+
+The default is `contents: read` and `metadata: read`. Names are GitHub's repository permissions, and the daemon refuses to start with an unknown name or a level other than `read` or `write`. The App must also have been granted the permission: the [App Manifest flow](#github-app) asks only for what the bundled actions use, so add `contents: write` on the App's settings page before a step pushes.
+
 ## Webhooks
 
 Each integration has one endpoint: `POST /hooks/<integration>`. The generic `webhook` integration uses `POST /hooks/webhook/<token>`, with one random token per workflow that subscribes to it or [awaits](workflows.md#await-steps) it (`icaro integration webhook-tokens`, `--rotate WORKFLOW`). The daemon must be reachable by the provider. The supported way is a TLS-terminating reverse proxy (Caddy, nginx, a tunnel) on the same host in front of a loopback listener: `icaro serve --listen 127.0.0.1:8787`. The daemon speaks plain HTTP, so it refuses a non-loopback `--listen` / `daemon.listen` unless you also pass `--allow-remote` (`daemon.allow_remote: true`), and then logs a warning. Set `daemon.public_url` so the generated URLs are correct. On a laptop, use manual or `cron` triggers instead, and resolve [await steps](workflows.md#await-steps) by hand with `icaro runs deliver`; `icaro doctor` warns about workflows that await events while `daemon.public_url` is unset. A `cron` workflow whose first step checks the source and gates the rest with `when` stands in for polling.

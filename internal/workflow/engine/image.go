@@ -173,6 +173,19 @@ func (rx *runExec) imageAttempt(ctx context.Context, st *workflow.StepSpec, row 
 			_ = e.d.Docker.RemoveContainer(cctx, row.ContainerID)
 		}
 		_ = e.d.Docker.RemoveVolume(cctx, ioVol)
+		if st.GitHub != nil && e.d.GitHub != nil {
+			// The attempt is over: its GitHub tokens end with it.
+			e.d.GitHub.RevokeGitHub(cctx, rx.run.ID, st.ID, attempt)
+		}
+	}
+	if st.GitHub != nil && !reattach {
+		genv, err := rx.githubEnv(ctx, st, env, attempt)
+		if err != nil {
+			row.Attempt = attempt
+			cleanup()
+			return nil, err
+		}
+		r.env = mergeEnv(r.env, genv)
 	}
 
 	if reattach {

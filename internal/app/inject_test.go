@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"icaro/internal/bots"
 	"icaro/internal/config"
@@ -55,12 +56,9 @@ func TestInjectWiring(t *testing.T) {
 
 func TestNoInjectWiring(t *testing.T) {
 	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), nil)
-	if a.Egress.InjectDir != nil {
-		t.Fatal("no profile injects, so no proxy relays")
-	}
-	for _, c := range a.components {
-		if c.Name() == "inject" {
-			t.Fatal("injector started without an injecting profile")
+	for _, p := range []string{"claude", "codex", "shell", a.Cfg.Workflows.Profile} {
+		if got := a.Egress.InjectDir(p); got != "" {
+			t.Fatalf("no profile injects and no GitHub App, so no proxy relays: %s %q", p, got)
 		}
 	}
 	if r := run(t, InjectCheck(a.Cfg, a.Store)); r.Severity != doctor.OK || !strings.Contains(r.Detail, "no profile") {
@@ -185,4 +183,70 @@ func TestMicroVMRelayWiring(t *testing.T) {
 		t.Fatalf("with bot tools, an unknown session is looked up: %v", err)
 	}
 	a.Memory = mem
+}
+
+// TestGitHubStepRelayWiring: the workflows profile gets the relay once
+// the GitHub App is configured, and its socket serves step access only
+// while the grants exist (ADR 0041).
+func TestGitHubStepRelayWiring(t *testing.T) {
+	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), nil)
+	wf := a.Cfg.Workflows.Profile
+	if a.GitHubSteps == nil {
+		t.Fatal("the GitHub App provider brings step grants")
+	}
+	if got := a.Egress.InjectDir(wf); got != "" {
+		t.Fatal("no App, no relay:", got)
+	}
+	ctx := context.Background()
+	if err := a.Secrets.Set(ctx, "github.app_id", "1", []string{"api.github.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Egress.InjectDir(wf); got != container.InjectSocketDir(a.Layout.RunDir(), wf) {
+		t.Fatal("an App id turns the workflows relay on:", got)
+	}
+	if got := a.Egress.InjectDir("shell"); got != "" {
+		t.Fatal("only the workflows profile:", got)
+	}
+	rg := relayGitHub{a}
+	if _, err := rg.AuthorizeGitHub(ctx, wf, "icaro-injected.gh-x.y"); !errors.Is(err, inject.ErrRefused) {
+		t.Fatal(err)
+	}
+	if _, err := rg.GitHubToken(ctx, inject.GitHubGrant{ID: "none"}, "a/b"); err == nil {
+		t.Fatal("no grant")
+	}
+	if up, err := rg.GitHubUpstream(ctx); err != nil || up.API != "https://api.github.com" || up.Git != "https://github.com" {
+		t.Fatal("the builtin github integration:", up, err)
+	}
+	a.GitHubSteps = nil
+	for _, err := range []error{
+		func() error { _, err := rg.AuthorizeGitHub(ctx, wf, "x"); return err }(),
+		func() error { _, err := rg.GitHubToken(ctx, inject.GitHubGrant{}, "a/b"); return err }(),
+		func() error { _, err := rg.GitHubUpstream(ctx); return err }(),
+	} {
+		if !errors.Is(err, inject.ErrRefused) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRepoAuthWiring(t *testing.T) {
+	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), nil)
+	ctx := context.Background()
+	if a.RepoAuth == nil {
+		t.Fatal("the App provider brings the repository cache's authorizer")
+	}
+	r := repoAuth{a}
+	if h, err := r.FetchHeader(ctx, "/srv/local.git"); h != "" || err != nil {
+		t.Fatal(h, err)
+	}
+	// The test app runs no components, so the provider never answers.
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := r.FetchHeader(short, "https://github.com/acme/app"); err == nil {
+		t.Fatal("no token")
+	}
+	a.RepoAuth = nil
+	if h, err := r.FetchHeader(ctx, "https://github.com/acme/app"); h != "" || err != nil {
+		t.Fatal(h, err)
+	}
 }

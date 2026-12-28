@@ -41,6 +41,9 @@ type Handler struct {
 	// MCP serves sessions' MCP servers at MCPPath (microVM sessions,
 	// ADR 0048); nil answers 404 there.
 	MCP MCPSessions
+	// GitHub serves image steps' GitHub access under /github/ (ADR 0041);
+	// nil answers 404 there.
+	GitHub GitHubSteps
 }
 
 // NewTransport is the upstream transport: TLS with the system roots and
@@ -156,6 +159,10 @@ func (c *countingReader) Close() error { return c.r.Close() }
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isMCP(r.URL.Path) {
 		h.serveMCP(w, r)
+		return
+	}
+	if isGitHub(r.URL.Path) {
+		h.serveGitHub(w, r)
 		return
 	}
 	start := time.Now()

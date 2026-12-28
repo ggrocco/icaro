@@ -186,6 +186,17 @@ type StepSpec struct {
 	// Recover asks an agent, when the step's last attempt fails, whether
 	// to retry it (ADR 0063).
 	Recover *RecoverSpec `json:"recover,omitempty" yaml:"recover,omitempty"`
+	// GitHub gives an image step GitHub access through the injection
+	// relay (ADR 0041): the container gets a placeholder, never a token.
+	GitHub *GitHubSpec `json:"github,omitempty" yaml:"github,omitempty"`
+}
+
+// GitHubSpec is an image step's GitHub access (ADR 0041): the
+// repositories it may reach and the permissions its installation token
+// is minted with, within integrations.github.step_permissions.
+type GitHubSpec struct {
+	Repositories []string          `json:"repositories" yaml:"repositories"`
+	Permissions  map[string]string `json:"permissions,omitempty" yaml:"permissions,omitempty"`
 }
 
 // BotSpec posts a message to a bot and waits for its reply (ADR 0052).

@@ -37,6 +37,9 @@ var fieldAnnotations = map[string]string{
 	"TriggerSpec.integration":    "{\"pattern\": \"^[a-z][a-z0-9-]{1,62}$\", \"description\": \"Integration manifest name, resolved across installed packs.\"}",
 	"TriggerSpec.event":          "{\"description\": \"Event name declared by the manifest's triggers section.\", \"maxLength\": 200}",
 	"TriggerSpec.filter":         "{\"description\": \"Optional boolean expression over the normalized ${{ trigger.* }} payload; the run is enqueued only when it holds.\", \"maxLength\": 2000}",
+	"StepSpec.github":            "{\"description\": \"GitHub access through the relay (image steps only).\"}",
+	"GitHubSpec.repositories":    "{\"minItems\": 1, \"maxItems\": 10, \"uniqueItems\": true, \"items\": {\"type\": \"string\", \"minLength\": 1, \"maxLength\": 200}, \"description\": \"Repositories the step may reach, as owner/name, each a value or a template over steps, trigger, env, run and workflow (not secrets). Requests for any other repository, and API paths outside /repos/{owner}/{repo}, are refused.\"}",
+	"GitHubSpec.permissions":     "{\"maxProperties\": 30, \"propertyNames\": {\"pattern\": \"^[a-z][a-z_]{1,40}$\"}, \"additionalProperties\": {\"enum\": [\"read\", \"write\"]}, \"description\": \"GitHub App permissions for the step's token, such as contents: write. Each must be within integrations.github.step_permissions (default contents: read, metadata: read). Defaults to contents: read and metadata: read.\"}",
 	"RepositoryRef.ref":          "{\"description\": \"Repository identifier/remote.\"}",
 	"RepositoryRef.revision":     "{\"description\": \"Branch, tag, or commit. Defaults to the repo's default branch when omitted.\"}",
 	"StepSpec.id":                "{\"pattern\": \"^[a-z][a-z0-9-]{1,62}$\"}",
@@ -88,5 +91,6 @@ const (
 	checkDescription              = "A commit check (ADR 0061): the run's state, a table of its steps and a link to it, published to the commit through an integration's checks reporter."
 	limitsDescription             = "A workflow's brakes (ADR 0063)."
 	recoverDescription            = "A recovery (ADR 0063): an agent turn that reads why a step failed and writes {\"decision\": \"retry\" | \"fail\", \"note\": \"...\"} to /icaro/output.json."
+	githubDescription             = "GitHub access for an image step through the injection relay (ADR 0041). The container gets GITHUB_TOKEN and GH_TOKEN set to a placeholder, GITHUB_API_URL on its egress proxy, and git configuration that sends https://github.com/ through the relay; the daemon adds an installation token minted for exactly these repositories and permissions, and the token never enters the container. Needs the GitHub App."
 	botDescription                = "A bot step (ADR 0052): a message posted to a persistent bot's inbox, with origin workflow:<run>/<step>, and the bot's reply."
 )

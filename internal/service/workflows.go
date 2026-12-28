@@ -57,7 +57,7 @@ type VersionInfo struct {
 const tsFormat = "2006-01-02T15:04:05Z"
 
 func (s *Service) validateOptions(ctx context.Context) workflow.Options {
-	opts := workflow.Options{MaxTimeout: s.maxTimeout, Catalog: s.catalog, Agents: s.agents}
+	opts := workflow.Options{MaxTimeout: s.maxTimeout, Catalog: s.catalog, Agents: s.agents, GitHubCeiling: s.githubCeiling}
 	if s.store != nil {
 		if cat, err := s.workflowCatalog(ctx); err == nil {
 			opts.Workflows = cat

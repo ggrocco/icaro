@@ -88,7 +88,10 @@ type Options struct {
 	AssistPreamble string
 	// Execer runs assistant turns in assist sessions (optional).
 	Execer Execer
-	Log    *slog.Logger
+	// RepoAuth authorizes the repository cache's fetches (optional; ADR
+	// 0041): a GitHub App read token for GitHub repositories.
+	RepoAuth RepoAuth
+	Log      *slog.Logger
 	// UID/GID the containers run as; defaults to the daemon's user, or
 	// 1000:1000 when the daemon runs as root (containers are never root).
 	UID, GID int

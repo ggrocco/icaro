@@ -65,6 +65,9 @@ type Config struct {
 	Runtime string
 	// User runs step containers as uid:gid ("" = image default).
 	User string
+	// GitHubCeiling is integrations.github.step_permissions (ADR 0041),
+	// applied again when a step's access is granted; nil is the default.
+	GitHubCeiling map[string]string
 	// LogsDir holds step logs: <dir>/<run>/<step>.<attempt>.log.
 	LogsDir string
 	// RunsDir holds scratch workspaces when no session manager is wired.
@@ -107,7 +110,18 @@ type Deps struct {
 	// Bots posts bot steps' messages and cancels their deliveries (ADR
 	// 0052): the bot inbox. Nil fails bot steps.
 	Bots workflow.BotSteps
-	Log  *slog.Logger
+	// GitHub grants and revokes image steps' GitHub access through the
+	// relay (ADR 0041): githubapp.Steps. Nil fails steps with github.
+	GitHub GitHubAccess
+	Log    *slog.Logger
+}
+
+// GitHubAccess issues one attempt's GitHub access and returns the
+// variables its container gets (base is the egress proxy's relay), and
+// revokes it when the attempt ends.
+type GitHubAccess interface {
+	GrantGitHub(ctx context.Context, runID, stepID string, attempt int, repositories []string, permissions map[string]string, installation int64, base string) ([]string, error)
+	RevokeGitHub(ctx context.Context, runID, stepID string, attempt int)
 }
 
 // RunnerID is the claim owner recorded on runs (one daemon, ADR 0001).

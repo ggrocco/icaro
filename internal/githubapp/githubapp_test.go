@@ -476,3 +476,58 @@ func TestSnippetCutsLongBodies(t *testing.T) {
 		t.Fatal(len(s))
 	}
 }
+
+func TestMintSkipsTheCache(t *testing.T) {
+	f := newFake(t)
+	p, _, r := setup(t, f, nil)
+	ctx := context.Background()
+	a, exp, err := p.Mint(ctx, r)
+	if err != nil || !exp.Equal(f.expires) {
+		t.Fatal(a, exp, err)
+	}
+	b, _, err := p.Mint(ctx, r)
+	if err != nil || a == b || f.mints.Load() != 2 {
+		t.Fatal("every Mint is a fresh token:", a, b, err)
+	}
+	if tok, _ := p.Token(ctx, r); tok == a || tok == b {
+		t.Fatal("a step's token never reaches the actions' cache")
+	}
+	// A stale trigger installation falls back to the lookup.
+	r.Installation = 999
+	if _, _, err := p.Mint(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Repository = "acme/missing"
+	if _, _, err := p.Mint(ctx, r); err == nil {
+		t.Fatal("not installed")
+	}
+	r.Installation = 0
+	if _, _, err := p.Mint(ctx, r); err == nil {
+		t.Fatal("not installed")
+	}
+	r.Client = nil
+	if _, _, err := p.Mint(ctx, r); err == nil {
+		t.Fatal("bad request")
+	}
+	f.mintCode = http.StatusForbidden
+	r.Client, r.Repository = f.srv.Client(), "acme/app"
+	if _, _, err := p.Mint(ctx, r); err == nil {
+		t.Fatal("refused mint")
+	}
+}
+
+func TestReadTokenLeavesNoLastError(t *testing.T) {
+	f := newFake(t)
+	p, _, r := setup(t, f, nil)
+	ctx := context.Background()
+	if tok, err := p.ReadToken(ctx, r); err != nil || tok == "" {
+		t.Fatal(tok, err)
+	}
+	r.Repository = "acme/missing"
+	if _, err := p.ReadToken(ctx, r); err == nil {
+		t.Fatal("not installed")
+	}
+	if _, ok := p.LastError(ctx, r.Host); ok {
+		t.Fatal("a repository cache miss is not the App's last error")
+	}
+}

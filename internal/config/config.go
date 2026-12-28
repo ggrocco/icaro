@@ -18,6 +18,7 @@ import (
 	"icaro/internal/clientconfig"
 	"icaro/internal/netguard"
 	"icaro/internal/paths"
+	"icaro/internal/workflow"
 )
 
 // CurrentVersion is the config schema version this binary understands.
@@ -740,6 +741,45 @@ type IntegrationConfig struct {
 	AllowPrivate bool `yaml:"allow_private"`
 	// BaseURL overrides a manifest's base URL for self-hosted services.
 	BaseURL string `yaml:"base_url"`
+	// StepPermissions is the most an image step's github field may ask
+	// for (ADR 0041), as GitHub App permission names and read or write.
+	// Only the github integration takes it; unset means contents: read
+	// and metadata: read.
+	StepPermissions map[string]string `yaml:"step_permissions"`
+}
+
+// GitHubStepPermissions is integrations.github.step_permissions, or the
+// default ceiling when it is unset.
+func (c *Config) GitHubStepPermissions() map[string]string {
+	if p := c.Integrations["github"].StepPermissions; len(p) > 0 {
+		return p
+	}
+	return workflow.DefaultGitHubStepPermissions()
+}
+
+// validateIntegrations checks the per-integration settings: only github
+// takes step_permissions, and its names and levels must be GitHub's.
+func validateIntegrations(m map[string]IntegrationConfig) []error {
+	var errs []error
+	names := make([]string, 0, len(m))
+	for n := range m {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		p := m[n].StepPermissions
+		if len(p) == 0 {
+			continue
+		}
+		if n != "github" {
+			errs = append(errs, fmt.Errorf("integrations.%s.step_permissions: only the github integration gives steps access (ADR 0041)", n))
+			continue
+		}
+		if err := workflow.CheckGitHubPermissions(p); err != nil {
+			errs = append(errs, fmt.Errorf("integrations.github.step_permissions: %w", err))
+		}
+	}
+	return errs
 }
 
 // UsageConfig governs Phase 9 usage tracking.
@@ -942,6 +982,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.Update.validate()...)
 	errs = append(errs, c.Auth.validate()...)
+	errs = append(errs, validateIntegrations(c.Integrations)...)
 	if c.Vault.AuditRetention < 0 {
 		errs = append(errs, errors.New("vault.audit_retention must not be negative (0 keeps the audit forever)"))
 	}

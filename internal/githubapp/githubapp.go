@@ -176,6 +176,13 @@ func (p *Provider) Token(ctx context.Context, r integration.AppTokenRequest) (st
 	return tok, err
 }
 
+// ReadToken is Token without recording a failure as the host's last
+// error: the repository cache asks for every GitHub repository it
+// fetches, and one the App is not installed on is no fault of the App.
+func (p *Provider) ReadToken(ctx context.Context, r integration.AppTokenRequest) (string, error) {
+	return p.token(ctx, r)
+}
+
 // LastError returns the last token failure on host, if the last attempt
 // failed.
 func (p *Provider) LastError(ctx context.Context, host string) (TokenError, bool) {
@@ -220,6 +227,36 @@ func (p *Provider) token(ctx context.Context, r integration.AppTokenRequest) (st
 		return "", err
 	}
 	return tok, nil
+}
+
+// Mint returns a fresh token for r and when it expires, without the
+// cache: a workflow step's token (ADR 0041) is revoked when the step ends,
+// so it must never be handed to an action as well. The installation is
+// found as for Token.
+func (p *Provider) Mint(ctx context.Context, r integration.AppTokenRequest) (string, time.Time, error) {
+	if err := checkRequest(r); err != nil {
+		return "", time.Time{}, err
+	}
+	inst, fromTrigger := r.Installation, r.Installation > 0
+	if !fromTrigger {
+		id, err := p.installation(ctx, r)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		inst = id
+	}
+	tok, exp, status, err := p.mint(ctx, r, inst)
+	if err != nil && fromTrigger && (status == http.StatusNotFound || status == http.StatusUnprocessableEntity) {
+		id, lerr := p.installation(ctx, r)
+		if lerr != nil {
+			return "", time.Time{}, lerr
+		}
+		tok, exp, _, err = p.mint(ctx, r, id)
+	}
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return tok, exp, nil
 }
 
 // Forget drops every cached token for r's host, repository and

@@ -35,6 +35,8 @@ type Server struct {
 	Upstreams map[string]string
 	// MCP serves microVM sessions' MCP servers (ADR 0048); optional.
 	MCP MCPSessions
+	// GitHub serves image steps' GitHub access (ADR 0041); optional.
+	GitHub GitHubSteps
 	// UID/GID own the sockets when the daemon runs as root, so the egress
 	// proxy (which runs as that user) can connect to the 0600 socket.
 	UID, GID int
@@ -99,7 +101,7 @@ func handOver(asRoot bool, uid, gid int, paths ...string) error {
 func (s *Server) Handler(profile string) *Handler {
 	return &Handler{
 		Profile: profile, Secrets: s.Profiles[profile], Auth: s.Auth, Keys: s.Keys, Audit: s.Audit, Log: s.Log,
-		Transport: s.Transport, Upstreams: s.Upstreams, MCP: s.MCP,
+		Transport: s.Transport, Upstreams: s.Upstreams, MCP: s.MCP, GitHub: s.GitHub,
 	}
 }
 

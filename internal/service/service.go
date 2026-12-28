@@ -32,6 +32,8 @@ type Service struct {
 	logsDir    string
 	maxTimeout time.Duration
 	agents     *workflow.AgentOptions
+	// githubCeiling is integrations.github.step_permissions (ADR 0041).
+	githubCeiling map[string]string
 	// maxCallDepth and maxRunsPerRoot are the call-step brakes
 	// (ADR 0038).
 	maxCallDepth   int
@@ -61,7 +63,10 @@ type Options struct {
 	// PublicURL is daemon.public_url; without it no provider can deliver
 	// the events await steps wait for, which Warnings says (ADR 0032).
 	PublicURL string
-	Log       *slog.Logger
+	// GitHubCeiling is integrations.github.step_permissions, the most a
+	// step's github field may ask for (ADR 0041); nil is the default.
+	GitHubCeiling map[string]string
+	Log           *slog.Logger
 }
 
 // New creates a Service.
@@ -85,6 +90,7 @@ func New(o Options) *Service {
 		store: o.Store, key: o.Key, runner: o.Runner, catalog: o.Catalog, secrets: o.Secrets, events: o.Events,
 		logsDir: o.LogsDir, maxTimeout: o.MaxTimeout, agents: o.Agents, log: o.Log,
 		maxCallDepth: o.MaxCallDepth, maxRunsPerRoot: o.MaxRunsPerRoot, publicURL: o.PublicURL,
+		githubCeiling: o.GitHubCeiling,
 	}
 }
 
