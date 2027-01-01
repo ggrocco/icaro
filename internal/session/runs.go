@@ -48,8 +48,8 @@ func (m *Manager) StartRun(ctx context.Context, runID, profile string) (RunWorks
 }
 
 // RepoWorktree resolves ref@revision once per run: the repository is
-// cloned into the cache (or fetched once for this run) and checked out as
-// a detached worktree that the run's steps share.
+// cloned into the cache (or fetched once for this run), and cloned from
+// there into a detached checkout that the run's steps share.
 func (m *Manager) RepoWorktree(ctx context.Context, sessionID, ref, revision string) (string, error) {
 	if ref == "" {
 		return "", invalid("repository ref is empty")
@@ -113,8 +113,23 @@ func (m *Manager) RepoWorktree(ctx context.Context, sessionID, ref, revision str
 		return "", err
 	}
 	_ = os.RemoveAll(target)
-	if _, err := git(ctx, cache, "worktree", "add", "--detach", target, commit); err != nil {
+	// A local clone, not a worktree: a step sees only /workspace, and a
+	// worktree's metadata lives in the cache. The clone hardlinks the
+	// cache's objects, so any commit the cache has (a pull request's
+	// head included) can be checked out, and origin names the source.
+	// The cache is the daemon's own, so the file transport is allowed
+	// for it, as for the source.
+	if _, err := gitSource(ctx, m.layout.Repos(), "clone", "--quiet", "--no-checkout", cache, target); err != nil {
 		return "", err
+	}
+	for _, args := range [][]string{
+		{"-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit},
+		{"remote", "set-url", "origin", ref},
+	} {
+		if _, err := git(ctx, target, args...); err != nil {
+			_ = os.RemoveAll(target)
+			return "", err
+		}
 	}
 	m.chownForContainer(target)
 	if err := m.o.Store.AddSessionRepo(ctx, &store.SessionRepo{SessionID: sessionID, Ref: ref, Revision: rev, Path: target}); err != nil {

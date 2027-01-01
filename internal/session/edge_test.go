@@ -941,10 +941,14 @@ func TestRepoWorktreeFailures(t *testing.T) {
 	}
 	<-e.m.gitLock
 
-	// A forgotten but still registered worktree cannot be added again.
+	// A forgotten checkout is cloned afresh in place.
 	e.sql(t, "DELETE FROM session_repos WHERE session_id = ?", ws.SessionID)
-	if _, err := e.m.RepoWorktree(ctx, ws.SessionID, e.repo, "main"); err == nil {
-		t.Fatal("re-adding a registered worktree path")
+	again, err := e.m.RepoWorktree(ctx, ws.SessionID, e.repo, "main")
+	if err != nil {
+		t.Fatal("re-adding a forgotten checkout:", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(again, "README")); string(b) != "v2" {
+		t.Fatalf("%q", b)
 	}
 
 	t.Run("record", func(t *testing.T) {
@@ -1033,5 +1037,51 @@ func TestGitHelpers(t *testing.T) {
 	}
 	if k := repoKey("!!!"); !strings.HasPrefix(k, "repo-") {
 		t.Fatal(k)
+	}
+}
+
+// TestRunCheckoutIsSelfContained: a step sees only /workspace, so a run's
+// checkout must be a repository on its own, with the source as origin: a
+// worktree's metadata lives in the host's repository cache, and git in
+// the container fails on it ("not a git repository").
+func TestRunCheckoutIsSelfContained(t *testing.T) {
+	t.Parallel()
+	e := newQuietEnv(t, 4)
+	ctx := context.Background()
+	commitFile(t, e.repo, "README", "v1")
+	ws, err := e.m.StartRun(ctx, "R1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.m.RepoWorktree(ctx, ws.SessionID, e.repo, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(e.m.layout.Repos(), repoKey(e.repo)+".git")
+	if err := os.Rename(cache, cache+".away"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Rename(cache+".away", cache) }()
+	if fi, err := os.Stat(filepath.Join(p, ".git")); err != nil || !fi.IsDir() {
+		t.Fatalf("the checkout has its own .git directory: %v", err)
+	}
+	if out, err := git(ctx, p, "log", "--oneline", "-1"); err != nil || !strings.Contains(out, "README") {
+		t.Fatalf("git works without the cache: %q %v", out, err)
+	}
+	if _, err := git(ctx, p, "-c", "user.name=s", "-c", "user.email=s@x", "commit", "-q", "--allow-empty", "-m", "step"); err != nil {
+		t.Fatal("a step can commit:", err)
+	}
+	if out, err := git(ctx, p, "remote", "get-url", "origin"); err != nil || strings.TrimSpace(out) != e.repo {
+		t.Fatalf("origin is the source, not the cache: %q %v", out, err)
+	}
+	if out, _ := git(ctx, p, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+		t.Fatalf("a clean checkout: %q", out)
+	}
+	_ = os.Rename(cache+".away", cache)
+	if err := e.m.FinishRun(ctx, ws.SessionID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("the checkout is removed with the run:", err)
 	}
 }

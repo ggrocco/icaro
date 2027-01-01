@@ -133,7 +133,7 @@ Images are free to choose; the engine never bakes credentials into them. Agent c
 |---|---|
 | Inputs | `ICARO_INPUT_<NAME>` environment variables plus `/icaro/input.json`, holding the step's resolved `input` |
 | Outputs | The step writes a JSON object to `/icaro/output.json`, capped at 1 MiB. Each declared `outputs` entry names its source: `json:<path>` into that file, `stdout`, `stdout:last-line`, or `file:<path under /workspace>` ([ADR 0013](adr/0013-workflow-execution-semantics.md)) |
-| Files | `/workspace` — the run's worktree, shared by the steps of that run |
+| Files | `/workspace` — the run's checkout, shared by the steps of that run |
 | Status | Exit code `0` = success |
 | Logs | stdout/stderr, captured and secret-redacted |
 | Secrets | `${{ secrets.<key> }}` in `env`, resolved by the daemon; values are redacted from logs |
@@ -146,7 +146,7 @@ Executor:
 
 - The planner turns the DAG into a schedule; each step receives a `context.Context`, a timeout, and cancellation.
 - Configurable global and per-workflow parallelism.
-- The repository is resolved once per `repository_ref + revision`; a temporary worktree is shared only by steps of the same run.
+- The repository is resolved once per `repository_ref + revision`; a temporary checkout (a local clone of the cache, with `origin` set to the source) is shared only by steps of the same run.
 - An idempotency key for webhook/schedule; an explicit concurrency policy: `forbid`, `queue`, `replace`, `allow`.
 - A workflow's `concurrency_key` narrows its policy to the runs with the same rendered key (one issue or pull request), and `limits.runs_per_key` caps runs per key in 24 hours; `finally` steps run after the DAG whatever its outcome, and a step's `recover` lets an agent decide whether a failed step runs again ([ADR 0063](adr/0063-software-factory.md)).
 - The scheduler persists each cron trigger's next fire time; a fire missed while the daemon was down runs once on restart, not once per missed tick.
