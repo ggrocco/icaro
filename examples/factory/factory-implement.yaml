@@ -1,9 +1,9 @@
 # The software factory's implementing stage (docs/factory.md, ADR 0063).
 #
 # A person reads the plan factory-plan posted and adds icaro:ready to
-# approve it. The run sets icaro:in-progress, gives an agent the issue and
-# its comments (the plan among them) over a checkout of the repository, and
-# lets it push to one branch only: icaro/issue-<n>. It then opens a pull
+# approve it. The run swaps icaro:plan-review for icaro:in-progress, gives
+# an agent the issue and its comments (the plan among them) over a checkout
+# of the repository, and lets it push to one branch only: icaro/issue-<n>. It then opens a pull
 # request from that branch whose body says "Closes #<n>", and swaps
 # icaro:ready for icaro:review. A person reviews and merges it; merging
 # closes the issue. factory-command calls this workflow for "/icaro retry"
@@ -25,6 +25,9 @@ triggers:
     filter: trigger.label == 'icaro:ready' && trigger.sender_type != 'Bot'
   - type: call
 steps:
+  - id: planned
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:plan-review" }
   - id: working
     uses: github.add-issue-labels
     input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:in-progress] }
@@ -35,7 +38,7 @@ steps:
     uses: github.list-issue-comments
     input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
   - id: code
-    needs: [working, issue, comments]
+    needs: [planned, working, issue, comments]
     repository: { ref: "https://github.com/${{ trigger.repo }}.git" }
     env:
       REPO: ${{ trigger.repo }}

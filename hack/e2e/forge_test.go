@@ -83,15 +83,29 @@ type fakeCheckRun struct {
 
 func newForge(t *testing.T) *forge {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &forge{t: t, key: key, nextID: 1000, tokens: map[string]bool{}, runs: map[int64]*fakeCheckRun{}, statuses: map[string][]string{}}
+	f := forgeState(t)
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	f.URL = srv.URL
 	return f
+}
+
+// forgeState is a forge with no server yet, for a test that serves it
+// with more endpoints or over TLS.
+func forgeState(t *testing.T) *forge {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &forge{t: t, key: key, nextID: 1000, tokens: map[string]bool{}, runs: map[int64]*fakeCheckRun{}, statuses: map[string][]string{}}
+}
+
+// minted reports whether tok is an installation token the forge minted.
+func (f *forge) minted(tok string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tokens[tok]
 }
 
 // keyPEM is the App's private key as GitHub downloads it.

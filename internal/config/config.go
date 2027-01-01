@@ -741,7 +741,7 @@ type IntegrationConfig struct {
 	AllowPrivate bool `yaml:"allow_private"`
 	// BaseURL overrides a manifest's base URL for self-hosted services.
 	BaseURL string `yaml:"base_url"`
-	// StepPermissions is the most an image step's github field may ask
+	// StepPermissions is the most a step's github field may ask
 	// for (ADR 0041), as GitHub App permission names and read or write.
 	// Only the github integration takes it; unset means contents: read
 	// and metadata: read.

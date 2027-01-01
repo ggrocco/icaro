@@ -60,24 +60,24 @@ The phase is built in four parts, each with its own exit:
 
 ### Part C — pushing from agent steps
 
-- [ ] **Contract.** The `github` step field of Phase 18 Part C is allowed on agent steps and gains `push`. Regenerate both schemas.
-- [ ] **Validation.**
+- [x] **Contract.** The `github` step field of Phase 18 Part C is allowed on agent steps and gains `push`. Regenerate both schemas.
+- [x] **Validation.**
   - `push` is required when `permissions` has `contents: write`, and refused without it;
   - each entry renders to a branch name with at most one trailing `*`; an entry that is only `*` is an error;
   - a warning when an entry matches the repository's default branch name, when known (`main`, `master`, or the `repository` ref's default).
-- [ ] **Relay.** In `internal/inject`, for a step with `push`:
+- [x] **Relay.** In `internal/inject`, for a step with `push`:
   - git smart HTTP gets a token with the step's permissions; the REST API gets one minted without `contents: write`;
   - `git-receive-pack` request bodies are read up to the end of the command list; a command that updates a ref outside `refs/heads/<push>`, deletes a ref, or touches `refs/tags/` refuses the whole push with a receive-pack error report, and the pack is not forwarded;
   - every refused push is logged per step with the refs it named.
 
   `FuzzReceivePackCommands` covers the command-list parser; its crashers go under `testdata/fuzz/`.
 
-  *Started ahead of spike S13: `internal/inject/receivepack.go` reads the command list (`ReadReceivePack`), checks it against a push list (`PushPolicy`, `ValidatePushPattern`) and builds the refusal git shows (`RefusalReport`), tested against real `git push` through `git http-backend` and fuzzed. Wiring it into a `github` relay target, the token split and the per-step log wait on Phase 18 Part C.*
-- [ ] **Security doc.** [Security](../03-security.md) lists the push limit and the git/API token split with the relay's other rules.
+  *Done. `internal/inject/receivepack.go` reads the command list (`ReadReceivePack`), checks it against the step's push list (`PushPolicy`) and builds the refusal git shows (`RefusalReport`); the relay's `github` target runs it before it mints a token, and answers 403 to a push with no list, a compressed or signed push, or one that asked for no report. The branch-pattern rules live in the leaf `internal/gitref`, shared with validation. Git's token and the REST API's are stored apart (`step_github_tokens.scope`, migration 00043). Agent steps get the grant after their session starts, under their own profile's relay; recovery turns get none. A run's checkout is now a local clone of the repository cache, not a worktree, so git works inside the step's container.*
+- [x] **Security doc.** [Security](../03-security.md) lists the push limit and the git/API token split with the relay's other rules.
 
 ### Part D — the factory
 
-- [ ] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0063 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them. *Done for `factory-setup`, `factory-plan` and `factory-command`; `hack/docscheck` resolves their `call` steps against the other examples. `factory-command` calls the stage's workflow instead of setting its label, which the stage would ignore as a `Bot` change. `factory-implement` and `factory-review` wait on Part C.*
+- [x] **Workflows.** `examples/factory/` holds `factory-setup`, `factory-plan`, `factory-implement`, `factory-review` and `factory-command`, as ADR 0063 §9 describes. Each has `concurrency: forbid`, a `concurrency_key`, `limits.runs_per_key`, and a `finally` step that sets `icaro:blocked` and comments with the run's link or id. Every gate a person must pass filters on `trigger.sender_type != 'Bot'`. `hack/docscheck` validates them. *Done; `hack/docscheck` resolves the `call` steps against the other examples. `factory-command` calls the stage's workflow instead of setting its label, which the stage would ignore as a `Bot` change, and calls `factory-implement` for `/icaro retry` while the issue has `icaro:ready`. The github manifest gains `default_branch` on issue, comment and review events, the pull request's base. `factory-review` takes only reviews on the repository's own `icaro/issue-*` branches, matched with `split` since the expression language has no prefix test.*
 - [x] **GitLab.** `examples/factory/gitlab-plan.yaml` runs the planning stage on GitLab with `issue.updated` and `labels_added`; `factory-command`'s GitLab variant checks the author with `get-project-member`. *Done: `gitlab-command` asks `get-project-member` and calls `gitlab-plan` for Developers and above. A note carries no title or description, so `gitlab-plan` reads the issue with a new `gitlab.get-issue` action.*
 - [x] **Docs.** `docs/factory.md`:
   - the label convention and its diagram;
@@ -87,7 +87,7 @@ The phase is built in four parts, each with its own exit:
   - the `await`-based variant, with one long run per issue, in a ```` ```yaml workflow ```` block;
   - GitLab: what works (planning) and what waits (pushing).
 - [x] **README.** The README mentions the factory and links `docs/factory.md`.
-- [ ] **E2E.** A test in `hack/e2e` with a fake GitHub (webhooks in, REST and git smart HTTP out, through the real relay) and a fake agent CLI drives an issue from `icaro:triage` to an open pull request.
+- [x] **E2E.** A test in `hack/e2e` with a fake GitHub (webhooks in, REST and git smart HTTP out, through the real relay) and a fake agent CLI drives an issue from `icaro:triage` to an open pull request. *Done: `TestFactoryIssueToPullRequest` in `hack/e2e/factory_test.go` applies the real `factory-plan` and `factory-implement` over a fake GitHub served over TLS; the fake agent's push to `main` is refused and its branch push lands. It found that a run's worktree checkout had no usable git inside the container, and that the factory's timeouts need `limits.timeout` raised.*
 
 ## Acceptance criteria
 

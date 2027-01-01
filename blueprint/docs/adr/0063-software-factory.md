@@ -186,13 +186,15 @@ Phase 18 Part C gives image steps scoped GitHub access through the injection rel
 |---|---|---|
 | `factory-setup` | manual, input `repo` | Creates the `icaro:*` labels with `create-label` |
 | `factory-plan` | `issues.labeled` with `icaro:triage`, from a person; or a `call` from `factory-command` | Swaps `icaro:triage` for `icaro:in-progress`, fetches the issue and its comments, runs a read-only agent step over the checkout with them in `untrusted`, posts the plan as a comment, and sets `icaro:plan-review` |
-| `factory-implement` | `issues.labeled` with `icaro:ready`, from a person | Sets `icaro:in-progress`, runs an agent step with the issue, the plan comment and `push: [icaro/issue-<n>]`, opens a pull request whose body says `Closes #<n>`, and sets `icaro:review` |
+| `factory-implement` | `issues.labeled` with `icaro:ready`, from a person; or a `call` from `factory-command` | Swaps `icaro:plan-review` for `icaro:in-progress`, runs an agent step with the issue, the plan comment and `push: [icaro/issue-<n>]`, opens a pull request against the repository's default branch (`default_branch` in the event) whose body says `Closes #<n>`, and sets `icaro:review` |
 | `factory-review` | `pull_request_review.submitted` with `changes_requested`, on a head branch `icaro/issue-*` from the same repository | Runs an agent step with the review and its comments in `untrusted`, pushes to the same branch, and comments with a summary |
-| `factory-command` | `issue_comment.created` that is `/icaro plan` or `/icaro retry`, from an `OWNER`, `MEMBER` or `COLLABORATOR` | Removes `icaro:blocked` and calls the stage's workflow with a `call` step. A label the App set would come from a `Bot`, which the stages' triggers ignore, so the command starts the stage itself. `/icaro retry` plans again until the implement stage exists |
+| `factory-command` | `issue_comment.created` that is `/icaro plan` or `/icaro retry`, from an `OWNER`, `MEMBER` or `COLLABORATOR` | Removes `icaro:blocked` and calls the stage's workflow with a `call` step. A label the App set would come from a `Bot`, which the stages' triggers ignore, so the command starts the stage itself. `/icaro retry` implements again while the issue has `icaro:ready`, and plans again otherwise |
 
 On GitLab, `gitlab-plan` and `gitlab-command` do the same for planning. A GitLab note carries no author role, so `gitlab-command` asks `get-project-member` and acts only for Developers and above, and `gitlab-plan` reads the issue with `get-issue`, because neither a note nor a call carries its text.
 
 Each workflow has a `finally` step that sets `icaro:blocked` and comments with a link to the run when it does not succeed. The link needs `daemon.public_url`; without one, the comment names the run id.
+
+`factory-review` matches the head branch with `split(trigger.head_ref, 'icaro/issue-')[0] == ''`, since the expression language has no prefix test. The stages' step timeouts (up to an hour, two for `factory-command`'s call of `factory-implement`) are above the default `limits.timeout` of 30 minutes, so the setup raises it.
 
 Webhooks need the daemon to be reachable. On a laptop without `daemon.public_url`, the factory needs a tunnel. Validation already warns about this for integration triggers.
 

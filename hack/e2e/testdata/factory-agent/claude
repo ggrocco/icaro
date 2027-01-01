@@ -1,0 +1,52 @@
+#!/bin/sh
+# A stand-in for Claude Code in the software factory's agent steps, for
+# the end-to-end test in factory_test.go. It reads the prompt from stdin
+# and prints a stream-json transcript like `claude -p --output-format
+# stream-json`. Asked for a plan, it answers with one that names the
+# issue it was given as untrusted input. Asked to implement, it commits a
+# change in /workspace on $BRANCH, tries to push to main (the relay must
+# refuse it), pushes $BRANCH through the relay, and answers with what
+# happened to each push.
+set -eu
+if [ "${1:-}" = --version ]; then
+  echo "0.0.0-fake (Claude Code)"
+  exit 0
+fi
+prompt=$(cat)
+
+answer() {
+  echo '{"type":"system","subtype":"init","session_id":"factory"}'
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"$1\"}]}}"
+  echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":20}}"
+}
+
+g() {
+  git -c safe.directory='*' -c user.name=icaro -c user.email=icaro@e2e.invalid "$@"
+}
+
+issue=unseen
+case "$prompt" in *"Add dark mode"*) issue=seen ;; esac
+
+cd /workspace
+case "$prompt" in
+  *"implementation plan"*)
+    answer "Add dark.css and a toggle (issue $issue)." ;;
+  *"You are implementing"*)
+    g switch -q -c "$BRANCH"
+    echo "body { background: #111; }" > dark.css
+    g add -A
+    g commit -q -m "Add a dark theme"
+    main=pushed
+    if ! g push -q origin HEAD:refs/heads/main 2> "$HOME/main.err"; then
+      main=failed
+      grep -q "Icaro refused this push" "$HOME/main.err" && main=refused
+    fi
+    if ! g push -q origin "HEAD:refs/heads/$BRANCH" 2> "$HOME/branch.err"; then
+      cat "$HOME/branch.err" >&2
+      echo '{"type":"result","subtype":"success","is_error":true,"result":"the push failed"}'
+      exit 1
+    fi
+    answer "Adds dark.css (issue $issue). Push to main: $main." ;;
+  *)
+    answer "Nothing to do." ;;
+esac

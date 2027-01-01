@@ -26,7 +26,7 @@ issue ──► (agent writes a plan) ──► (a person reads it) ──► (a
 |---|---|---|
 | [`factory-setup`](../examples/factory/factory-setup.yaml) | `icaro run factory-setup --set repo=acme/app` | Creates the `icaro:*` labels |
 | [`factory-plan`](../examples/factory/factory-plan.yaml) | A person adds `icaro:triage`, or `factory-command` calls it | Swaps `icaro:triage` for `icaro:in-progress`, reads the issue and its comments, runs a read-only agent step over a checkout with them as untrusted input, posts the plan and sets `icaro:plan-review` |
-| [`factory-implement`](../examples/factory/factory-implement.yaml) | A person adds `icaro:ready`, or `factory-command` calls it | Sets `icaro:in-progress`, runs an agent step over a checkout with the issue and its comments (the plan among them) as untrusted input and `push: [icaro/issue-<n>]`, opens a pull request from that branch whose body says `Closes #<n>`, and swaps `icaro:ready` for `icaro:review` |
+| [`factory-implement`](../examples/factory/factory-implement.yaml) | A person adds `icaro:ready`, or `factory-command` calls it | Swaps `icaro:plan-review` for `icaro:in-progress`, runs an agent step over a checkout with the issue and its comments (the plan among them) as untrusted input and `push: [icaro/issue-<n>]`, opens a pull request from that branch whose body says `Closes #<n>`, and swaps `icaro:ready` for `icaro:review` |
 | [`factory-review`](../examples/factory/factory-review.yaml) | An `OWNER`, `MEMBER` or `COLLABORATOR` requests changes on a pull request whose head is `icaro/issue-*` in the same repository | Runs an agent step over that branch with the review and its line comments as untrusted input, pushes a new commit to the same branch, and comments with a summary |
 | [`factory-command`](../examples/factory/factory-command.yaml) | A comment `/icaro plan` or `/icaro retry` from an `OWNER`, `MEMBER` or `COLLABORATOR` | Removes `icaro:blocked`. `/icaro retry` calls `factory-implement` while the issue still has `icaro:ready`, and `factory-plan` otherwise; `/icaro plan` calls `factory-plan` |
 | [`gitlab-plan`](../examples/factory/gitlab-plan.yaml) | A member adds `icaro:triage` on GitLab, or `gitlab-command` calls it | The planning stage on GitLab; it reads the issue with `gitlab.get-issue` |
@@ -50,9 +50,11 @@ The comment command calls the stage's workflow instead of setting its label. A l
 1. **Enable an agent profile** for workflows: `workflows: {agent_profiles: [claude]}` in the config, and sign it in with `icaro login claude`. The plan step uses the first profile listed. Keep the profile's egress allowlist narrow: the agent reads text that anyone who can open an issue wrote.
 2. **Make the daemon reachable** by GitHub: set `daemon.public_url` behind a TLS-terminating reverse proxy or a tunnel ([Webhooks](integrations.md#webhooks)). Without it the label events never arrive; run `icaro run factory-plan --set repo=acme/app --set issue_number=42` by hand instead.
 3. **Create the GitHub App** with `icaro integration github-app create` and install it on the repositories the factory serves ([GitHub App](integrations.md#github-app)). It asks for `issues: write`, `pull_requests: write` and `contents: read`, and subscribes to the `issues`, `issue_comment` and `pull_request_review` events. For the implement and review stages, also grant the App `contents: write` on its settings page: no bundled action needs it, so the manifest does not ask for it ([GitHub step access](integrations.md#github-step-access)). An App created before its webhook was active is subscribed to no events: add `Issues`, `Issue comment` and `Pull request review` on its settings page.
-4. **Let agent steps push.** The implement and review stages ask for `contents: write`, above the default ceiling. Raise it in the config, and give the agent profile's allowlist nothing more than it needs:
+4. **Let agent steps push, and run long enough.** The implement and review stages ask for `contents: write`, above the default ceiling, and for step timeouts of up to an hour (two for `factory-command`'s call of `factory-implement`), above the default maximum of 30 minutes. Raise both in the config, and give the agent profile's allowlist nothing more than it needs:
 
    ```yaml
+   limits:
+     timeout: 2h
    integrations:
      github:
        step_permissions: { contents: write, metadata: read }
