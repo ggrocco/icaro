@@ -580,3 +580,32 @@ func TestParseWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubStepPermissions(t *testing.T) {
+	isolate(t)
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.GitHubStepPermissions(); len(p) != 2 || p["contents"] != "read" || p["metadata"] != "read" {
+		t.Fatalf("default ceiling: %v", p)
+	}
+	cfg.Integrations = map[string]IntegrationConfig{"github": {StepPermissions: map[string]string{"contents": "write", "pull_requests": "write"}}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.GitHubStepPermissions(); p["contents"] != "write" || len(p) != 2 {
+		t.Fatal(p)
+	}
+	cfg.Integrations = map[string]IntegrationConfig{
+		"github": {StepPermissions: map[string]string{"members": "read"}},
+		"gitlab": {StepPermissions: map[string]string{"contents": "read"}},
+		"slack":  {AllowPrivate: true},
+	}
+	err = cfg.Validate()
+	for _, want := range []string{`integrations.github.step_permissions: "members" is not a GitHub repository permission`, "integrations.gitlab.step_permissions: only the github integration"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in %v", want, err)
+		}
+	}
+}

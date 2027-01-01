@@ -75,6 +75,7 @@ Every form takes the same scheduling fields, except as noted:
 | `retry` | 0–5 extra attempts. The backoff before attempt k+1 is 2s·2^(k−1), capped at 1 minute; a call step starts its next child, and a bot step posts its next message, at once. Not on approval, wait or await steps. |
 | `timeout` | Per attempt, for example `90s`, `10m` or `1h`. The default and ceiling is `limits.timeout` (30m). Three forms read it differently, with no ceiling: on an approval step it is the decision deadline, on a call step a deadline for the child run, and on a bot step a deadline for the bot's reply. On an await step it is the required deadline for the event, at most `720h`; a wait step has none. |
 | `repository` | `{ref, revision}`. The repository is fetched once per run into the repository cache, checked out as a worktree, and mounted at `/workspace` for this step and any other step of the run with the same ref and revision. Both fields may use `${{ }}` (for example `https://github.com/${{ trigger.repo }}.git`) with the same root and `needs` rules as other fields, but not `secrets`. A rendered value that is empty (ref), starts with `-`, contains whitespace or carries a secret fails the step before git runs. |
+| `github` | Image steps. GitHub access through the relay, for named repositories with named permissions; see [GitHub access](#github-access). |
 | `env` | Image and agent steps. Merged over the workflow `env`. |
 | `input` | Inputs. Image steps receive them as `/icaro/input.json` and `ICARO_INPUT_<NAME>`; for `uses` steps they are the action's typed inputs. |
 | `outputs` | Image and agent steps. A map from name to capture source; see below. |
@@ -94,6 +95,49 @@ Any image works as a step; it needs to know nothing about Ícaro.
 | Logs | stdout and stderr, captured with secret values redacted |
 
 Each container runs under the hardening baseline: non-root, no capabilities, `no-new-privileges`, a seccomp profile, a read-only root filesystem with a tmpfs `/tmp`, and pids/memory/CPU/open-file limits. Its network is the egress allowlist of the profile named by `workflows.profile` (default `workflow`, which allows nothing). A workflow cannot widen any of this; the operator changes it in the config.
+
+### GitHub access
+
+An image step can reach GitHub as the [GitHub App](integrations.md#github-app) without holding a token ([ADR 0041](../blueprint/docs/adr/0041-github-app-mode.md)):
+
+```yaml workflow
+version: 1
+name: bump-version
+triggers:
+  - type: manual
+steps:
+  - id: bump
+    image: alpine:3.24@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc # any image with git
+    repository: { ref: "https://github.com/acme/app.git", revision: main }
+    github:
+      repositories: [acme/app]
+      permissions: { contents: write }
+    command: |
+      echo "$(date +%F)" > VERSION
+      git -c user.name=icaro -c user.email=icaro@example.com commit -qam "Bump VERSION"
+      git push https://github.com/acme/app.git HEAD:main
+```
+
+- `repositories` lists one to ten `owner/name` repositories. They may use `${{ }}`, such as `${{ trigger.repository }}`, but not `secrets`. Each value must still read `owner/name` once rendered, or the step fails before its container starts.
+- `permissions` maps GitHub's repository permission names to `read` or `write`. It defaults to `contents: read`, and `metadata: read` is always added. A permission above the operator's ceiling, `integrations.github.step_permissions` (default `contents: read, metadata: read`), fails validation with the setting named. See [GitHub step access](integrations.md#github-step-access).
+
+The step gets the following, and no real token:
+
+| Variable | Value |
+|---|---|
+| `GITHUB_TOKEN`, `GH_TOKEN` | A placeholder that works only through the relay, for this attempt of this step |
+| `GITHUB_API_URL` | `http://icaro-egress:3129/github/api`, the relay's REST base: curl, Octokit (`baseUrl`) and most REST clients take it |
+| `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` | Rewrite `https://github.com/` to the relay for git, with the placeholder as the request's credential. Plain `git clone`, `fetch` and `push` of `https://github.com/OWNER/NAME.git` work unchanged. Values a step sets for these names are replaced. |
+
+The relay accepts only REST paths under `/repos/{owner}/{repo}/…` and git's smart-HTTP endpoints, for the listed repositories. GraphQL is refused, so a command that uses it, such as `gh pr create`, fails. Use the REST call instead: `gh api repos/acme/app/pulls -f title=… -f head=… -f base=main`. gh needs its development host, routed by the egress proxy:
+
+```sh
+HTTP_PROXY=http://icaro-egress:3128 NO_PROXY= GH_HOST=github.localhost GH_ENTERPRISE_TOKEN="$GH_TOKEN" gh api repos/acme/app/issues
+```
+
+The token behind the placeholder is minted for each repository with exactly the step's permissions, and is revoked when the attempt ends. After a daemon crash, it is revoked when the daemon starts again. Each request is written to the injection audit log with its run, step and attempt.
+
+**Pull requests from forks.** A step that checks out a pull request's head (`revision: ${{ trigger.head_sha }}`) runs code anyone with a fork could have written. Validation warns when such a step also asks for a write permission. Give it read access only, or check out the base branch.
 
 ### Output capture
 

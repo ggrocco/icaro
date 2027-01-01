@@ -87,15 +87,17 @@ func (m *Manager) RepoWorktree(ctx context.Context, sessionID, ref, revision str
 			fetched = true
 		}
 	}
-	if _, err := os.Stat(cache); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(m.layout.Repos(), 0o700); err != nil {
-			return "", err
-		}
-		if _, err := gitSource(ctx, m.layout.Repos(), "clone", "--mirror", "--quiet", ref, cache); err != nil {
-			return "", err
-		}
-	} else if !fetched {
-		if _, err := gitSource(ctx, cache, "remote", "update", "--prune"); err != nil {
+	_, statErr := os.Stat(cache)
+	if errors.Is(statErr, os.ErrNotExist) || !fetched {
+		header := m.fetchHeader(ctx, ref)
+		if errors.Is(statErr, os.ErrNotExist) {
+			if err := os.MkdirAll(m.layout.Repos(), 0o700); err != nil {
+				return "", err
+			}
+			if _, err := gitSourceAuth(ctx, m.layout.Repos(), ref, header, "clone", "--mirror", "--quiet", ref, cache); err != nil {
+				return "", err
+			}
+		} else if _, err := gitSourceAuth(ctx, cache, ref, header, "remote", "update", "--prune"); err != nil {
 			return "", err
 		}
 	}
@@ -119,6 +121,21 @@ func (m *Manager) RepoWorktree(ctx context.Context, sessionID, ref, revision str
 		return "", err
 	}
 	return target, nil
+}
+
+// fetchHeader asks RepoAuth for the header of a fetch of ref. A source
+// it cannot authorize is fetched without one, as before: a public
+// repository still works, and a private one fails in git's own words.
+func (m *Manager) fetchHeader(ctx context.Context, ref string) string {
+	if m.o.RepoAuth == nil {
+		return ""
+	}
+	h, err := m.o.RepoAuth.FetchHeader(ctx, ref)
+	if err != nil {
+		m.o.Log.Info("repository cache: fetching without credentials", "repository", ref, "err", err)
+		return ""
+	}
+	return h
 }
 
 // SetContainer records the step container currently running.

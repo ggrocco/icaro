@@ -212,6 +212,42 @@
       ],
       "type": "object"
     },
+    "github": {
+      "additionalProperties": false,
+      "description": "GitHub access for an image step through the injection relay (ADR 0041). The container gets GITHUB_TOKEN and GH_TOKEN set to a placeholder, GITHUB_API_URL on its egress proxy, and git configuration that sends https://github.com/ through the relay; the daemon adds an installation token minted for exactly these repositories and permissions, and the token never enters the container. Needs the GitHub App.",
+      "properties": {
+        "permissions": {
+          "additionalProperties": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "description": "GitHub App permissions for the step's token, such as contents: write. Each must be within integrations.github.step_permissions (default contents: read, metadata: read). Defaults to contents: read and metadata: read.",
+          "maxProperties": 30,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z_]{1,40}$"
+          },
+          "type": "object"
+        },
+        "repositories": {
+          "description": "Repositories the step may reach, as owner/name, each a value or a template over steps, trigger, env, run and workflow (not secrets). Requests for any other repository, and API paths outside /repos/{owner}/{repo}, are refused.",
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "repositories"
+      ],
+      "type": "object"
+    },
     "integrationTrigger": {
       "additionalProperties": false,
       "description": "Subscribes the workflow to an event defined by an integration manifest (e.g. integration: github, event: pull_request.opened). The manifest verifies the inbound webhook and normalizes its payload into the ${{ trigger.* }} context. Manual runs prompt for the payload fields.",
@@ -374,6 +410,10 @@
           },
           "description": "Step-level environment, merged over workflow env. Supports interpolation. Image steps only.",
           "type": "object"
+        },
+        "github": {
+          "$ref": "#/$defs/github",
+          "description": "GitHub access through the relay (image steps only)."
         },
         "id": {
           "pattern": "^[a-z][a-z0-9-]{1,62}$",

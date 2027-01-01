@@ -197,7 +197,7 @@ func Warnings(s *Spec, opts Options) Issues {
 	if s == nil {
 		return nil
 	}
-	out := rerunWarnings(s, opts)
+	out := append(rerunWarnings(s, opts), githubWarnings(s)...)
 	if len(s.IntegrationTriggers()) == 0 {
 		return out
 	}

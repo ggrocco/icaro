@@ -60,6 +60,34 @@ func gitSource(ctx context.Context, dir string, args ...string) (string, error) 
 	return runGit(ctx, dir, opts, args)
 }
 
+// RepoAuth authorizes the repository cache's fetches of a source URL.
+// FetchHeader returns an HTTP header ("Name: value") for the fetch, or ""
+// to fetch without one.
+type RepoAuth interface {
+	FetchHeader(ctx context.Context, source string) (string, error)
+}
+
+// gitSourceAuth is gitSource with an HTTP header sent to source only.
+// The header travels in the git process's environment (GIT_CONFIG_*), so
+// it is never written to the cache's config, its remotes or the
+// worktrees, and no other URL (a redirect, a submodule) gets it.
+func gitSourceAuth(ctx context.Context, dir, source, header string, args ...string) (string, error) {
+	if header == "" {
+		return gitSource(ctx, dir, args...)
+	}
+	opts := make([]string, 0, len(hardening))
+	for i := 0; i < len(hardening); i += 2 {
+		if hardening[i+1] == "protocol.file.allow=never" {
+			continue // an authorized source is an https URL
+		}
+		opts = append(opts, hardening[i], hardening[i+1])
+	}
+	opts = append(opts, "-c", "protocol.file.allow=never", "-c", "http.followRedirects=false")
+	env := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http." + source + ".extraHeader", "GIT_CONFIG_VALUE_0=" + header}
+	out, err := runGitEnv(ctx, dir, opts, args, false, env)
+	return strings.TrimSpace(out), err
+}
+
 func runGit(ctx context.Context, dir string, opts, args []string) (string, error) {
 	out, err := runGitCombined(ctx, dir, opts, args, false)
 	return strings.TrimSpace(out), err
@@ -68,10 +96,14 @@ func runGit(ctx context.Context, dir string, opts, args []string) (string, error
 // runGitCombined runs git; with combined, stdout and stderr are both
 // returned (push reports on stderr).
 func runGitCombined(ctx context.Context, dir string, opts, args []string, combined bool) (string, error) {
+	return runGitEnv(ctx, dir, opts, args, combined, nil)
+}
+
+func runGitEnv(ctx context.Context, dir string, opts, args []string, combined bool, env []string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append(append([]string{}, opts...), args...)...) //nolint:gosec // argv assembled by this package
 	cmd.Dir = dir
 	// Never prompt for credentials from the daemon.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if combined {

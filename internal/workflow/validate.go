@@ -52,6 +52,10 @@ type Options struct {
 	// Bots lists the bots' names, for bot steps (ADR 0052). Nil skips the
 	// check that a step's bot exists.
 	Bots []string
+	// GitHubCeiling is integrations.github.step_permissions, the most a
+	// step's github field may ask for (ADR 0041). Nil skips the check;
+	// the engine applies the ceiling again when it grants the access.
+	GitHubCeiling map[string]string
 }
 
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -288,6 +292,7 @@ func (v *validator) checkStepShape(i int, st *StepSpec) {
 	if st.Recover != nil {
 		v.checkRecover(i, st)
 	}
+	v.checkGitHubShape(i, st)
 	switch st.Kind() {
 	case "":
 		if st.Agent != nil && st.Image != "" {
@@ -631,6 +636,7 @@ func (v *validator) checkExpressions() {
 			v.checkRepoField(base+"/repository/ref", st.Repository.Ref, i)
 			v.checkRepoField(base+"/repository/revision", st.Repository.Revision, i)
 		}
+		v.checkGitHubRepos(i, st)
 	}
 }
 
@@ -944,6 +950,11 @@ func TriggerFields(s *Spec) (required, optional []string) {
 		if st.Repository != nil {
 			tmpl(st.Repository.Ref)
 			tmpl(st.Repository.Revision)
+		}
+		if st.GitHub != nil {
+			for _, r := range st.GitHub.Repositories {
+				tmpl(r)
+			}
 		}
 		if st.When != "" {
 			if e, err := expr.ParseCondition(st.When); err == nil {

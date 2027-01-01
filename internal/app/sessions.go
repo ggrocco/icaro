@@ -30,7 +30,8 @@ func init() {
 		// and 40) through a.Sessions.SetPreviewHook / SetMemoryAttacher.
 		a.Sessions = session.New(session.Options{
 			Store: a.Store, Config: a.Cfg, Engine: a.Docker, Egress: a.Egress, Homes: a.Homes, Images: a.Images, Log: a.Log,
-			Execer: a.Docker, // assistant turns (ADR 0035)
+			Execer:   a.Docker, // assistant turns (ADR 0035)
+			RepoAuth: repoAuth{a},
 		})
 		a.SessionSvc = sessionsvc.New(sessionsvc.Deps{
 			Sessions: a.Sessions, Egress: a.Egress, Images: a.Images, Homes: a.Homes, Config: a.Cfg,
@@ -176,4 +177,16 @@ func profileRuntimes(cfg *config.Config) map[string]string {
 		}
 	}
 	return out
+}
+
+// repoAuth authorizes the repository cache's GitHub fetches with the
+// App's read token (ADR 0041). The integrations wirer (50) builds the
+// authorizer after the sessions (20), so it is read per fetch.
+type repoAuth struct{ a *App }
+
+func (r repoAuth) FetchHeader(ctx context.Context, source string) (string, error) {
+	if r.a.RepoAuth == nil {
+		return "", nil
+	}
+	return r.a.RepoAuth.FetchHeader(ctx, source)
 }

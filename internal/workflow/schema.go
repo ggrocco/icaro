@@ -45,6 +45,7 @@ var (
 	typeCheck      = reflect.TypeOf(CheckSpec{})
 	typeLimits     = reflect.TypeOf(LimitsSpec{})
 	typeRecover    = reflect.TypeOf(RecoverSpec{})
+	typeGitHub     = reflect.TypeOf(GitHubSpec{})
 )
 
 // triggerVariants splits TriggerSpec into the builtin and integration forms.
@@ -63,6 +64,7 @@ var objectDefs = []defSpec{
 	{name: "check", typ: typeCheck, required: []string{"integration", "name", "target"}, description: checkDescription},
 	{name: "limits", typ: typeLimits, description: limitsDescription},
 	{name: "recover", typ: typeRecover, description: recoverDescription},
+	{name: "github", typ: typeGitHub, required: []string{"repositories"}, description: githubDescription},
 	{name: "step", typ: typeStep, required: []string{"id"}, description: stepDescription, oneOfRequired: []string{"image", "uses", "approval", "wait", "agent", "call", "await", "bot"}},
 }
 
@@ -91,6 +93,8 @@ func refName(t reflect.Type) string {
 		return "limits"
 	case typeRecover:
 		return "recover"
+	case typeGitHub:
+		return "github"
 	}
 	return ""
 }

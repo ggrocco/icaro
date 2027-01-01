@@ -158,3 +158,25 @@ func Env(base string, providers map[string]string, token string) []string {
 	}
 	return env
 }
+
+// GitHubEnv is what an image step with GitHub access gets (ADR 0041):
+// the placeholder as GITHUB_TOKEN and GH_TOKEN, GITHUB_API_URL on the
+// relay, and git configuration that sends web (https://github.com or a
+// GHES host) through the relay with the placeholder in an extraHeader,
+// since git sends no credential before a challenge (spike S13). base is
+// the proxy's relay, e.g. http://icaro-egress:3129.
+func GitHubEnv(base, web, token string) []string {
+	base = strings.TrimSuffix(base, "/")
+	web = strings.TrimSuffix(web, "/") + "/"
+	git := base + GitHubGitPath + "/"
+	return []string{
+		"GITHUB_TOKEN=" + token,
+		"GH_TOKEN=" + token,
+		"GITHUB_API_URL=" + base + GitHubAPIPath,
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=url." + git + ".insteadOf",
+		"GIT_CONFIG_VALUE_0=" + web,
+		"GIT_CONFIG_KEY_1=http." + git + ".extraHeader",
+		"GIT_CONFIG_VALUE_1=Authorization: Bearer " + token,
+	}
+}

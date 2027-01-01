@@ -25,6 +25,11 @@ type Entry struct {
 	ResponseBytes int64     `json:"response_bytes"`
 	DurationMS    int64     `json:"duration_ms"`
 	Error         string    `json:"error,omitempty"`
+	// Run, Step and Attempt name the workflow step of a GitHub relay
+	// request (ADR 0041), whose Session is the run.
+	Run     string `json:"run,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Attempt int    `json:"attempt,omitempty"`
 }
 
 // Audit records requests made through the injector.

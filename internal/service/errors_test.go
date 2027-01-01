@@ -445,3 +445,11 @@ func (brokenSecrets) Names(context.Context) ([]string, error) { return nil, erro
 func (brokenSecrets) Hosts(context.Context, string) ([]string, error) {
 	return nil, errors.New("locked")
 }
+
+func TestValidateOptionsGitHubCeiling(t *testing.T) {
+	ceiling := map[string]string{"contents": "write"}
+	svc := New(Options{GitHubCeiling: ceiling, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if opts := svc.validateOptions(context.Background()); opts.GitHubCeiling["contents"] != "write" {
+		t.Fatal("the ceiling reaches validation")
+	}
+}

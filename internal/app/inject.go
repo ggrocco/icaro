@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"icaro/internal/config"
 	"icaro/internal/container"
 	"icaro/internal/doctor"
 	"icaro/internal/inject"
+	"icaro/internal/integration"
 	"icaro/internal/secrets"
 	"icaro/internal/store"
 )
@@ -22,14 +24,30 @@ func init() {
 	// After sessions (20): the injector authorises tokens against the
 	// session spine and configures the egress proxies it built.
 	RegisterWirer(25, "inject", func(_ context.Context, a *App) error {
-		profiles := RelayProfiles(a.Cfg)
+		relays := RelayProfiles(a.Cfg)
+		profiles := map[string]map[string]string{}
+		for k, v := range relays {
+			profiles[k] = v
+		}
+		wf := a.Cfg.Workflows.Profile
+		if a.Secrets != nil && a.Store != nil {
+			// The workflows profile's socket serves image steps' GitHub
+			// access (ADR 0041); its proxy gets the relay once the GitHub
+			// App is configured, checked whenever the proxy is set up.
+			if _, ok := profiles[wf]; !ok {
+				profiles[wf] = map[string]string{}
+			}
+		}
 		if len(profiles) == 0 {
 			return nil // ADR 0005 behaviour for every profile
 		}
 		uid, gid := a.Sessions.ContainerIDs()
 		run := a.Layout.RunDir()
 		a.Egress.InjectDir = func(profile string) string {
-			if _, ok := profiles[profile]; ok {
+			if _, ok := relays[profile]; ok {
+				return container.InjectSocketDir(run, profile)
+			}
+			if _, ok := profiles[profile]; ok && profile == wf && githubAppConfigured(a) {
 				return container.InjectSocketDir(run, profile)
 			}
 			return ""
@@ -43,6 +61,7 @@ func init() {
 			Audit:      &inject.FileAudit{Dir: filepath.Join(a.Layout.Logs(), "inject"), Log: a.Log},
 			Log:        a.Log,
 			MCP:        relayMCP{a},
+			GitHub:     relayGitHub{a},
 			UID:        uid, GID: gid,
 		})
 		return nil
@@ -98,6 +117,43 @@ func (r relayMCP) SessionMCP(ctx context.Context, sessionID string) (http.Handle
 		return nil, inject.ErrNoMCP
 	}
 	return r.a.Memory.SessionHandler(id)
+}
+
+// githubAppConfigured reports whether the github integration has an App
+// id, so GitHub step access can work.
+func githubAppConfigured(a *App) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := a.Store.GetSecret(ctx, "github."+integration.CredAppID)
+	return err == nil
+}
+
+// relayGitHub serves image steps' GitHub access on the relay (ADR 0041).
+// The integrations wirer (50) builds the grants after this, so they are
+// read per request.
+type relayGitHub struct{ a *App }
+
+var errNoGitHubSteps = fmt.Errorf("%w: GitHub step access is not enabled (no GitHub App provider)", inject.ErrRefused)
+
+func (r relayGitHub) AuthorizeGitHub(ctx context.Context, profile, token string) (inject.GitHubGrant, error) {
+	if r.a.GitHubSteps == nil {
+		return inject.GitHubGrant{}, errNoGitHubSteps
+	}
+	return r.a.GitHubSteps.AuthorizeGitHub(ctx, profile, token)
+}
+
+func (r relayGitHub) GitHubToken(ctx context.Context, g inject.GitHubGrant, repo string) (string, error) {
+	if r.a.GitHubSteps == nil {
+		return "", errNoGitHubSteps
+	}
+	return r.a.GitHubSteps.GitHubToken(ctx, g, repo)
+}
+
+func (r relayGitHub) GitHubUpstream(ctx context.Context) (inject.GitHubUpstream, error) {
+	if r.a.GitHubSteps == nil {
+		return inject.GitHubUpstream{}, errNoGitHubSteps
+	}
+	return r.a.GitHubSteps.GitHubUpstream(ctx)
 }
 
 // InjectSocketPath is the host path of a profile's injection socket.

@@ -29,6 +29,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,6 +66,9 @@ type Proxy struct {
 	// the one service the proxy dials for it instead (SetRoute). A routed
 	// address needs no allowlist entry, and its service may be private.
 	Routes map[string]string
+	// Relay is the injection relay (ServeWithInjection sets it); nil
+	// without one. Plain-HTTP requests for GHLocalAPIHost go to it.
+	Relay http.Handler
 
 	transport *http.Transport
 }
@@ -244,6 +248,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if port == "" {
 		port = HTTPPort
 	}
+	if strings.EqualFold(host, GHLocalAPIHost) {
+		p.ghLocal(w, r, port)
+		return
+	}
 	rule, ok := p.permit(w, host, port, HTTPPort)
 	if !ok {
 		return
@@ -265,6 +273,25 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// ghLocal hands a gh request for its development host to the relay as
+// /github/api/<path>, which checks the step's token and narrows it like
+// any other (ADR 0041). Without a relay the host does not exist.
+func (p *Proxy) ghLocal(w http.ResponseWriter, r *http.Request, port string) {
+	if p.Relay == nil || port != HTTPPort {
+		http.Error(w, "icaro egress proxy: "+GHLocalAPIHost+" is served only to steps with GitHub access", http.StatusForbidden)
+		return
+	}
+	out := r.Clone(r.Context())
+	out.URL = &url.URL{Path: "/github/api" + r.URL.Path, RawQuery: r.URL.RawQuery}
+	if r.URL.RawPath != "" {
+		out.URL.RawPath = "/github/api" + r.URL.RawPath
+	}
+	out.RequestURI = out.URL.RequestURI()
+	out.Host = "icaro-inject"
+	removeHopHeaders(out.Header)
+	p.Relay.ServeHTTP(w, out)
 }
 
 func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {

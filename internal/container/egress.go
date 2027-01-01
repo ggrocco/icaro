@@ -83,6 +83,21 @@ type DockerEgress struct {
 	Log        *slog.Logger
 }
 
+// ensureSlot serializes Ensure in this process. Runs and sessions of one
+// profile often start together, and each calls Ensure: concurrent calls
+// would each find no proxy and create it under the same name, or remove
+// one another's proxy while it is still starting. Held one at a time,
+// every later call finds the running proxy and reuses it. It is a
+// one-slot channel, so a wait honours its context.
+var ensureSlot = make(chan struct{}, 1)
+
+// hold takes ensureSlot and returns its release (tests use it to hold a
+// caller in the wait).
+func (e *DockerEgress) hold() func() {
+	ensureSlot <- struct{}{}
+	return func() { <-ensureSlot }
+}
+
 // network is the internal network name for a profile.
 func (e *DockerEgress) network(profile string) string {
 	if e.Namespace == "" {
@@ -102,6 +117,12 @@ func (e *DockerEgress) key(profile string) string {
 // Ensure provisions the network and, for a non-empty allowlist or a
 // profile that injects credentials, the proxy.
 func (e *DockerEgress) Ensure(ctx context.Context, profile string, allow []string) (Attachment, error) {
+	select {
+	case ensureSlot <- struct{}{}:
+	case <-ctx.Done():
+		return Attachment{}, ctx.Err()
+	}
+	defer func() { <-ensureSlot }()
 	netName := e.network(profile)
 	labels := map[string]string{LabelEgress: e.key(profile)}
 	if err := e.Engine.CreateNetwork(ctx, netName, true, labels); err != nil {
