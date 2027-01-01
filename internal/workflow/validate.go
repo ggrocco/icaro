@@ -955,6 +955,9 @@ func TriggerFields(s *Spec) (required, optional []string) {
 			for _, r := range st.GitHub.Repositories {
 				tmpl(r)
 			}
+			for _, b := range st.GitHub.Push {
+				tmpl(b)
+			}
 		}
 		if st.When != "" {
 			if e, err := expr.ParseCondition(st.When); err == nil {

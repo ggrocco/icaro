@@ -98,7 +98,7 @@ Each container runs under the hardening baseline: non-root, no capabilities, `no
 
 ### GitHub access
 
-An image step can reach GitHub as the [GitHub App](integrations.md#github-app) without holding a token ([ADR 0041](../blueprint/docs/adr/0041-github-app-mode.md)):
+An image or agent step can reach GitHub as the [GitHub App](integrations.md#github-app) without holding a token ([ADR 0041](../blueprint/docs/adr/0041-github-app-mode.md)):
 
 ```yaml workflow
 version: 1
@@ -112,14 +112,16 @@ steps:
     github:
       repositories: [acme/app]
       permissions: { contents: write }
+      push: ["icaro/bump-${{ run.id }}"]
     command: |
       echo "$(date +%F)" > VERSION
       git -c user.name=icaro -c user.email=icaro@example.com commit -qam "Bump VERSION"
-      git push https://github.com/acme/app.git HEAD:main
+      git push https://github.com/acme/app.git "HEAD:refs/heads/icaro/bump-$ICARO_RUN_ID"
 ```
 
 - `repositories` lists one to ten `owner/name` repositories. They may use `${{ }}`, such as `${{ trigger.repository }}`, but not `secrets`. Each value must still read `owner/name` once rendered, or the step fails before its container starts.
 - `permissions` maps GitHub's repository permission names to `read` or `write`. It defaults to `contents: read`, and `metadata: read` is always added. A permission above the operator's ceiling, `integrations.github.step_permissions` (default `contents: read, metadata: read`), fails validation with the setting named. See [GitHub step access](integrations.md#github-step-access).
+- `push` lists the branches the step may push to, and is required with `contents: write` ([ADR 0063 §7](../blueprint/docs/adr/0063-software-factory.md#7-pushing-from-an-agent-step)). Each entry is a branch name, or a prefix that ends in one `*` (`icaro/*` matches `icaro/x`, not `icaro/`), and may use `${{ }}` except `secrets`. A bare `*` is refused, and validation warns when an entry matches `main`, `master` or the step's `repository.revision`. The relay reads every push before it reaches GitHub. It refuses the whole push if any ref in it is outside the list, deletes a branch or touches a tag. git then shows `! [remote rejected] <ref> (<reason>)` for each ref.
 
 The step gets the following, and no real token:
 
@@ -135,7 +137,9 @@ The relay accepts only REST paths under `/repos/{owner}/{repo}/…` and git's sm
 HTTP_PROXY=http://icaro-egress:3128 NO_PROXY= GH_HOST=github.localhost GH_ENTERPRISE_TOKEN="$GH_TOKEN" gh api repos/acme/app/issues
 ```
 
-The token behind the placeholder is minted for each repository with exactly the step's permissions, and is revoked when the attempt ends. After a daemon crash, it is revoked when the daemon starts again. Each request is written to the injection audit log with its run, step and attempt.
+The token behind the placeholder is minted for each repository with exactly the step's permissions, and is revoked when the attempt ends. With `contents: write`, only git gets it. REST calls get a second token minted with `contents: read`, so the contents, refs and merge endpoints cannot write around the push list. After a daemon crash, it is revoked when the daemon starts again. Each request is written to the injection audit log with its run, step and attempt.
+
+An agent step reaches GitHub through its agent profile's egress proxy, whose relay is on once the GitHub App is configured; its git and REST clients work the same way. The [software factory](factory.md) uses this: `factory-implement` lets its agent push to `icaro/issue-<n>` only.
 
 **Pull requests from forks.** A step that checks out a pull request's head (`revision: ${{ trigger.head_sha }}`) runs code anyone with a fork could have written. Validation warns when such a step also asks for a write permission. Give it read access only, or check out the base branch.
 

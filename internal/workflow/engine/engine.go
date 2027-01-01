@@ -120,7 +120,11 @@ type Deps struct {
 // variables its container gets (base is the egress proxy's relay), and
 // revokes it when the attempt ends.
 type GitHubAccess interface {
-	GrantGitHub(ctx context.Context, runID, stepID string, attempt int, repositories []string, permissions map[string]string, installation int64, base string) ([]string, error)
+	// GrantGitHub issues the grant the request describes (its run, step,
+	// attempt, profile, repositories, push list, permissions and
+	// installation) and returns the container's variables; base is the
+	// relay of the egress proxy the container uses.
+	GrantGitHub(ctx context.Context, req *store.StepGitHubGrant, base string) ([]string, error)
 	RevokeGitHub(ctx context.Context, runID, stepID string, attempt int)
 }
 

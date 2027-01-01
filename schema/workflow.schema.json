@@ -230,6 +230,18 @@
           },
           "type": "object"
         },
+        "push": {
+          "description": "Branches the step may push to, required with contents: write and refused without it. Each is a branch name or a prefix ending in one *, such as icaro/issue-${{ trigger.issue_number }} or icaro/*, rendered when the step starts. The relay refuses a push that updates any other ref, deletes a branch or touches a tag.",
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
         "repositories": {
           "description": "Repositories the step may reach, as owner/name, each a value or a template over steps, trigger, env, run and workflow (not secrets). Requests for any other repository, and API paths outside /repos/{owner}/{repo}, are refused.",
           "items": {
@@ -413,7 +425,7 @@
         },
         "github": {
           "$ref": "#/$defs/github",
-          "description": "GitHub access through the relay (image steps only)."
+          "description": "GitHub access through the relay, for image and agent steps. The token never enters the container."
         },
         "id": {
           "pattern": "^[a-z][a-z0-9-]{1,62}$",

@@ -16,6 +16,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 
+	icontainer "icaro/internal/container"
 	"icaro/internal/container/docker"
 	"icaro/internal/container/sandbox"
 	"icaro/internal/expr"
@@ -179,7 +180,7 @@ func (rx *runExec) imageAttempt(ctx context.Context, st *workflow.StepSpec, row 
 		}
 	}
 	if st.GitHub != nil && !reattach {
-		genv, err := rx.githubEnv(ctx, st, env, attempt)
+		genv, err := rx.githubEnv(ctx, st, env, attempt, "", icontainer.Attachment{})
 		if err != nil {
 			row.Attempt = attempt
 			cleanup()

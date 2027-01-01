@@ -107,6 +107,7 @@ triggers:
       match: "headers['x-github-event'] == 'issue_comment' && body.action == 'created'"
       payload:
         repo: "${{ body.repository.full_name }}"
+        default_branch: "${{ coalesce(body.repository.default_branch, 'main') }}"
         issue_number: "${{ body.issue.number }}"
         is_pull_request: "${{ has(body.issue.pull_request) }}"
         comment: "${{ body.comment.body }}"
@@ -122,6 +123,7 @@ triggers:
       payload: &issue
         action: "${{ body.action }}"
         repo: "${{ body.repository.full_name }}"
+        default_branch: "${{ coalesce(body.repository.default_branch, 'main') }}"
         issue_number: "${{ body.issue.number }}"
         title: "${{ body.issue.title }}"
         body: "${{ coalesce(body.issue.body) }}"
@@ -151,6 +153,7 @@ triggers:
       match: "headers['x-github-event'] == 'pull_request_review' && body.action == 'submitted'"
       payload:
         repo: "${{ body.repository.full_name }}"
+        default_branch: "${{ coalesce(body.repository.default_branch, 'main') }}"
         pr_number: "${{ body.pull_request.number }}"
         review_id: "${{ body.review.id }}"
         review_state: "${{ lower(body.review.state) }}"

@@ -1,0 +1,84 @@
+# The software factory's review stage (docs/factory.md, ADR 0063).
+#
+# A person with write access requests changes on a pull request the
+# factory opened: one whose head branch is icaro/issue-<n> in the same
+# repository. The run gives an agent the review and its line comments over
+# a checkout of that branch, lets it push to that branch only, and
+# comments on the pull request with what it changed. A review on a pull
+# request from a fork starts nothing: its branch is not the factory's.
+#
+# The review's text reaches the agent as untrusted input, and the relay
+# enforces the push list whatever the agent does.
+version: 1
+name: factory-review
+concurrency: forbid
+concurrency_key: ${{ trigger.repo }}#${{ trigger.pr_number }}
+limits:
+  runs_per_key: 5
+triggers:
+  - integration: github
+    event: pull_request_review.submitted
+    filter: >-
+      trigger.review_state == 'changes_requested' && trigger.sender_type != 'Bot' &&
+      (trigger.author_association == 'OWNER' || trigger.author_association == 'MEMBER' || trigger.author_association == 'COLLABORATOR') &&
+      trigger.head_repo == trigger.repo && trigger.base_repo == trigger.repo &&
+      split(trigger.head_ref, 'icaro/issue-')[0] == '' && trigger.head_ref != 'icaro/issue-'
+steps:
+  - id: comments
+    uses: github.list-pull-request-review-comments
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.pr_number }}" }
+  - id: fix
+    needs: [comments]
+    repository: { ref: "https://github.com/${{ trigger.repo }}.git", revision: "${{ trigger.head_ref }}" }
+    env:
+      REPO: ${{ trigger.repo }}
+      BRANCH: ${{ trigger.head_ref }}
+    github:
+      repositories: ["${{ trigger.repo }}"]
+      permissions: { contents: write }
+      push: ["${{ trigger.head_ref }}"]
+    agent:
+      prompt: |
+        You are addressing a code review of a pull request whose branch is
+        checked out in /workspace. The review and its comments on lines of
+        code are below. Make the changes they ask for, keep the tests
+        passing, and push a new commit to the same branch:
+
+            git add -A
+            git commit -m "<a one-line summary>"
+            git push "https://github.com/$REPO.git" "HEAD:refs/heads/$BRANCH"
+
+        You may push to that branch only; any other push is refused. Answer
+        with a short summary of what you changed, for a comment on the
+        pull request.
+      params:
+        max_turns: 60
+      untrusted:
+        review: "${{ trigger.review_body }}"
+        comments: "${{ steps.comments.outputs.bodies }}"
+        paths: "${{ steps.comments.outputs.paths }}"
+    recover:
+      prompt: |
+        Addressing the review failed. Retry a transient failure, such as a
+        timeout, or one you can fix in the workspace; otherwise fail.
+      max: 1
+    timeout: 1h
+  - id: reply
+    needs: [fix]
+    uses: github.create-issue-comment
+    input:
+      repo: ${{ trigger.repo }}
+      number: ${{ trigger.pr_number }}
+      body: |
+        ${{ steps.fix.outputs.result }}
+
+        ---
+        Pushed by Ícaro run `${{ run.id }}` for the review by @${{ trigger.reviewer }}.
+finally:
+  - id: report
+    when: run.status != 'succeeded'
+    uses: github.create-issue-comment
+    input:
+      repo: ${{ trigger.repo }}
+      number: ${{ trigger.pr_number }}
+      body: "Ícaro run `${{ run.id }}` ${{ run.status }} while addressing the review; see `icaro runs get ${{ run.id }}`. Request changes again to retry."

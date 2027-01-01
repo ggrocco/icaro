@@ -313,16 +313,16 @@ func TestEveryBuiltinNormalizesItsFixture(t *testing.T) {
 		{"github", "github_check_suite_rerequested.json", "check_suite.rerequested", func(s string, b []byte) map[string]string { return ghHeaders("check_suite", "cs2", s, b) },
 			map[string]any{"app_id": float64(2345), "head_sha": "ce587453ced02b1526dfb4cb910479d431683101", "head_branch": "changes", "sender": "octocat", "installation_id": float64(1234567)}},
 		{"github", "github_issue_comment.json", "issue_comment.created", func(s string, b []byte) map[string]string { return ghHeaders("issue_comment", "c1", s, b) },
-			map[string]any{"issue_number": float64(7), "is_pull_request": true, "comment": "/icaro review", "author_association": nil, "sender": "hubot", "sender_type": nil}},
+			map[string]any{"issue_number": float64(7), "is_pull_request": true, "comment": "/icaro review", "author_association": nil, "sender": "hubot", "sender_type": nil, "default_branch": "main"}},
 		{"github", "github_issues_labeled.json", "issues.labeled", func(s string, b []byte) map[string]string { return ghHeaders("issues", "i1", s, b) },
 			map[string]any{"issue_number": float64(7), "label": "icaro:triage", "author_association": "NONE", "sender": "maintainer", "sender_type": "User",
-				"body": "Please add a dark theme.", "installation_id": float64(1234567)}},
+				"body": "Please add a dark theme.", "installation_id": float64(1234567), "default_branch": "trunk"}},
 		{"github", "github_issues_opened.json", "issues.opened", func(s string, b []byte) map[string]string { return ghHeaders("issues", "i2", s, b) },
-			map[string]any{"issue_number": float64(8), "label": nil, "body": nil, "installation_id": float64(0), "author": "bo"}},
+			map[string]any{"issue_number": float64(8), "label": nil, "body": nil, "installation_id": float64(0), "author": "bo", "default_branch": "main"}},
 		{"github", "github_pull_request_review.json", "pull_request_review.submitted", func(s string, b []byte) map[string]string {
 			return ghHeaders("pull_request_review", "r1", s, b)
 		}, map[string]any{"pr_number": float64(12), "review_state": "changes_requested", "head_ref": "icaro/issue-7", "head_repo": "acme/app",
-			"base_repo": "acme/app", "author_association": "MEMBER", "review_body": "Please add a test."}},
+			"base_repo": "acme/app", "author_association": "MEMBER", "review_body": "Please add a test.", "default_branch": "main"}},
 		{"gitlab", "gitlab_merge_request.json", "merge_request.opened", func(s string, b []byte) map[string]string {
 			return map[string]string{"X-Gitlab-Token": s, "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Event-UUID": "g1"}
 		}, map[string]any{"mr_iid": float64(12), "project_id": float64(15), "sha": "da1560886d4f094c3e6c9ef40349f7d38b5d27d7"}},

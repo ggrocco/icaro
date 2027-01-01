@@ -28,7 +28,9 @@ type fakeSteps struct {
 	authErr  error
 	tokenErr error
 	upErr    error
-	minted   chan string
+	push     []string
+	// scopes records each token asked for: "git" or "api".
+	scopes chan string
 }
 
 func (f *fakeSteps) AuthorizeGitHub(_ context.Context, profile, token string) (GitHubGrant, error) {
@@ -38,15 +40,19 @@ func (f *fakeSteps) AuthorizeGitHub(_ context.Context, profile, token string) (G
 	if token != ghPlaceholder || profile != "workflow" {
 		return GitHubGrant{}, fmt.Errorf("%w: unknown", ErrRefused)
 	}
-	return GitHubGrant{ID: "G1", RunID: "RUN1", StepID: "push", Attempt: 2, Repositories: []string{"Acme/App"}}, nil
+	return GitHubGrant{ID: "G1", RunID: "RUN1", StepID: "push", Attempt: 2, Repositories: []string{"Acme/App"}, Push: f.push}, nil
 }
 
-func (f *fakeSteps) GitHubToken(_ context.Context, g GitHubGrant, repo string) (string, error) {
+func (f *fakeSteps) GitHubToken(_ context.Context, g GitHubGrant, repo string, git bool) (string, error) {
 	if f.tokenErr != nil {
 		return "", f.tokenErr
 	}
-	if f.minted != nil {
-		f.minted <- repo
+	if f.scopes != nil {
+		scope := "api"
+		if git {
+			scope = "git"
+		}
+		f.scopes <- scope
 	}
 	return ghToken, nil
 }
@@ -78,7 +84,8 @@ func newGHRig(t *testing.T) *ghRig {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	t.Cleanup(upstream.Close)
-	steps := &fakeSteps{up: GitHubUpstream{API: upstream.URL + "/api/v3", Git: upstream.URL, Transport: upstream.Client().Transport}}
+	steps := &fakeSteps{up: GitHubUpstream{API: upstream.URL + "/api/v3", Git: upstream.URL, Transport: upstream.Client().Transport},
+		push: []string{"icaro/*"}, scopes: make(chan string, 64)}
 	audit := memAudit{ch: make(chan Entry, 64)}
 	h := &Handler{Profile: "workflow", GitHub: steps, Audit: audit, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	relay := httptest.NewServer(h)
@@ -158,18 +165,132 @@ func TestGitHubRelayGit(t *testing.T) {
 	if s.path != "/Acme/App.git/info/refs" || s.query != "service=git-upload-pack" || s.header.Get("Authorization") != basic(ghToken) {
 		t.Fatalf("%+v", s)
 	}
-	// A push of unknown length is streamed upstream as it comes.
+	if sc := <-g.steps.scopes; sc != "git" {
+		t.Fatal("git gets the git token:", sc)
+	}
+	// A push of unknown length to an allowed branch is streamed upstream
+	// as it comes, its command list and pack exactly as sent.
+	head := pushHead("refs/heads/icaro/issue-7")
+	pack := bytes.Repeat([]byte("p"), 1<<16)
 	pr, pw := io.Pipe()
 	go func() {
-		_, _ = pw.Write(bytes.Repeat([]byte("p"), 1<<16))
+		_, _ = pw.Write(head)
+		_, _ = pw.Write(pack)
 		_ = pw.Close()
 	}()
 	resp = g.do(t, http.MethodPost, "/github/git/acme/app.git/git-receive-pack", pr, "Bearer "+ghPlaceholder)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Chunked") != "yes" {
 		t.Fatal(resp.StatusCode, resp.Header)
 	}
-	if s := <-g.got; s.path != "/Acme/App.git/git-receive-pack" || len(s.body) != 1<<16 {
+	if s := <-g.got; s.path != "/Acme/App.git/git-receive-pack" || s.body != string(head)+string(pack) {
 		t.Fatal(s.path, len(s.body))
+	}
+	if sc := <-g.steps.scopes; sc != "git" {
+		t.Fatal(sc)
+	}
+	// The API gets the API token.
+	_ = g.do(t, http.MethodGet, "/github/api/repos/acme/app", nil, "Bearer "+ghPlaceholder)
+	<-g.got
+	if sc := <-g.steps.scopes; sc != "api" {
+		t.Fatal("the API gets the API token:", sc)
+	}
+}
+
+// pushHead is a receive-pack command list updating refs, as git sends it.
+func pushHead(refs ...string) []byte {
+	var b bytes.Buffer
+	for i, r := range refs {
+		line := oidA + " " + oidB + " " + r
+		if i == 0 {
+			line += "\x00report-status side-band-64k agent=git/2"
+		}
+		b.Write(pktLine(line + "\n"))
+	}
+	b.WriteString("0000")
+	return b.Bytes()
+}
+
+func TestGitHubRelayPushPolicy(t *testing.T) {
+	g := newGHRig(t)
+	post := func(body []byte, hdr ...string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, g.relay.URL+"/github/git/acme/app/git-receive-pack", bytes.NewReader(body))
+		req.Header.Set("Authorization", basic(ghPlaceholder))
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	del := []byte(string(pktLine(oidA+" "+zero+" refs/heads/icaro/old\x00report-status\n")) + "0000")
+	for _, tc := range []struct {
+		name string
+		body []byte
+		want []string
+	}{
+		{"default branch", pushHead("refs/heads/icaro/x", "refs/heads/main"), []string{"ng refs/heads/main branch main is not in this step's push list", "ng refs/heads/icaro/x push refused"}},
+		{"tag", pushHead("refs/tags/v1"), []string{"ng refs/tags/v1 this step may not push tags"}},
+		{"delete", del, []string{"ng refs/heads/icaro/old this step may not delete branches"}},
+		{"bare prefix", pushHead("refs/heads/icaro/"), []string{"ng refs/heads/icaro/ invalid ref name"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := post(append(tc.body, "PACK"...))
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/x-git-receive-pack-result" {
+				t.Fatal(resp.StatusCode, body)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(body, w) {
+					t.Fatalf("want %q in %q", w, body)
+				}
+			}
+			e := <-g.audit.ch
+			if !strings.HasPrefix(e.Error, "push refused: ") || e.Step != "push" {
+				t.Fatalf("%+v", e)
+			}
+		})
+	}
+	// Refused before the pack is read: nothing reaches GitHub, and no
+	// token is minted.
+	for _, tc := range []struct {
+		name string
+		body []byte
+		hdr  []string
+		want string
+	}{
+		{"no report-status", []byte(string(pktLine(oidA+" "+oidB+" refs/heads/main\n")) + "0000"), nil, "push refused"},
+		{"compressed", pushHead("refs/heads/icaro/x"), []string{"Content-Encoding", "gzip"}, "content encoding"},
+		{"malformed", []byte("zzzz"), nil, "malformed git push"},
+		{"truncated", []byte("00"), nil, "malformed git push"},
+		{"signed", []byte(string(pktLine("push-cert\x00report-status\n")) + "0000"), nil, "signed pushes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := post(tc.body, tc.hdr...)
+			if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, tc.want) {
+				t.Fatal(resp.StatusCode, body)
+			}
+			<-g.audit.ch
+		})
+	}
+	g.steps.push = nil
+	if resp, body := post(pushHead("refs/heads/icaro/x")); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "may not push") {
+		t.Fatal(resp.StatusCode, body)
+	}
+	<-g.audit.ch
+	g.steps.push = []string{"*"}
+	if resp, body := post(pushHead("refs/heads/icaro/x")); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "push list is not valid") {
+		t.Fatal(resp.StatusCode, body)
+	}
+	select {
+	case s := <-g.got:
+		t.Fatalf("a refused push reaches GitHub: %+v", s)
+	case sc := <-g.steps.scopes:
+		t.Fatal("a refused push mints a token:", sc)
+	default:
 	}
 }
 

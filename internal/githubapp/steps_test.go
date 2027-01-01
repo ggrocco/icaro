@@ -63,7 +63,7 @@ func (s *stepStore) InsertStepGitHubToken(ctx context.Context, t *store.StepGitH
 	}
 	if lose {
 		// Another request won: its token is in place.
-		_, _ = s.Store.InsertStepGitHubToken(ctx, &store.StepGitHubToken{GrantID: t.GrantID, Repository: t.Repository, Sealed: t.Sealed, ExpiresAt: t.ExpiresAt})
+		_, _ = s.Store.InsertStepGitHubToken(ctx, &store.StepGitHubToken{GrantID: t.GrantID, Repository: t.Repository, Scope: t.Scope, Sealed: t.Sealed, ExpiresAt: t.ExpiresAt})
 		return false, nil
 	}
 	return s.Store.InsertStepGitHubToken(ctx, t)
@@ -131,7 +131,7 @@ func envMap(env []string) map[string]string {
 func (r *stepsRig) grant(t *testing.T, attempt int) (string, inject.GitHubGrant) {
 	t.Helper()
 	ctx := context.Background()
-	env, err := r.steps.GrantGitHub(ctx, "RUN1", "push", attempt, []string{"acme/app"}, map[string]string{"contents": "write", "metadata": "read"}, 0, "http://icaro-egress:3129")
+	env, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN1", StepID: "push", Attempt: attempt, Repositories: []string{"acme/app"}, Push: []string{"icaro/issue-7"}, Permissions: map[string]string{"contents": "write", "metadata": "read"}, Installation: 0}, "http://icaro-egress:3129")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func (r *stepsRig) grant(t *testing.T, attempt int) (string, inject.GitHubGrant)
 func TestStepsGrantEnv(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
-	env, err := r.steps.GrantGitHub(ctx, "RUN1", "push", 1, []string{"acme/app"}, map[string]string{"contents": "read"}, 9, "http://icaro-egress:3129/")
+	env, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN1", StepID: "push", Attempt: 1, Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read"}, Installation: 9}, "http://icaro-egress:3129/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,11 +163,11 @@ func TestStepsGrantEnv(t *testing.T) {
 	if len(grants) != 1 || grants[0].Installation != 9 || grants[0].TokenHash == tok || grants[0].TokenHash != crypto.HashToken(tok) {
 		t.Fatalf("%+v", grants)
 	}
-	if _, err := r.steps.GrantGitHub(ctx, "RUN1", "push", 1, nil, nil, 0, ""); err == nil || !strings.Contains(err.Error(), "no relay") {
+	if _, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN1", StepID: "push", Attempt: 1, Installation: 0}, ""); err == nil || !strings.Contains(err.Error(), "no relay") {
 		t.Fatal(err)
 	}
 	r.steps.Targets = targets{err: errors.New("integration \"github\" not found")}
-	if _, err := r.steps.GrantGitHub(ctx, "RUN1", "push", 1, nil, nil, 0, "http://x"); err == nil {
+	if _, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN1", StepID: "push", Attempt: 1, Installation: 0}, "http://x"); err == nil {
 		t.Fatal("no github integration")
 	}
 }
@@ -176,7 +176,7 @@ func TestStepsAuthorize(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
 	tok, g := r.grant(t, 2)
-	if g.RunID != "RUN1" || g.StepID != "push" || g.Attempt != 2 || g.Repositories[0] != "acme/app" {
+	if g.RunID != "RUN1" || g.StepID != "push" || g.Attempt != 2 || g.Repositories[0] != "acme/app" || len(g.Push) != 1 || g.Push[0] != "icaro/issue-7" {
 		t.Fatalf("%+v", g)
 	}
 	id := strings.SplitN(strings.TrimPrefix(tok, inject.TokenPrefix+"gh-"), ".", 2)[0]
@@ -220,14 +220,14 @@ func TestStepsTokenMintsSealsAndReuses(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
 	_, g := r.grant(t, 1)
-	tok, err := r.steps.GitHubToken(ctx, g, "acme/app")
+	tok, err := r.steps.GitHubToken(ctx, g, "acme/app", true)
 	if err != nil || !strings.HasPrefix(tok, "ghs_token") {
 		t.Fatal(tok, err)
 	}
 	if body := r.fake.mintBody.Load().(string); !strings.Contains(body, `"repositories":["app"]`) || !strings.Contains(body, `"contents":"write"`) {
 		t.Fatal("minted for exactly the grant:", body)
 	}
-	again, err := r.steps.GitHubToken(ctx, g, "acme/app")
+	again, err := r.steps.GitHubToken(ctx, g, "acme/app", true)
 	if err != nil || again != tok || r.fake.mints.Load() != 1 {
 		t.Fatal("reused while fresh:", again, err, r.fake.mints.Load())
 	}
@@ -237,9 +237,70 @@ func TestStepsTokenMintsSealsAndReuses(t *testing.T) {
 	}
 	// Five minutes before expiry it is replaced, and the old one revoked.
 	r.clock.set(r.fake.expires.Add(-4 * time.Minute))
-	fresh, err := r.steps.GitHubToken(ctx, g, "acme/app")
+	fresh, err := r.steps.GitHubToken(ctx, g, "acme/app", true)
 	if err != nil || fresh == tok || r.fake.mints.Load() != 2 || r.fake.revokes.Load() != 1 {
 		t.Fatal(fresh, err, r.fake.mints.Load(), r.fake.revokes.Load())
+	}
+}
+
+func TestStepsTokenScopes(t *testing.T) {
+	// With contents: write, git and the REST API get different tokens:
+	// the API's is minted with contents: read (ADR 0063 §7).
+	r := newStepsRig(t)
+	ctx := context.Background()
+	_, g := r.grant(t, 1)
+	gitTok, err := r.steps.GitHubToken(ctx, g, "acme/app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := r.fake.mintBody.Load().(string); !strings.Contains(body, `"contents":"write"`) {
+		t.Fatal("git's token writes:", body)
+	}
+	apiTok, err := r.steps.GitHubToken(ctx, g, "acme/app", false)
+	if err != nil || apiTok == gitTok || r.fake.mints.Load() != 2 {
+		t.Fatal(apiTok, err, r.fake.mints.Load())
+	}
+	if body := r.fake.mintBody.Load().(string); !strings.Contains(body, `"contents":"read"`) || !strings.Contains(body, `"metadata":"read"`) || strings.Contains(body, `"write"`) {
+		t.Fatal("the API's token cannot write contents:", body)
+	}
+	if again, _ := r.steps.GitHubToken(ctx, g, "acme/app", false); again != apiTok || r.fake.mints.Load() != 2 {
+		t.Fatal("each scope's token is reused")
+	}
+	if again, _ := r.steps.GitHubToken(ctx, g, "acme/app", true); again != gitTok {
+		t.Fatal("each scope's token is reused")
+	}
+	gr, _ := r.st.GetStepGitHubGrant(ctx, g.ID)
+	if gr.Permissions["contents"] != "write" {
+		t.Fatal("the grant's permissions are not changed:", gr.Permissions)
+	}
+	r.steps.RevokeGitHub(ctx, "RUN1", "push", 1)
+	if r.fake.revokes.Load() != 2 {
+		t.Fatal("both tokens are revoked:", r.fake.revokes.Load())
+	}
+}
+
+func TestStepsReadOnlyGrantOneToken(t *testing.T) {
+	r := newStepsRig(t)
+	ctx := context.Background()
+	env, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN9", StepID: "read", Attempt: 1, Profile: "coder", Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read"}}, "http://e:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.st.setRun("RUN9", "read", store.StepRunning, 1)
+	if _, err := r.steps.AuthorizeGitHub(ctx, "workflow", envMap(env)["GITHUB_TOKEN"]); !errors.Is(err, inject.ErrRefused) {
+		t.Fatal("an agent profile's grant is served by that profile's relay only:", err)
+	}
+	g, err := r.steps.AuthorizeGitHub(ctx, "coder", envMap(env)["GITHUB_TOKEN"])
+	if err != nil || g.Push != nil {
+		t.Fatal(g, err)
+	}
+	a, _ := r.steps.GitHubToken(ctx, g, "acme/app", true)
+	b, _ := r.steps.GitHubToken(ctx, g, "acme/app", false)
+	if a == "" || a != b || r.fake.mints.Load() != 1 {
+		t.Fatal("a read-only grant has one token for git and the API:", a, b, r.fake.mints.Load())
+	}
+	if _, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "R", StepID: "s", Attempt: 1, Profile: "coder"}, ""); err == nil || !strings.Contains(err.Error(), "profile coder's egress proxy") {
+		t.Fatal(err)
 	}
 }
 
@@ -248,7 +309,7 @@ func TestStepsTokenRace(t *testing.T) {
 	ctx := context.Background()
 	_, g := r.grant(t, 1)
 	r.st.lose = 1
-	tok, err := r.steps.GitHubToken(ctx, g, "acme/app")
+	tok, err := r.steps.GitHubToken(ctx, g, "acme/app", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,12 +317,12 @@ func TestStepsTokenRace(t *testing.T) {
 	if r.fake.revokes.Load() != 1 || r.fake.mints.Load() != 1 {
 		t.Fatal(r.fake.revokes.Load(), r.fake.mints.Load())
 	}
-	if again, _ := r.steps.GitHubToken(ctx, g, "acme/app"); again != tok {
+	if again, _ := r.steps.GitHubToken(ctx, g, "acme/app", true); again != tok {
 		t.Fatal("one token settled")
 	}
 	r.fake.installs["acme/lib"] = 42
 	r.st.lose, r.st.phantom = maxMintTries, true
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/lib"); err == nil || !strings.Contains(err.Error(), "could not settle") {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/lib", true); err == nil || !strings.Contains(err.Error(), "could not settle") {
 		t.Fatal(err)
 	}
 }
@@ -270,25 +331,25 @@ func TestStepsTokenErrors(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
 	_, g := r.grant(t, 1)
-	if _, err := r.steps.GitHubToken(ctx, inject.GitHubGrant{ID: "nope"}, "acme/app"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := r.steps.GitHubToken(ctx, inject.GitHubGrant{ID: "nope"}, "acme/app", true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/missing"); err == nil || !strings.Contains(err.Error(), "not installed") {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/missing", true); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatal(err)
 	}
 	r.st.tokenErr = errors.New("db down")
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err == nil {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err == nil {
 		t.Fatal("store error")
 	}
 	r.st.tokenErr = nil
 	saved := r.steps.Targets
 	r.steps.Targets = targets{err: errors.New("gone")}
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err == nil {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err == nil {
 		t.Fatal("no target")
 	}
 	r.steps.Targets = saved
 	r.steps.Key = badKey{}
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err == nil || r.fake.revokes.Load() != 1 {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err == nil || r.fake.revokes.Load() != 1 {
 		t.Fatal("a token that cannot be sealed is revoked:", err, r.fake.revokes.Load())
 	}
 	if _, err := r.steps.open("!!"); err == nil {
@@ -308,7 +369,7 @@ func TestStepsRevoke(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
 	tok, g := r.grant(t, 1)
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err != nil {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err != nil {
 		t.Fatal(err)
 	}
 	r.steps.RevokeGitHub(ctx, "RUN1", "push", 2) // another attempt: nothing
@@ -331,7 +392,7 @@ func TestStepsRevokeErrorsStillForget(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
 	_, g := r.grant(t, 1)
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err != nil {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err != nil {
 		t.Fatal(err)
 	}
 	r.steps.Key = badKey{}
@@ -341,7 +402,7 @@ func TestStepsRevokeErrorsStillForget(t *testing.T) {
 	}
 	_, g = r.grant(t, 2)
 	r.steps.Key, _ = crypto.NewKey()
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err != nil {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err != nil {
 		t.Fatal(err)
 	}
 	saved := r.steps.Targets
@@ -364,21 +425,21 @@ func TestStepsSweep(t *testing.T) {
 	r := newStepsRig(t)
 	ctx := context.Background()
 	_, g := r.grant(t, 1)
-	if _, err := r.steps.GitHubToken(ctx, g, "acme/app"); err != nil {
+	if _, err := r.steps.GitHubToken(ctx, g, "acme/app", true); err != nil {
 		t.Fatal(err)
 	}
 	// A second grant on a step still running survives the sweep.
-	if _, err := r.steps.GrantGitHub(ctx, "RUN2", "build", 1, []string{"acme/app"}, map[string]string{"contents": "read"}, 0, "http://e:1"); err != nil {
+	if _, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN2", StepID: "build", Attempt: 1, Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "read"}, Installation: 0}, "http://e:1"); err != nil {
 		t.Fatal(err)
 	}
 	r.st.setRun("RUN2", "build", store.StepRunning, 1)
 	// A grant issued for an attempt whose container is not up yet is
 	// live; one for an attempt the step has moved past is not.
-	if _, err := r.steps.GrantGitHub(ctx, "RUN3", "next", 2, []string{"acme/app"}, nil, 0, "http://e:1"); err != nil {
+	if _, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN3", StepID: "next", Attempt: 2, Repositories: []string{"acme/app"}, Permissions: nil, Installation: 0}, "http://e:1"); err != nil {
 		t.Fatal(err)
 	}
 	r.st.setRun("RUN3", "next", store.StepRunning, 1)
-	if _, err := r.steps.GrantGitHub(ctx, "RUN4", "old", 1, []string{"acme/app"}, nil, 0, "http://e:1"); err != nil {
+	if _, err := r.steps.GrantGitHub(ctx, &store.StepGitHubGrant{RunID: "RUN4", StepID: "old", Attempt: 1, Repositories: []string{"acme/app"}, Permissions: nil, Installation: 0}, "http://e:1"); err != nil {
 		t.Fatal(err)
 	}
 	r.st.setRun("RUN4", "old", store.StepPending, 2)
@@ -453,7 +514,7 @@ func TestStepsUpstream(t *testing.T) {
 	if s.Name() != "github-steps" || s.integration() != "github" || s.now().IsZero() || s.log() == nil {
 		t.Fatal("defaults")
 	}
-	req := s.request(integration.AppTarget{APIBase: "https://GHE.example/api/v3", Host: "x"}, &store.StepGitHubGrant{}, "a/b")
+	req := s.request(integration.AppTarget{APIBase: "https://GHE.example/api/v3", Host: "x"}, &store.StepGitHubGrant{}, "a/b", "")
 	if u, _ := url.Parse(req.APIBase); req.Host != "ghe.example" || u.Path != "/api/v3" {
 		t.Fatal(req)
 	}

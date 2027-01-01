@@ -17,7 +17,10 @@ type StepGitHubGrant struct {
 	Profile      string
 	TokenHash    string
 	Repositories []string
-	Permissions  map[string]string
+	// Push is the rendered push list of a step with contents: write
+	// (ADR 0063 §7); empty for one that may not push.
+	Push        []string
+	Permissions map[string]string
 	// Installation is the trigger's installation id, 0 to look it up.
 	Installation int64
 	CreatedAt    time.Time
@@ -28,31 +31,48 @@ type StepGitHubGrant struct {
 type StepGitHubToken struct {
 	GrantID    string
 	Repository string
-	Sealed     string
-	ExpiresAt  time.Time
+	// Scope is "" for the token with the grant's permissions, or
+	// TokenScopeAPI for the REST API's, minted without contents: write.
+	Scope     string
+	Sealed    string
+	ExpiresAt time.Time
 }
+
+// TokenScopeAPI scopes a step's REST API token: minted without contents:
+// write, so only git, whose pushes the relay checks, can write (ADR 0063).
+const TokenScopeAPI = "api"
 
 // PutStepGitHubGrant records a grant.
 func (s *Store) PutStepGitHubGrant(ctx context.Context, g *StepGitHubGrant) error {
 	// Neither a string list nor a string map can fail to marshal.
 	repos, _ := json.Marshal(g.Repositories)
 	perms, _ := json.Marshal(g.Permissions)
-	_, err := s.exec(ctx, `INSERT INTO step_github_grants (id, run_id, step_id, attempt, profile, token_hash, repositories, permissions, installation, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		g.ID, g.RunID, g.StepID, g.Attempt, g.Profile, g.TokenHash, string(repos), string(perms), g.Installation, ts(Now()))
+	push := []byte("[]")
+	if len(g.Push) > 0 {
+		push, _ = json.Marshal(g.Push)
+	}
+	_, err := s.exec(ctx, `INSERT INTO step_github_grants (id, run_id, step_id, attempt, profile, token_hash, repositories, push, permissions, installation, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		g.ID, g.RunID, g.StepID, g.Attempt, g.Profile, g.TokenHash, string(repos), string(push), string(perms), g.Installation, ts(Now()))
 	return err
 }
 
-const grantColumns = `id, run_id, step_id, attempt, profile, token_hash, repositories, permissions, installation, created_at`
+const grantColumns = `id, run_id, step_id, attempt, profile, token_hash, repositories, push, permissions, installation, created_at`
 
 func scanGrant(sc interface{ Scan(...any) error }) (*StepGitHubGrant, error) {
 	var g StepGitHubGrant
-	var repos, perms, created string
-	if err := sc.Scan(&g.ID, &g.RunID, &g.StepID, &g.Attempt, &g.Profile, &g.TokenHash, &repos, &perms, &g.Installation, &created); err != nil {
+	var repos, push, perms, created string
+	if err := sc.Scan(&g.ID, &g.RunID, &g.StepID, &g.Attempt, &g.Profile, &g.TokenHash, &repos, &push, &perms, &g.Installation, &created); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(repos), &g.Repositories); err != nil {
 		return nil, err
+	}
+	if err := json.Unmarshal([]byte(push), &g.Push); err != nil {
+		return nil, err
+	}
+	if len(g.Push) == 0 {
+		g.Push = nil
 	}
 	if err := json.Unmarshal([]byte(perms), &g.Permissions); err != nil {
 		return nil, err
@@ -105,18 +125,18 @@ func (s *Store) DeleteStepGitHubGrant(ctx context.Context, id string) error {
 	})
 }
 
-// PutStepGitHubToken records a sealed token for a grant's repository,
-// replacing an earlier one.
+// PutStepGitHubToken records a sealed token for a grant's repository and
+// scope, replacing an earlier one.
 func (s *Store) PutStepGitHubToken(ctx context.Context, t *StepGitHubToken) error {
-	_, err := s.exec(ctx, `INSERT INTO step_github_tokens (grant_id, repository, sealed, expires_at) VALUES (?,?,?,?)
-		ON CONFLICT (grant_id, repository) DO UPDATE SET sealed = excluded.sealed, expires_at = excluded.expires_at`,
-		t.GrantID, t.Repository, t.Sealed, ts(t.ExpiresAt))
+	_, err := s.exec(ctx, `INSERT INTO step_github_tokens (grant_id, repository, scope, sealed, expires_at) VALUES (?,?,?,?,?)
+		ON CONFLICT (grant_id, repository, scope) DO UPDATE SET sealed = excluded.sealed, expires_at = excluded.expires_at`,
+		t.GrantID, t.Repository, t.Scope, t.Sealed, ts(t.ExpiresAt))
 	return err
 }
 
 // StepGitHubTokens returns a grant's sealed tokens.
 func (s *Store) StepGitHubTokens(ctx context.Context, grantID string) ([]*StepGitHubToken, error) {
-	rows, err := s.query(ctx, `SELECT grant_id, repository, sealed, expires_at FROM step_github_tokens WHERE grant_id = ? ORDER BY repository`, grantID)
+	rows, err := s.query(ctx, `SELECT grant_id, repository, scope, sealed, expires_at FROM step_github_tokens WHERE grant_id = ? ORDER BY repository, scope`, grantID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +145,7 @@ func (s *Store) StepGitHubTokens(ctx context.Context, grantID string) ([]*StepGi
 	for rows.Next() {
 		var t StepGitHubToken
 		var exp string
-		if err := rows.Scan(&t.GrantID, &t.Repository, &t.Sealed, &exp); err != nil {
+		if err := rows.Scan(&t.GrantID, &t.Repository, &t.Scope, &t.Sealed, &exp); err != nil {
 			return nil, err
 		}
 		t.ExpiresAt = parseTS(exp)
@@ -135,11 +155,11 @@ func (s *Store) StepGitHubTokens(ctx context.Context, grantID string) ([]*StepGi
 }
 
 // InsertStepGitHubToken records a sealed token for a grant's repository
-// unless one is already there; false means another request won.
+// and scope unless one is already there; false means another request won.
 func (s *Store) InsertStepGitHubToken(ctx context.Context, t *StepGitHubToken) (bool, error) {
-	res, err := s.exec(ctx, `INSERT INTO step_github_tokens (grant_id, repository, sealed, expires_at) VALUES (?,?,?,?)
-		ON CONFLICT (grant_id, repository) DO NOTHING`,
-		t.GrantID, t.Repository, t.Sealed, ts(t.ExpiresAt))
+	res, err := s.exec(ctx, `INSERT INTO step_github_tokens (grant_id, repository, scope, sealed, expires_at) VALUES (?,?,?,?,?)
+		ON CONFLICT (grant_id, repository, scope) DO NOTHING`,
+		t.GrantID, t.Repository, t.Scope, t.Sealed, ts(t.ExpiresAt))
 	if err != nil {
 		return false, err
 	}
@@ -147,10 +167,11 @@ func (s *Store) InsertStepGitHubToken(ctx context.Context, t *StepGitHubToken) (
 	return n == 1, err
 }
 
-// DeleteStepGitHubToken removes a grant's token for repository if it is
-// still the one sealed; false means another request replaced it first.
-func (s *Store) DeleteStepGitHubToken(ctx context.Context, grantID, repository, sealed string) (bool, error) {
-	res, err := s.exec(ctx, `DELETE FROM step_github_tokens WHERE grant_id = ? AND repository = ? AND sealed = ?`, grantID, repository, sealed)
+// DeleteStepGitHubToken removes a grant's token if it is still the one
+// sealed; false means another request replaced it first. The sealed box
+// is unique, so it names the repository and scope too.
+func (s *Store) DeleteStepGitHubToken(ctx context.Context, t *StepGitHubToken) (bool, error) {
+	res, err := s.exec(ctx, `DELETE FROM step_github_tokens WHERE grant_id = ? AND repository = ? AND scope = ? AND sealed = ?`, t.GrantID, t.Repository, t.Scope, t.Sealed)
 	if err != nil {
 		return false, err
 	}

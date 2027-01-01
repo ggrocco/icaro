@@ -15,6 +15,7 @@ steps:
     github:
       repositories: ["acme/app", "${{ trigger.repo }}"]
       permissions: {contents: write, pull_requests: write}
+      push: [icaro/fix]
     command: git push
 `
 
@@ -50,7 +51,7 @@ func TestGitHubStepDefaultCeiling(t *testing.T) {
 		t.Fatal(issues)
 	}
 	// A step naming no permissions gets the default, within the default.
-	ok := strings.Replace(githubYAML, "      permissions: {contents: write, pull_requests: write}\n", "", 1)
+	ok := strings.Replace(githubYAML, "      permissions: {contents: write, pull_requests: write}\n      push: [icaro/fix]\n", "", 1)
 	if _, issues, _ := Parse([]byte(ok), Options{GitHubCeiling: DefaultGitHubStepPermissions()}); len(issues) != 0 {
 		t.Fatal(issues)
 	}
@@ -58,13 +59,19 @@ func TestGitHubStepDefaultCeiling(t *testing.T) {
 
 func TestGitHubStepInvalid(t *testing.T) {
 	cases := []struct{ name, step, path, msg string }{
-		{"on uses", "id: aa\n    uses: github.create-issue-comment\n    github: {repositories: [acme/app]}", "/steps/0/github", "only valid on image steps; this is a uses step"},
+		{"on uses", "id: aa\n    uses: github.create-issue-comment\n    github: {repositories: [acme/app]}", "/steps/0/github", "only valid on image and agent steps; this is a uses step"},
 		{"bad repo", "id: aa\n    image: alpine\n    github: {repositories: [acme]}", "/steps/0/github/repositories/0", "not a GitHub repository"},
 		{"git suffix", "id: aa\n    image: alpine\n    github: {repositories: [acme/app.git]}", "/steps/0/github/repositories/0", "not a GitHub repository"},
 		{"secret", "id: aa\n    image: alpine\n    github: {repositories: [\"${{ secrets.REPO }}\"]}", "/steps/0/github/repositories/0", "cannot read secrets"},
 		{"bad expr", "id: aa\n    image: alpine\n    github: {repositories: [\"${{ trigger. }}\"]}", "/steps/0/github/repositories/0", "invalid expression"},
 		{"unknown perm", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], permissions: {members: read}}", "/steps/0/github/permissions", "not a GitHub repository permission"},
 		{"empty", "id: aa\n    image: alpine\n    github: {repositories: []}", "/steps/0/github/repositories", ""},
+		{"write without push", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], permissions: {contents: write}}", "/steps/0/github/push", "contents: write needs a push list"},
+		{"push without write", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], push: [icaro/x]}", "/steps/0/github/push", "push needs contents: write"},
+		{"star push", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], permissions: {contents: write}, push: [\"*\"]}", "/steps/0/github/push/0", "would allow every branch"},
+		{"mid star", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], permissions: {contents: write}, push: [\"a*b\"]}", "/steps/0/github/push/0", "may only end an entry"},
+		{"push secret", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], permissions: {contents: write}, push: [\"${{ secrets.B }}\"]}", "/steps/0/github/push/0", "github.push cannot read secrets"},
+		{"push bad expr", "id: aa\n    image: alpine\n    github: {repositories: [acme/app], permissions: {contents: write}, push: [\"${{ trigger. }}\"]}", "/steps/0/github/push/0", "invalid expression"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,7 +147,7 @@ steps:
   - id: build
     image: alpine
     repository: {ref: "https://github.com/acme/app", revision: "${{ trigger.head_sha }}"}
-    github: {repositories: [acme/app], permissions: {contents: write}}
+    github: {repositories: [acme/app], permissions: {contents: write}, push: [icaro/a]}
   - id: read-only
     image: alpine
     repository: {ref: "https://github.com/acme/app", revision: "${{ trigger.pull_request.head.sha }}"}
@@ -149,11 +156,11 @@ finally:
   - id: tidy
     image: alpine
     repository: {ref: "https://github.com/acme/app", revision: "${{ trigger.pull_request.head.sha }}"}
-    github: {repositories: [acme/app], permissions: {issues: write, contents: write}}
+    github: {repositories: [acme/app], permissions: {issues: write, contents: write}, push: [icaro/b]}
   - id: base
     image: alpine
     repository: {ref: "https://github.com/acme/app", revision: main}
-    github: {repositories: [acme/app], permissions: {contents: write}}
+    github: {repositories: [acme/app], permissions: {contents: write}, push: [icaro/c]}
 `
 	ceiling := map[string]string{"contents": "write", "issues": "write", "metadata": "read"}
 	spec, issues, err := Parse([]byte(y), Options{GitHubCeiling: ceiling})
@@ -167,5 +174,69 @@ finally:
 	}
 	if readsHeadSHA("${{ trigger. }}") || readsHeadSHA("abc") || readsHeadSHA("${{ trigger.sha }}") {
 		t.Fatal("not a head checkout")
+	}
+}
+
+func TestGitHubOnAgentStep(t *testing.T) {
+	y := `version: 1
+name: implement
+triggers: [{type: manual}]
+steps:
+  - id: code
+    agent: {profile: claude, prompt: "fix it"}
+    repository: {ref: "https://github.com/acme/app"}
+    github:
+      repositories: ["${{ trigger.repo }}"]
+      permissions: {contents: write}
+      push: ["icaro/issue-${{ trigger.issue_number }}"]
+`
+	ceiling := map[string]string{"contents": "write", "metadata": "read"}
+	spec, issues, err := Parse([]byte(y), Options{GitHubCeiling: ceiling})
+	if err != nil || len(issues) > 0 {
+		t.Fatalf("%v %v", err, issues)
+	}
+	if got := spec.Steps[0].GitHub.Push; len(got) != 1 || got[0] != "icaro/issue-${{ trigger.issue_number }}" {
+		t.Fatal(got)
+	}
+	req, _ := TriggerFields(spec)
+	if strings.Join(req, ",") != "issue_number,repo" {
+		t.Fatalf("trigger fields from github.push: %v", req)
+	}
+	if w := Warnings(spec, Options{}); len(w) != 0 {
+		t.Fatal(w)
+	}
+}
+
+func TestPushDefaultBranchWarning(t *testing.T) {
+	y := `version: 1
+name: pusher
+triggers: [{type: manual}]
+steps:
+  - id: aa
+    image: alpine
+    github: {repositories: [acme/app], permissions: {contents: write}, push: [icaro/x, "ma*", "${{ trigger.b }}"]}
+  - id: bb
+    image: alpine
+    repository: {ref: "https://github.com/acme/app", revision: trunk}
+    github: {repositories: [acme/app], permissions: {contents: write}, push: [trunk, master]}
+finally:
+  - id: cc
+    image: alpine
+    github: {repositories: [acme/app], permissions: {contents: write}, push: [main]}
+`
+	spec, issues, err := Parse([]byte(y), Options{})
+	if err != nil || len(issues) > 0 {
+		t.Fatalf("%v %v", err, issues)
+	}
+	w := Warnings(spec, Options{})
+	var paths []string
+	for _, is := range w {
+		paths = append(paths, is.Path)
+	}
+	if strings.Join(paths, " ") != "/steps/0/github/push/1 /steps/1/github/push/0 /steps/1/github/push/1 /finally/0/github/push/0" {
+		t.Fatal(w)
+	}
+	if !strings.Contains(w[0].Message, `"ma*" allows the branch main`) || !strings.Contains(w[1].Message, "branch trunk") || w[0].Hint == "" {
+		t.Fatal(w)
 	}
 }

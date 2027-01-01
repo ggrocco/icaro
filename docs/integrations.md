@@ -116,7 +116,7 @@ Every `github` action lists its auth as `[app, token]`: it uses the App when `gi
 With the App configured, workflow steps can use it too:
 
 - **Private repositories in `repository:`.** The repository cache fetches `https://github.com/OWNER/NAME` (or your GHES host) with a `contents: read` token for that repository, when the App is installed on it. git gets the token in the fetch's environment only, so it is never written to the cache's config or remotes. A repository the App cannot read is fetched without a token, as before.
-- **The `github` step field.** An image step can clone, push and call the REST API for the repositories it names, through the relay on the workflows profile's egress proxy. It never sees a token. See [GitHub access](workflows.md#github-access).
+- **The `github` step field.** An image or agent step can clone, push and call the REST API for the repositories it names, through the relay on its egress proxy (the workflows profile's for an image step, the agent profile's for an agent step). It never sees a token, and it pushes only to the branches in its `push` list. See [GitHub access](workflows.md#github-access).
 
 A step can ask for no more than the operator allows:
 

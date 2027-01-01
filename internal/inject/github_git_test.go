@@ -17,8 +17,9 @@ import (
 
 // TestGitHubRelayRealGit runs the git a step runs, with the variables
 // GitHubEnv gives it, against git http-backend behind the relay: the
-// clone and push work with only the placeholder in the container, the
-// upstream sees only the minted token, and another repository is refused.
+// clone and a push to the step's branch work with only the placeholder
+// in the container, the upstream sees only the minted token, pushes
+// outside the push list are refused, and another repository is refused.
 func TestGitHubRelayRealGit(t *testing.T) {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -53,7 +54,8 @@ func TestGitHubRelayRealGit(t *testing.T) {
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(upstream.Close)
-	steps := &fakeSteps{up: GitHubUpstream{API: upstream.URL + "/api/v3", Git: upstream.URL, Transport: upstream.Client().Transport}}
+	steps := &fakeSteps{up: GitHubUpstream{API: upstream.URL + "/api/v3", Git: upstream.URL, Transport: upstream.Client().Transport},
+		push: []string{"icaro/issue-7"}}
 	h := &Handler{Profile: "workflow", GitHub: steps, Audit: memAudit{ch: make(chan Entry, 256)}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	relay := httptest.NewServer(h)
 	t.Cleanup(relay.Close)
@@ -78,11 +80,39 @@ func TestGitHubRelayRealGit(t *testing.T) {
 			t.Fatal(out, err)
 		}
 	}
-	if out, err := run(work, env, "push", "--quiet", "origin", "HEAD:main"); err != nil {
+	if out, err := run(work, env, "push", "--quiet", "origin", "HEAD:icaro/issue-7"); err != nil {
 		t.Fatal(out, err)
 	}
-	if out, err := run(filepath.Join(root, "srv", "Acme/App.git"), nil, "log", "--oneline", "main"); err != nil || !strings.Contains(out, "x") {
+	if out, err := run(filepath.Join(root, "srv", "Acme/App.git"), nil, "log", "--oneline", "icaro/issue-7"); err != nil || !strings.Contains(out, "x") {
 		t.Fatal("the push landed:", out, err)
+	}
+	// Outside the push list, git shows the relay's refusal per ref, and
+	// nothing lands, not even the allowed ref of a mixed push.
+	if out, err := run(work, env, "-c", "user.name=s", "-c", "user.email=s@x", "commit", "-q", "--allow-empty", "-m", "y"); err != nil {
+		t.Fatal(out, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"push", "origin", "HEAD:main"}, "branch main is not in this step's push list"},
+		{[]string{"push", "origin", "HEAD:icaro/issue-7", "HEAD:main"}, "another ref in it is not allowed"},
+		{[]string{"push", "origin", ":icaro/issue-7"}, "this step may not delete branches"},
+		{[]string{"push", "origin", "HEAD:refs/tags/v1"}, "this step may not push tags"},
+	} {
+		out, err := run(work, env, tc.args...)
+		if err == nil || !strings.Contains(out, "[remote rejected]") || !strings.Contains(out, tc.want) || !strings.Contains(out, "Icaro refused this push") {
+			t.Fatalf("%v: %v\n%s", tc.args, err, out)
+		}
+	}
+	srv := filepath.Join(root, "srv", "Acme/App.git")
+	for _, ref := range []string{"main", "refs/tags/v1"} {
+		if out, _ := run(srv, nil, "rev-parse", "--verify", "-q", ref); out != "" {
+			t.Fatal(ref, "was written:", out)
+		}
+	}
+	if out, _ := run(srv, nil, "log", "--oneline", "icaro/issue-7"); !strings.Contains(out, "x") || strings.Contains(out, " y") {
+		t.Fatal("the branch was deleted or moved:", out)
 	}
 	if out, err := run(work, env, "push", "--quiet", "https://github.example/acme/other.git", "HEAD:main"); err == nil || !strings.Contains(out, "403") {
 		t.Fatal("another repository is refused:", out, err)

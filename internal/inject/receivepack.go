@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"icaro/internal/gitref"
 	"io"
 	"net/http"
 	"sort"
@@ -199,32 +200,9 @@ func cut(s string, n int) string {
 	return s
 }
 
-// ValidatePushPattern checks one entry of a step's push list: a branch
-// name, or a branch name prefix that ends in one "*". A bare "*" would
-// let the step push to every branch, the default one included.
-func ValidatePushPattern(p string) error {
-	if p == "" {
-		return errors.New("a push entry is empty")
-	}
-	if p == "*" {
-		return errors.New(`a push entry of only "*" would allow every branch; name the branches, such as icaro/issue-7 or icaro/*`)
-	}
-	if strings.HasPrefix(p, "refs/") {
-		return fmt.Errorf("push entry %q: name the branch without refs/heads/", p)
-	}
-	name := p
-	if i := strings.IndexByte(p, '*'); i >= 0 {
-		if i != len(p)-1 {
-			return fmt.Errorf(`push entry %q: "*" may only end an entry`, p)
-		}
-		// Check the prefix as part of a branch name it would match.
-		name = p[:i] + "x"
-	}
-	if !validRefName("refs/heads/" + name) {
-		return fmt.Errorf("push entry %q is not a valid branch name", p)
-	}
-	return nil
-}
+// ValidatePushPattern checks one entry of a step's push list (see
+// gitref.ValidatePushPattern).
+func ValidatePushPattern(p string) error { return gitref.ValidatePushPattern(p) }
 
 // PushPolicy holds the branches one step may push to.
 type PushPolicy struct {
@@ -291,35 +269,14 @@ func (p *PushPolicy) allows(branch string) bool {
 		return true
 	}
 	for _, pre := range p.prefixes {
-		if strings.HasPrefix(branch, pre) && len(branch) > len(pre) {
+		if gitref.PushMatches(pre+"*", branch) {
 			return true
 		}
 	}
 	return false
 }
 
-// validRefName applies git check-ref-format's rules to a full ref name.
-// Git and GitHub apply them too; checking here keeps a name the policy
-// matched from meaning something else further on.
-func validRefName(ref string) bool {
-	if ref == "" || ref == "@" || !strings.Contains(ref, "/") ||
-		strings.HasPrefix(ref, "/") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") ||
-		strings.Contains(ref, "//") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") {
-		return false
-	}
-	for i := 0; i < len(ref); i++ {
-		c := ref[i]
-		if c < 0x20 || c == 0x7f || strings.IndexByte(" ~^:?*[\\", c) >= 0 {
-			return false
-		}
-	}
-	for _, part := range strings.Split(ref, "/") {
-		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
-			return false
-		}
-	}
-	return true
-}
+func validRefName(ref string) bool { return gitref.ValidRefName(ref) }
 
 // RefusalReport is the receive-pack reply that refuses a push: every
 // command fails, the refused ones with their reason and the others

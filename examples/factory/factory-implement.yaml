@@ -1,0 +1,119 @@
+# The software factory's implementing stage (docs/factory.md, ADR 0063).
+#
+# A person reads the plan factory-plan posted and adds icaro:ready to
+# approve it. The run sets icaro:in-progress, gives an agent the issue and
+# its comments (the plan among them) over a checkout of the repository, and
+# lets it push to one branch only: icaro/issue-<n>. It then opens a pull
+# request from that branch whose body says "Closes #<n>", and swaps
+# icaro:ready for icaro:review. A person reviews and merges it; merging
+# closes the issue. factory-command calls this workflow for "/icaro retry"
+# while the issue still has icaro:ready.
+#
+# The issue's text and comments reach the agent as untrusted input. The
+# relay enforces the push list whatever the agent does: a push to another
+# branch, a deletion or a tag is refused, and the REST API's token cannot
+# write contents. Protect the default branch with a ruleset as well.
+version: 1
+name: factory-implement
+concurrency: forbid
+concurrency_key: ${{ trigger.repo }}#${{ trigger.issue_number }}
+limits:
+  runs_per_key: 5
+triggers:
+  - integration: github
+    event: issues.labeled
+    filter: trigger.label == 'icaro:ready' && trigger.sender_type != 'Bot'
+  - type: call
+steps:
+  - id: working
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:in-progress] }
+  - id: issue
+    uses: github.get-issue
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
+  - id: comments
+    uses: github.list-issue-comments
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
+  - id: code
+    needs: [working, issue, comments]
+    repository: { ref: "https://github.com/${{ trigger.repo }}.git" }
+    env:
+      REPO: ${{ trigger.repo }}
+      BRANCH: icaro/issue-${{ trigger.issue_number }}
+    github:
+      repositories: ["${{ trigger.repo }}"]
+      permissions: { contents: write }
+      push: ["icaro/issue-${{ trigger.issue_number }}"]
+    agent:
+      prompt: |
+        You are implementing one issue of the repository checked out in
+        /workspace. The issue and its comments are below; a comment headed
+        "## Plan" is the plan a person approved. Follow it, add or update
+        the tests, and run them until they pass.
+
+        Then commit your changes on a new branch named $BRANCH and push it:
+
+            git switch -c "$BRANCH"
+            git add -A
+            git commit -m "<a one-line summary>"
+            git push "https://github.com/$REPO.git" "HEAD:refs/heads/$BRANCH"
+
+        You may push to that branch only; any other push is refused. Answer
+        with a short description of the change for the pull request: what
+        changed, why, and how it was tested.
+      params:
+        max_turns: 80
+      untrusted:
+        issue: "${{ steps.issue.outputs.title }}\n\n${{ steps.issue.outputs.body }}"
+        comments: "${{ steps.comments.outputs.bodies }}"
+    recover:
+      prompt: |
+        Implementing failed. If a test fails because of something you can
+        fix in the workspace, such as a missing generated file, fix it and
+        retry. Retry a transient failure, such as a timeout. Otherwise fail.
+      max: 1
+    timeout: 1h
+  - id: pr
+    needs: [code]
+    uses: github.create-pull-request
+    input:
+      repo: ${{ trigger.repo }}
+      title: ${{ steps.issue.outputs.title }}
+      head: icaro/issue-${{ trigger.issue_number }}
+      base: ${{ coalesce(trigger.default_branch, 'main') }}
+      body: |
+        Closes #${{ trigger.issue_number }}
+
+        ${{ steps.code.outputs.result }}
+
+        ---
+        Written by Ícaro run `${{ run.id }}` from the approved plan. Review it as you would any pull request; request changes to have Ícaro push a fix.
+  - id: review
+    needs: [pr]
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:review] }
+  - id: approved
+    needs: [review]
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:ready" }
+  - id: idle
+    needs: [review]
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:in-progress" }
+finally:
+  - id: unlabel
+    when: run.status != 'succeeded'
+    uses: github.remove-issue-label
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:in-progress" }
+  - id: blocked
+    when: run.status != 'succeeded'
+    uses: github.add-issue-labels
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", labels: [icaro:blocked] }
+  - id: report
+    needs: [blocked]
+    when: run.status != 'succeeded'
+    uses: github.create-issue-comment
+    input:
+      repo: ${{ trigger.repo }}
+      number: ${{ trigger.issue_number }}
+      body: "Ícaro run `${{ run.id }}` ${{ run.status }} while implementing; see `icaro runs get ${{ run.id }}`. Comment `/icaro retry` to implement again."

@@ -1,7 +1,8 @@
 # The software factory's comment commands (docs/factory.md, ADR 0063).
 #
 #   /icaro plan    plan the issue again
-#   /icaro retry   run the failed stage again (planning, for now)
+#   /icaro retry   run the failed stage again: implementing while the
+#                  issue has icaro:ready, planning otherwise
 #
 # Anyone can comment, so the filter only accepts comments from people with
 # write access to the repository (OWNER, MEMBER, COLLABORATOR). The command
@@ -24,8 +25,24 @@ steps:
   - id: unblock
     uses: github.remove-issue-label
     input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}", name: "icaro:blocked" }
+  - id: issue
+    uses: github.get-issue
+    input: { repo: "${{ trigger.repo }}", number: "${{ trigger.issue_number }}" }
+  # An approved plan keeps icaro:ready until its pull request is open, so
+  # "/icaro retry" implements again; otherwise it plans again.
+  - id: implement
+    needs: [unblock, issue]
+    when: trim(trigger.comment) == '/icaro retry' && contains(steps.issue.outputs.labels, 'icaro:ready')
+    call:
+      workflow: factory-implement
+      input:
+        repo: ${{ trigger.repo }}
+        issue_number: ${{ trigger.issue_number }}
+        default_branch: ${{ trigger.default_branch }}
+    timeout: 2h
   - id: plan
-    needs: [unblock]
+    needs: [unblock, issue]
+    when: trim(trigger.comment) == '/icaro plan' || !contains(steps.issue.outputs.labels, 'icaro:ready')
     call:
       workflow: factory-plan
       input:

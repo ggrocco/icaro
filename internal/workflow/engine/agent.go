@@ -181,6 +181,10 @@ func (rx *runExec) agentRun(ctx context.Context, st *workflow.StepSpec, row *sto
 			_ = e.d.Docker.RemoveContainer(cctx, row.ContainerID)
 		}
 		_ = e.d.Docker.RemoveVolume(cctx, ioVol)
+		if st.GitHub != nil && e.d.GitHub != nil {
+			// The attempt is over: its GitHub tokens end with it.
+			e.d.GitHub.RevokeGitHub(cctx, rx.run.ID, st.ID, attempt)
+		}
 		if as != nil && !finished {
 			finished = true
 			if err := e.d.Agents.FinishAgentStep(cctx, as.SessionID); err != nil {
@@ -215,7 +219,17 @@ func (rx *runExec) agentRun(ctx context.Context, st *workflow.StepSpec, row *sto
 			row.Attempt = attempt
 			return nil, fmt.Errorf("agent profile %s: %w", prof.Name, err)
 		}
-		if err := rx.createAgentContainer(ctx, st, row, r, as, cmd, prompt, attempt, ioVol); err != nil {
+		var genv []string
+		if st.GitHub != nil {
+			// The agent profile's relay serves the step's GitHub access
+			// (ADR 0063 §7); the token never enters the container.
+			if genv, err = rx.githubEnv(ctx, st, env, attempt, prof.Name, as.Egress); err != nil {
+				row.Attempt = attempt
+				cleanup()
+				return nil, err
+			}
+		}
+		if err := rx.createAgentContainer(ctx, st, row, r, as, cmd, prompt, attempt, ioVol, genv); err != nil {
 			cleanup()
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -445,7 +459,7 @@ func (e *Engine) promptPath(runID, stepID string, attempt int) string {
 	return filepath.Join(e.cfg.LogsDir, runID, stepID+"."+strconv.Itoa(attempt)+".prompt.md")
 }
 
-func (rx *runExec) createAgentContainer(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, r *rendered, as *session.AgentStep, cmd []string, prompt string, attempt int, ioVol string) error {
+func (rx *runExec) createAgentContainer(ctx context.Context, st *workflow.StepSpec, row *store.StepRun, r *rendered, as *session.AgentStep, cmd []string, prompt string, attempt int, ioVol string, github []string) error {
 	e := rx.e
 	image := row.ImageDigest
 	if err := e.d.Docker.EnsureImage(ctx, image); err != nil {
@@ -502,6 +516,9 @@ func (rx *runExec) createAgentContainer(ctx context.Context, st *workflow.StepSp
 	envs = append(envs, "HOME="+icontainer.HomePath, "LANG=C.UTF-8")
 	envs = append(envs, as.Egress.Env...)
 	envs = append(envs, as.Env...)
+	if len(github) > 0 {
+		envs = mergeEnv(envs, github)
+	}
 	spec := docker.Spec{
 		Name: containerName(rx.run.ID, st.ID, attempt), Image: image, Env: envs, WorkingDir: sandbox.WorkspacePath,
 		User: e.cfg.User, Labels: labels, HostConfig: hc,

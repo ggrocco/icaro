@@ -18,8 +18,8 @@ import (
 	"icaro/internal/store"
 )
 
-// GitHub step access (ADR 0041). Each attempt of an image step with a
-// github field gets a grant: a capability token (the placeholder its
+// GitHub step access (ADR 0041). Each attempt of an image or agent step
+// with a github field gets a grant: a capability token (the placeholder its
 // container holds), the repositories it may reach and the permissions its
 // installation tokens are minted with. The relay authorizes requests with
 // the placeholder, and asks here for a token per repository; tokens are
@@ -37,7 +37,7 @@ type StepStore interface {
 	ListStepGitHubGrants(ctx context.Context, runID string) ([]*store.StepGitHubGrant, error)
 	DeleteStepGitHubGrant(ctx context.Context, id string) error
 	InsertStepGitHubToken(ctx context.Context, t *store.StepGitHubToken) (bool, error)
-	DeleteStepGitHubToken(ctx context.Context, grantID, repository, sealed string) (bool, error)
+	DeleteStepGitHubToken(ctx context.Context, t *store.StepGitHubToken) (bool, error)
 	StepGitHubTokens(ctx context.Context, grantID string) ([]*store.StepGitHubToken, error)
 	GetStepRun(ctx context.Context, runID, stepID string) (*store.StepRun, error)
 }
@@ -162,11 +162,18 @@ func (s *Steps) live(ctx context.Context, g *store.StepGitHubGrant) bool {
 }
 
 // GrantGitHub issues a grant for one attempt and returns the variables
-// its container gets: base is the egress proxy's relay
-// (http://icaro-egress:3129).
-func (s *Steps) GrantGitHub(ctx context.Context, runID, stepID string, attempt int, repositories []string, permissions map[string]string, installation int64, base string) ([]string, error) {
+// its container gets. The request names the run, step, attempt,
+// repositories, push list, permissions and installation; its Profile is
+// the profile whose relay serves the step (an agent step's profile, or
+// "" for the run sessions' profile). base is that profile's egress proxy
+// relay (http://icaro-egress:3129).
+func (s *Steps) GrantGitHub(ctx context.Context, req *store.StepGitHubGrant, base string) ([]string, error) {
+	profile := req.Profile
+	if profile == "" {
+		profile = s.Profile
+	}
 	if base == "" {
-		return nil, fmt.Errorf("profile %s's egress proxy has no relay for GitHub step access: configure the GitHub App (icaro integration github-app create)", s.Profile)
+		return nil, fmt.Errorf("profile %s's egress proxy has no relay for GitHub step access: configure the GitHub App (icaro integration github-app create)", profile)
 	}
 	t, err := s.Targets.AppTarget(s.integration())
 	if err != nil {
@@ -175,8 +182,8 @@ func (s *Steps) GrantGitHub(ctx context.Context, runID, stepID string, attempt i
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw) // never fails (crypto/rand)
 	g := &store.StepGitHubGrant{
-		ID: store.NewID(), RunID: runID, StepID: stepID, Attempt: attempt, Profile: s.Profile,
-		Repositories: repositories, Permissions: permissions, Installation: installation,
+		ID: store.NewID(), RunID: req.RunID, StepID: req.StepID, Attempt: req.Attempt, Profile: profile,
+		Repositories: req.Repositories, Push: req.Push, Permissions: req.Permissions, Installation: req.Installation,
 	}
 	token := grantPrefix + g.ID + "." + base64.RawURLEncoding.EncodeToString(raw)
 	g.TokenHash = crypto.HashToken(token)
@@ -218,7 +225,7 @@ func (s *Steps) revoke(ctx context.Context, g *store.StepGitHubGrant) {
 			case oerr != nil:
 				err = oerr
 			default:
-				err = s.Tokens.Revoke(ctx, s.request(t, g, tk.Repository), tok)
+				err = s.Tokens.Revoke(ctx, s.request(t, g, tk.Repository, tk.Scope), tok)
 			}
 			if err != nil {
 				s.log().Warn("github step access: revoke token", "run", g.RunID, "step", g.StepID, "repository", tk.Repository, "err", err)
@@ -260,7 +267,7 @@ func (s *Steps) AuthorizeGitHub(ctx context.Context, profile, token string) (inj
 		s.log().Info("github step access: refused a request from an attempt that is not running", "run", g.RunID, "step", g.StepID, "attempt", g.Attempt)
 		return inject.GitHubGrant{}, refused("step %s attempt %d of run %s is not running", g.StepID, g.Attempt, g.RunID)
 	}
-	return inject.GitHubGrant{ID: g.ID, RunID: g.RunID, StepID: g.StepID, Attempt: g.Attempt, Repositories: g.Repositories}, nil
+	return inject.GitHubGrant{ID: g.ID, RunID: g.RunID, StepID: g.StepID, Attempt: g.Attempt, Repositories: g.Repositories, Push: g.Push}, nil
 }
 
 func refused(format string, args ...any) error {
@@ -289,8 +296,12 @@ func (s *Steps) GitHubUpstream(context.Context) (inject.GitHubUpstream, error) {
 // refresh.
 const maxMintTries = 3
 
-// GitHubToken implements inject.GitHubSteps.
-func (s *Steps) GitHubToken(ctx context.Context, grant inject.GitHubGrant, repository string) (string, error) {
+// GitHubToken implements inject.GitHubSteps. A grant with contents:
+// write gets two tokens per repository: git's, with its permissions, and
+// the REST API's, minted with contents: read, so the contents, refs and
+// merge endpoints cannot write past the push list the relay checks on
+// git (ADR 0063 §7).
+func (s *Steps) GitHubToken(ctx context.Context, grant inject.GitHubGrant, repository string, git bool) (string, error) {
 	g, err := s.Store.GetStepGitHubGrant(ctx, grant.ID)
 	if err != nil {
 		return "", err
@@ -299,20 +310,24 @@ func (s *Steps) GitHubToken(ctx context.Context, grant inject.GitHubGrant, repos
 	if err != nil {
 		return "", err
 	}
-	req := s.request(t, g, repository)
+	scope := ""
+	if !git && g.Permissions["contents"] == "write" {
+		scope = store.TokenScopeAPI
+	}
+	req := s.request(t, g, repository, scope)
 	for range maxMintTries {
 		toks, err := s.Store.StepGitHubTokens(ctx, g.ID)
 		if err != nil {
 			return "", err
 		}
 		for _, tk := range toks {
-			if tk.Repository != repository {
+			if tk.Repository != repository || tk.Scope != scope {
 				continue
 			}
 			if s.now().Before(tk.ExpiresAt.Add(-refreshAhead)) {
 				return s.open(tk.Sealed)
 			}
-			if gone, _ := s.Store.DeleteStepGitHubToken(ctx, g.ID, repository, tk.Sealed); gone {
+			if gone, _ := s.Store.DeleteStepGitHubToken(ctx, tk); gone {
 				if old, err := s.open(tk.Sealed); err == nil {
 					_ = s.Tokens.Revoke(ctx, req, old)
 				}
@@ -328,7 +343,7 @@ func (s *Steps) GitHubToken(ctx context.Context, grant inject.GitHubGrant, repos
 			return "", err
 		}
 		won, err := s.Store.InsertStepGitHubToken(ctx, &store.StepGitHubToken{
-			GrantID: g.ID, Repository: repository, Sealed: base64.StdEncoding.EncodeToString(box), ExpiresAt: exp,
+			GrantID: g.ID, Repository: repository, Scope: scope, Sealed: base64.StdEncoding.EncodeToString(box), ExpiresAt: exp,
 		})
 		if err != nil || !won {
 			_ = s.Tokens.Revoke(ctx, req, tok)
@@ -354,13 +369,21 @@ func (s *Steps) open(sealed string) (string, error) {
 	return string(b), nil
 }
 
-func (s *Steps) request(t integration.AppTarget, g *store.StepGitHubGrant, repository string) integration.AppTokenRequest {
+func (s *Steps) request(t integration.AppTarget, g *store.StepGitHubGrant, repository, scope string) integration.AppTokenRequest {
 	host := t.Host
 	if u, err := url.Parse(t.APIBase); err == nil && u.Hostname() != "" {
 		host = strings.ToLower(u.Hostname())
 	}
+	perms := g.Permissions
+	if scope == store.TokenScopeAPI {
+		perms = make(map[string]string, len(g.Permissions))
+		for k, v := range g.Permissions {
+			perms[k] = v
+		}
+		perms["contents"] = "read"
+	}
 	return integration.AppTokenRequest{
 		Integration: s.integration(), Host: host, APIBase: t.APIBase, Installation: g.Installation,
-		Repository: repository, Permissions: g.Permissions, Client: t.Client,
+		Repository: repository, Permissions: perms, Client: t.Client,
 	}
 }

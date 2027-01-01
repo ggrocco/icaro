@@ -197,6 +197,9 @@ type StepSpec struct {
 type GitHubSpec struct {
 	Repositories []string          `json:"repositories" yaml:"repositories"`
 	Permissions  map[string]string `json:"permissions,omitempty" yaml:"permissions,omitempty"`
+	// Push lists the branches a step with contents: write may push to
+	// (ADR 0063 §7): branch names, each with at most one trailing "*".
+	Push []string `json:"push,omitempty" yaml:"push,omitempty"`
 }
 
 // BotSpec posts a message to a bot and waits for its reply (ADR 0052).

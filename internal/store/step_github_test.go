@@ -14,7 +14,7 @@ func TestStepGitHubGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 		g := &StepGitHubGrant{ID: "g1", RunID: "r1", StepID: "push", Attempt: 2, Profile: "workflow", TokenHash: "h",
-			Repositories: []string{"acme/app"}, Permissions: map[string]string{"contents": "write"}, Installation: 7}
+			Repositories: []string{"acme/app"}, Push: []string{"icaro/issue-7", "icaro/x-*"}, Permissions: map[string]string{"contents": "write"}, Installation: 7}
 		if err := s.PutStepGitHubGrant(ctx, g); err != nil {
 			t.Fatal(err)
 		}
@@ -24,7 +24,8 @@ func TestStepGitHubGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := s.GetStepGitHubGrant(ctx, "g1")
-		if err != nil || got.StepID != "push" || got.Attempt != 2 || got.Repositories[0] != "acme/app" || got.Permissions["contents"] != "write" || got.Installation != 7 || got.CreatedAt.IsZero() {
+		if err != nil || got.StepID != "push" || got.Attempt != 2 || got.Repositories[0] != "acme/app" || got.Permissions["contents"] != "write" || got.Installation != 7 || got.CreatedAt.IsZero() ||
+			len(got.Push) != 2 || got.Push[1] != "icaro/x-*" {
 			t.Fatalf("%+v %v", got, err)
 		}
 		all, err := s.ListStepGitHubGrants(ctx, "")
@@ -32,7 +33,7 @@ func TestStepGitHubGrants(t *testing.T) {
 			t.Fatal(all, err)
 		}
 		mine, err := s.ListStepGitHubGrants(ctx, "r2")
-		if err != nil || len(mine) != 1 || mine[0].ID != "g2" {
+		if err != nil || len(mine) != 1 || mine[0].ID != "g2" || mine[0].Push != nil {
 			t.Fatal(mine, err)
 		}
 		exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
@@ -40,13 +41,15 @@ func TestStepGitHubGrants(t *testing.T) {
 			{GrantID: "g1", Repository: "acme/app", Sealed: "old", ExpiresAt: exp},
 			{GrantID: "g1", Repository: "acme/app", Sealed: "new", ExpiresAt: exp},
 			{GrantID: "g1", Repository: "acme/lib", Sealed: "x", ExpiresAt: exp},
+			{GrantID: "g1", Repository: "acme/app", Scope: TokenScopeAPI, Sealed: "api", ExpiresAt: exp},
 		} {
 			if err := s.PutStepGitHubToken(ctx, tok); err != nil {
 				t.Fatal(err)
 			}
 		}
 		toks, err := s.StepGitHubTokens(ctx, "g1")
-		if err != nil || len(toks) != 2 || toks[0].Sealed != "new" || !toks[0].ExpiresAt.Equal(exp) {
+		if err != nil || len(toks) != 3 || toks[0].Sealed != "new" || !toks[0].ExpiresAt.Equal(exp) ||
+			toks[1].Scope != TokenScopeAPI || toks[1].Sealed != "api" || toks[0].Scope != "" {
 			t.Fatal(toks, err)
 		}
 		// Concurrent mints settle on one token without a lock.
@@ -58,10 +61,14 @@ func TestStepGitHubGrants(t *testing.T) {
 		if won, err := s.InsertStepGitHubToken(ctx, tok); err != nil || won {
 			t.Fatal("the second insert loses:", won, err)
 		}
-		if gone, err := s.DeleteStepGitHubToken(ctx, "g2", "acme/b", "second"); err != nil || gone {
+		if gone, err := s.DeleteStepGitHubToken(ctx, tok); err != nil || gone {
 			t.Fatal("only the sealed token in place is deleted:", gone, err)
 		}
-		if gone, err := s.DeleteStepGitHubToken(ctx, "g2", "acme/b", "first"); err != nil || !gone {
+		tok.Sealed = "first"
+		if gone, err := s.DeleteStepGitHubToken(ctx, &StepGitHubToken{GrantID: "g2", Repository: "acme/b", Scope: TokenScopeAPI, Sealed: "first"}); err != nil || gone {
+			t.Fatal("another scope's token is not this one:", gone, err)
+		}
+		if gone, err := s.DeleteStepGitHubToken(ctx, tok); err != nil || !gone {
 			t.Fatal(gone, err)
 		}
 		if won, err := s.InsertStepGitHubToken(ctx, tok); err != nil || !won {
@@ -107,7 +114,7 @@ func TestStepGitHubErrors(t *testing.T) {
 	if _, err := s.InsertStepGitHubToken(ctx, &StepGitHubToken{}); err == nil {
 		t.Fatal("closed store")
 	}
-	if _, err := s.DeleteStepGitHubToken(ctx, "x", "y", "z"); err == nil {
+	if _, err := s.DeleteStepGitHubToken(ctx, &StepGitHubToken{}); err == nil {
 		t.Fatal("closed store")
 	}
 }
@@ -115,12 +122,12 @@ func TestStepGitHubErrors(t *testing.T) {
 func TestStepGitHubCorruptRows(t *testing.T) {
 	s := sqliteStore(t)
 	ctx := context.Background()
-	for i, cols := range [][2]string{{"not json", "{}"}, {"[]", "not json"}} {
+	for i, cols := range [][3]string{{"not json", "{}", "[]"}, {"[]", "not json", "[]"}, {"[]", "{}", "not json"}} {
 		id := string(rune('a' + i))
 		if err := s.PutStepGitHubGrant(ctx, &StepGitHubGrant{ID: id, RunID: "r"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.exec(ctx, `UPDATE step_github_grants SET repositories = ?, permissions = ? WHERE id = ?`, cols[0], cols[1], id); err != nil {
+		if _, err := s.exec(ctx, `UPDATE step_github_grants SET repositories = ?, permissions = ?, push = ? WHERE id = ?`, cols[0], cols[1], cols[2], id); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.GetStepGitHubGrant(ctx, id); err == nil {

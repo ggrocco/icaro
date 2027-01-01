@@ -8,15 +8,20 @@ import (
 	"sort"
 	"strings"
 
+	"icaro/internal/container"
 	"icaro/internal/expr"
+	"icaro/internal/gitref"
+	"icaro/internal/store"
 	"icaro/internal/workflow"
 )
 
-// githubEnv grants an image step's attempt its GitHub access (ADR 0041)
-// and returns the container's variables: the repositories rendered and
-// checked, the permissions within the operator's ceiling, and the relay
-// of the run's egress proxy.
-func (rx *runExec) githubEnv(ctx context.Context, st *workflow.StepSpec, env expr.Env, attempt int) ([]string, error) {
+// githubEnv grants a step's attempt its GitHub access (ADR 0041) and
+// returns the container's variables: the repositories and push list
+// rendered and checked, the permissions within the operator's ceiling,
+// and the relay of the egress proxy the container uses: the run's for an
+// image step, the agent profile's for an agent step (profile and egress
+// set).
+func (rx *runExec) githubEnv(ctx context.Context, st *workflow.StepSpec, env expr.Env, attempt int, profile string, egress container.Attachment) ([]string, error) {
 	e := rx.e
 	if e.d.GitHub == nil {
 		return nil, errors.New("github: GitHub step access is not available in this daemon (configure the GitHub App)")
@@ -40,6 +45,21 @@ func (rx *runExec) githubEnv(ctx context.Context, st *workflow.StepSpec, env exp
 			repos = append(repos, r)
 		}
 	}
+	var push []string
+	for i, tmpl := range st.GitHub.Push {
+		b, err := expr.RenderString(tmpl, env)
+		if err != nil {
+			return nil, fmt.Errorf("github.push[%d]: %w", i, err)
+		}
+		b = strings.TrimSpace(b)
+		if rx.redact.RedactString(b) != b {
+			return nil, fmt.Errorf("github.push[%d] contains a secret value", i)
+		}
+		if err := gitref.ValidatePushPattern(b); err != nil {
+			return nil, fmt.Errorf("github.push[%d]: %w", i, err)
+		}
+		push = append(push, b)
+	}
 	perms := workflow.GitHubStepPermissions(st.GitHub)
 	ceiling := e.cfg.GitHubCeiling
 	if ceiling == nil {
@@ -49,12 +69,18 @@ func (rx *runExec) githubEnv(ctx context.Context, st *workflow.StepSpec, env exp
 		return nil, fmt.Errorf("github: %s exceeds integrations.github.step_permissions (%s); %s", strings.Join(over, ", "), workflow.PermString(ceiling), workflow.CeilingHint)
 	}
 	trigger, _ := env["trigger"].(map[string]any)
-	genv, err := e.d.GitHub.GrantGitHub(ctx, rx.run.ID, st.ID, attempt, repos, perms, installationOf(trigger), rx.attach.Inject)
+	if profile == "" {
+		egress = rx.attach
+	}
+	genv, err := e.d.GitHub.GrantGitHub(ctx, &store.StepGitHubGrant{
+		RunID: rx.run.ID, StepID: st.ID, Attempt: attempt, Profile: profile,
+		Repositories: repos, Push: push, Permissions: perms, Installation: installationOf(trigger),
+	}, egress.Inject)
 	if err != nil {
 		return nil, fmt.Errorf("github: %w", err)
 	}
-	if rx.attach.Inject != "" {
-		if u, err := url.Parse(rx.attach.Inject); err == nil && u.Hostname() != "" {
+	if egress.Inject != "" {
+		if u, err := url.Parse(egress.Inject); err == nil && u.Hostname() != "" {
 			genv = append(genv, "NO_PROXY="+u.Hostname())
 		}
 	}

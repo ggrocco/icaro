@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"icaro/internal/expr"
+	"icaro/internal/gitref"
 )
 
 // GitHub step access (ADR 0041). An image step's `github` field names the
@@ -103,8 +104,8 @@ func (v *validator) checkGitHubShape(i int, st *StepSpec) {
 		return
 	}
 	base := v.stepPath(i) + "/github"
-	if st.Kind() != KindImage {
-		v.add(base, fmt.Sprintf("github is only valid on image steps; this is a %s step", st.Kind()), "uses actions get their GitHub token from the integration; agent steps reach GitHub through their profile's allowlist")
+	if k := st.Kind(); k != KindImage && k != KindAgent {
+		v.add(base, fmt.Sprintf("github is only valid on image and agent steps; this is a %s step", k), "uses actions get their GitHub token from the integration")
 		return
 	}
 	if len(st.GitHub.Repositories) == 0 {
@@ -113,6 +114,13 @@ func (v *validator) checkGitHubShape(i int, st *StepSpec) {
 	if err := CheckGitHubPermissions(st.GitHub.Permissions); err != nil {
 		v.add(base+"/permissions", err.Error(), "use GitHub's App permission names, such as contents, pull_requests or issues, with read or write")
 		return
+	}
+	writes := st.GitHub.Permissions["contents"] == "write"
+	switch {
+	case writes && len(st.GitHub.Push) == 0:
+		v.add(base+"/push", "contents: write needs a push list: the branches the step may push to", "add push: [icaro/issue-${{ trigger.issue_number }}], or a prefix such as icaro/*")
+	case !writes && len(st.GitHub.Push) > 0:
+		v.add(base+"/push", "push needs contents: write", "add contents: write to permissions, or remove push")
 	}
 	ceiling := v.opts.GitHubCeiling
 	if ceiling == nil {
@@ -124,10 +132,26 @@ func (v *validator) checkGitHubShape(i int, st *StepSpec) {
 }
 
 // checkGitHubRepos checks each repository: owner/name as written, or a
-// template without secrets (the names are stored with the step run).
+// template without secrets (the names are stored with the step run), and
+// each push entry the same way.
 func (v *validator) checkGitHubRepos(i int, st *StepSpec) {
-	if st.GitHub == nil || st.Kind() != KindImage {
+	if st.GitHub == nil || (st.Kind() != KindImage && st.Kind() != KindAgent) {
 		return
+	}
+	for j, p := range st.GitHub.Push {
+		path := fmt.Sprintf("%s/github/push/%d", v.stepPath(i), j)
+		if !expr.Contains(p) {
+			if err := gitref.ValidatePushPattern(p); err != nil {
+				v.add(path, err.Error(), "write a branch name, such as icaro/issue-7, or a prefix ending in *, such as icaro/*")
+			}
+			continue
+		}
+		t, err := expr.ParseTemplate(p)
+		if err != nil {
+			v.addExpr(path, "invalid expression: ", err)
+			continue
+		}
+		v.checkRefsNoSecrets(path, t.Refs(), i, "github.push cannot read secrets", "the push list is stored with the step run and shown in refusals")
 	}
 	for j, r := range st.GitHub.Repositories {
 		path := fmt.Sprintf("%s/github/repositories/%d", v.stepPath(i), j)
@@ -155,6 +179,36 @@ func PermString(p map[string]string) string {
 	return strings.Join(parts, ", ")
 }
 
+// defaultBranches are the names a push entry should not match: a step
+// that pushes to the default branch skips review.
+var defaultBranches = []string{"main", "master"}
+
+// pushWarnings flags a push entry that matches a default branch name:
+// main, master, or the step's repository.revision when it names a branch.
+func pushWarnings(path string, st *StepSpec) Issues {
+	names := append([]string(nil), defaultBranches...)
+	if st.Repository != nil && st.Repository.Revision != "" && !expr.Contains(st.Repository.Revision) {
+		names = append(names, st.Repository.Revision)
+	}
+	var out Issues
+	for j, p := range st.GitHub.Push {
+		if expr.Contains(p) || gitref.ValidatePushPattern(p) != nil {
+			continue
+		}
+		for _, b := range names {
+			if gitref.PushMatches(p, b) {
+				out = append(out, Issue{
+					Path:    fmt.Sprintf("%s/push/%d", path, j),
+					Message: fmt.Sprintf("push entry %q allows the branch %s, which is usually the default branch: the step's commits would land without review", p, b),
+					Hint:    "push to a branch of the step's own, such as icaro/issue-${{ trigger.issue_number }}, and open a pull request",
+				})
+				break
+			}
+		}
+	}
+	return out
+}
+
 // githubWarnings flags a step that may run a pull request's code with a
 // write token: a fork's head commit, checked out with GitHub write
 // access, is GitHub's pull_request_target risk.
@@ -162,7 +216,15 @@ func githubWarnings(s *Spec) Issues {
 	var out Issues
 	all := append(append([]StepSpec(nil), s.Steps...), s.Finally...)
 	for i, st := range all {
-		if st.GitHub == nil || st.Repository == nil || !readsHeadSHA(st.Repository.Revision) {
+		if st.GitHub == nil {
+			continue
+		}
+		base := fmt.Sprintf("/steps/%d/github", i)
+		if i >= len(s.Steps) {
+			base = fmt.Sprintf("/finally/%d/github", i-len(s.Steps))
+		}
+		out = append(out, pushWarnings(base, &all[i])...)
+		if st.Repository == nil || !readsHeadSHA(st.Repository.Revision) {
 			continue
 		}
 		writes := []string{}

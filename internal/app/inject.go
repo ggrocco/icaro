@@ -29,13 +29,20 @@ func init() {
 		for k, v := range relays {
 			profiles[k] = v
 		}
-		wf := a.Cfg.Workflows.Profile
+		// The workflows profile's socket serves image steps' GitHub access
+		// (ADR 0041), and each agent profile's its agent steps' (ADR 0063
+		// §7); their proxies get the relay once the GitHub App is
+		// configured, checked whenever a proxy is set up.
+		github := map[string]bool{}
 		if a.Secrets != nil && a.Store != nil {
-			// The workflows profile's socket serves image steps' GitHub
-			// access (ADR 0041); its proxy gets the relay once the GitHub
-			// App is configured, checked whenever the proxy is set up.
-			if _, ok := profiles[wf]; !ok {
-				profiles[wf] = map[string]string{}
+			for _, p := range append([]string{a.Cfg.Workflows.Profile}, a.Cfg.Workflows.AgentProfiles...) {
+				if p == "" {
+					continue
+				}
+				github[p] = true
+				if _, ok := profiles[p]; !ok {
+					profiles[p] = map[string]string{}
+				}
 			}
 		}
 		if len(profiles) == 0 {
@@ -47,7 +54,7 @@ func init() {
 			if _, ok := relays[profile]; ok {
 				return container.InjectSocketDir(run, profile)
 			}
-			if _, ok := profiles[profile]; ok && profile == wf && githubAppConfigured(a) {
+			if github[profile] && githubAppConfigured(a) {
 				return container.InjectSocketDir(run, profile)
 			}
 			return ""
@@ -128,7 +135,7 @@ func githubAppConfigured(a *App) bool {
 	return err == nil
 }
 
-// relayGitHub serves image steps' GitHub access on the relay (ADR 0041).
+// relayGitHub serves steps' GitHub access on the relay (ADR 0041).
 // The integrations wirer (50) builds the grants after this, so they are
 // read per request.
 type relayGitHub struct{ a *App }
@@ -142,11 +149,11 @@ func (r relayGitHub) AuthorizeGitHub(ctx context.Context, profile, token string)
 	return r.a.GitHubSteps.AuthorizeGitHub(ctx, profile, token)
 }
 
-func (r relayGitHub) GitHubToken(ctx context.Context, g inject.GitHubGrant, repo string) (string, error) {
+func (r relayGitHub) GitHubToken(ctx context.Context, g inject.GitHubGrant, repo string, git bool) (string, error) {
 	if r.a.GitHubSteps == nil {
 		return "", errNoGitHubSteps
 	}
-	return r.a.GitHubSteps.GitHubToken(ctx, g, repo)
+	return r.a.GitHubSteps.GitHubToken(ctx, g, repo, git)
 }
 
 func (r relayGitHub) GitHubUpstream(ctx context.Context) (inject.GitHubUpstream, error) {

@@ -1,10 +1,12 @@
 package inject
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,6 +42,9 @@ type GitHubGrant struct {
 	// Repositories are the owner/name the step may reach, as GitHub
 	// spells them.
 	Repositories []string
+	// Push is the branches the step may push to (ADR 0063 §7); without
+	// one, every push is refused.
+	Push []string
 }
 
 // GitHubUpstream is where relayed requests go: the REST API base
@@ -57,8 +62,9 @@ type GitHubSteps interface {
 	// is unknown, stale, of another profile, or its attempt has ended.
 	AuthorizeGitHub(ctx context.Context, profile, token string) (GitHubGrant, error)
 	// GitHubToken returns an installation token for one of the grant's
-	// repositories.
-	GitHubToken(ctx context.Context, grant GitHubGrant, repository string) (string, error)
+	// repositories: for git smart HTTP with the grant's permissions, or
+	// for the REST API without contents: write (ADR 0063 §7).
+	GitHubToken(ctx context.Context, grant GitHubGrant, repository string, git bool) (string, error)
 	// GitHubUpstream returns the upstream bases.
 	GitHubUpstream(ctx context.Context) (GitHubUpstream, error)
 }
@@ -94,6 +100,7 @@ func githubClientToken(h http.Header) string {
 // githubTarget is one relayed request, after narrowing.
 type githubTarget struct {
 	git        bool
+	push       bool   // a git-receive-pack POST, checked against the push list
 	repository string // as the grant spells it
 	path       string // upstream path below the base
 }
@@ -136,7 +143,7 @@ func narrowGitHub(g GitHubGrant, method, path, rawQuery string) (githubTarget, e
 		default:
 			return githubTarget{}, fmt.Errorf("%s /%s is not a git smart HTTP request", method, endpoint)
 		}
-		return githubTarget{git: true, repository: repo, path: "/" + repo + ".git/" + endpoint}, nil
+		return githubTarget{git: true, push: endpoint == "git-receive-pack", repository: repo, path: "/" + repo + ".git/" + endpoint}, nil
 	}
 	return githubTarget{}, errors.New("unknown GitHub relay path")
 }
@@ -232,14 +239,24 @@ func (h *Handler) serveGitHub(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadGateway, "upstream is not an https URL")
 		return
 	}
-	token, err = h.GitHub.GitHubToken(r.Context(), grant, tgt.repository)
+	in := io.ReadCloser(r.Body)
+	if tgt.push {
+		head, ok := h.checkPush(w, r, grant, &ent)
+		if !ok {
+			return
+		}
+		// Forward exactly what git sent: the command list read, then the
+		// pack still unread.
+		in = readCloser{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+	}
+	token, err = h.GitHub.GitHubToken(r.Context(), grant, tgt.repository, tgt.git)
 	if err != nil || token == "" {
 		ent.Status, ent.Error = http.StatusBadGateway, fmt.Sprintf("installation token: %v", err)
 		h.log().Warn("github relay: installation token", "run", grant.RunID, "step", grant.StepID, "repository", tgt.repository, "err", logs.RedactString(fmt.Sprint(err), nil))
 		refuse(http.StatusBadGateway, fmt.Sprintf("no installation token for %s: %s", tgt.repository, logs.RedactString(fmt.Sprint(err), nil)))
 		return
 	}
-	body := &countingReader{r: r.Body, max: maxBody}
+	body := &countingReader{r: in, max: maxBody}
 	out, err := http.NewRequestWithContext(r.Context(), r.Method, (&url.URL{
 		Scheme: bu.Scheme, Host: bu.Host, Path: strings.TrimSuffix(bu.Path, "/") + tgt.path, RawQuery: r.URL.RawQuery,
 	}).String(), body)
@@ -293,4 +310,67 @@ func (h *Handler) serveGitHub(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		ent.Error = "stream: " + err.Error()
 	}
+}
+
+// checkPush reads a git-receive-pack request's command list and checks it
+// against the step's push list (ADR 0063 §7). A push that updates a ref
+// outside the list, deletes one or touches a tag is refused whole, with
+// a report git shows per ref, and the pack is never forwarded. It
+// returns the bytes read, to forward ahead of the rest of the body.
+func (h *Handler) checkPush(w http.ResponseWriter, r *http.Request, grant GitHubGrant, ent *Entry) ([]byte, bool) {
+	forbid := func(msg string) ([]byte, bool) {
+		ent.Status, ent.Error = http.StatusForbidden, msg
+		h.log().Warn("github relay refused a push", "run", grant.RunID, "step", grant.StepID, "attempt", grant.Attempt, "reason", msg)
+		writeError(w, http.StatusForbidden, msg)
+		return nil, false
+	}
+	if len(grant.Push) == 0 {
+		return forbid("this step may not push: its github field has no push list")
+	}
+	policy, err := NewPushPolicy(grant.Push)
+	if err != nil {
+		return forbid("the step's push list is not valid: " + err.Error())
+	}
+	if err := CheckReceivePackEncoding(r.Header); err != nil {
+		return forbid(err.Error())
+	}
+	rp, err := ReadReceivePack(r.Body)
+	if err != nil {
+		if !errors.Is(err, ErrMalformedPush) {
+			err = fmt.Errorf("%w: %v", ErrMalformedPush, err)
+		}
+		return forbid(err.Error())
+	}
+	refusals := policy.Check(rp.Commands)
+	if len(refusals) == 0 {
+		return rp.Head, true
+	}
+	refs := make([]string, 0, len(rp.Commands))
+	for _, c := range rp.Commands {
+		refs = append(refs, c.Ref)
+	}
+	why := make([]string, 0, len(refusals))
+	for _, f := range refusals {
+		why = append(why, f.Ref+": "+f.Reason)
+	}
+	ent.Status, ent.Error = http.StatusOK, "push refused: "+strings.Join(why, "; ")
+	h.log().Warn("github relay refused a push", "run", grant.RunID, "step", grant.StepID, "attempt", grant.Attempt,
+		"refs", strings.Join(refs, " "), "reason", strings.Join(why, "; "))
+	report := RefusalReport(rp, refusals)
+	if report == nil {
+		// A client that asked for no status report gets an HTTP error.
+		writeError(w, http.StatusForbidden, ent.Error)
+		ent.Status = http.StatusForbidden
+		return nil, false
+	}
+	w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(report)
+	return nil, false
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
 }

@@ -189,7 +189,9 @@ func TestMicroVMRelayWiring(t *testing.T) {
 // the GitHub App is configured, and its socket serves step access only
 // while the grants exist (ADR 0041).
 func TestGitHubStepRelayWiring(t *testing.T) {
-	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), nil)
+	a := newTestApp(t, startFakeDocker(t, &fakeDocker{}), func(c *config.Config) {
+		c.Workflows.AgentProfiles = []string{"claude"}
+	})
 	wf := a.Cfg.Workflows.Profile
 	if a.GitHubSteps == nil {
 		t.Fatal("the GitHub App provider brings step grants")
@@ -204,14 +206,17 @@ func TestGitHubStepRelayWiring(t *testing.T) {
 	if got := a.Egress.InjectDir(wf); got != container.InjectSocketDir(a.Layout.RunDir(), wf) {
 		t.Fatal("an App id turns the workflows relay on:", got)
 	}
+	if got := a.Egress.InjectDir("claude"); got != container.InjectSocketDir(a.Layout.RunDir(), "claude") {
+		t.Fatal("an agent profile's relay serves its agent steps:", got)
+	}
 	if got := a.Egress.InjectDir("shell"); got != "" {
-		t.Fatal("only the workflows profile:", got)
+		t.Fatal("only the workflows and agent profiles:", got)
 	}
 	rg := relayGitHub{a}
 	if _, err := rg.AuthorizeGitHub(ctx, wf, "icaro-injected.gh-x.y"); !errors.Is(err, inject.ErrRefused) {
 		t.Fatal(err)
 	}
-	if _, err := rg.GitHubToken(ctx, inject.GitHubGrant{ID: "none"}, "a/b"); err == nil {
+	if _, err := rg.GitHubToken(ctx, inject.GitHubGrant{ID: "none"}, "a/b", true); err == nil {
 		t.Fatal("no grant")
 	}
 	if up, err := rg.GitHubUpstream(ctx); err != nil || up.API != "https://api.github.com" || up.Git != "https://github.com" {
@@ -220,7 +225,7 @@ func TestGitHubStepRelayWiring(t *testing.T) {
 	a.GitHubSteps = nil
 	for _, err := range []error{
 		func() error { _, err := rg.AuthorizeGitHub(ctx, wf, "x"); return err }(),
-		func() error { _, err := rg.GitHubToken(ctx, inject.GitHubGrant{}, "a/b"); return err }(),
+		func() error { _, err := rg.GitHubToken(ctx, inject.GitHubGrant{}, "a/b", false); return err }(),
 		func() error { _, err := rg.GitHubUpstream(ctx); return err }(),
 	} {
 		if !errors.Is(err, inject.ErrRefused) {
