@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"icaro/internal/container"
 )
 
 // TestCallSteps is ADR 0038 against a real daemon and Docker: a caller
@@ -59,7 +57,7 @@ func TestCallSteps(t *testing.T) {
 		if pid, err := os.ReadFile(filepath.Join(home, "run", "icaro.pid")); err == nil {
 			stopDaemon(strings.TrimSpace(string(pid)))
 		}
-		_ = command("docker", "network", "rm", "icaro-egress-"+container.Namespace(home)+"-workflow").Run()
+		removeEgress(home)
 		_ = os.RemoveAll(home)
 	})
 	must("init")

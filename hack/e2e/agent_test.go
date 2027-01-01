@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"icaro/internal/container"
 )
 
 // TestAgentSteps is ADR 0037 against a real daemon and Docker: two agent
@@ -76,10 +74,7 @@ previews:
 		if pid, err := os.ReadFile(filepath.Join(home, "run", "icaro.pid")); err == nil {
 			stopDaemon(strings.TrimSpace(string(pid)))
 		}
-		ns := container.Namespace(home)
-		for _, p := range []string{"reviewer", "workflow"} {
-			_ = command("docker", "network", "rm", "icaro-egress-"+ns+"-"+p).Run()
-		}
+		removeEgress(home)
 		_ = os.RemoveAll(home)
 	})
 	must("init")

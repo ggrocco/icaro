@@ -87,13 +87,7 @@ previews:
 		}
 		// The proxies are named per state root, so this removes only ours.
 		_ = command("docker", "rm", "-f", preview.ProxyName(home)).Run()
-		ns := container.Namespace(home)
-		if out, err := command("docker", "ps", "-aq", "--filter", "label="+container.LabelEgress+"="+ns+"/shell").Output(); err == nil {
-			for _, id := range strings.Fields(string(out)) {
-				_ = command("docker", "rm", "-f", id).Run()
-			}
-		}
-		_ = command("docker", "network", "rm", "icaro-egress-"+ns+"-shell").Run()
+		removeEgress(home)
 		_ = os.RemoveAll(home)
 		_ = os.RemoveAll(repo)
 	})
@@ -293,6 +287,27 @@ func freePort(t *testing.T) int {
 // command runs a tool with test-controlled arguments.
 func command(name string, args ...string) *exec.Cmd {
 	return exec.Command(name, args...) //nolint:gosec // arguments come from the test itself
+}
+
+// removeEgress removes the egress proxies and networks of every profile
+// of a state root, once its daemon has stopped: a stopped daemon keeps
+// them for a restart to re-attach, and a suite that leaves them behind
+// runs Docker out of address pools.
+func removeEgress(home string) {
+	ns := container.Namespace(home)
+	if out, err := command("docker", "ps", "-aq", "--filter", "label="+container.LabelEgress).Output(); err == nil {
+		for _, id := range strings.Fields(string(out)) {
+			v, err := command("docker", "inspect", "-f", `{{index .Config.Labels "`+container.LabelEgress+`"}}`, id).Output()
+			if err == nil && strings.HasPrefix(strings.TrimSpace(string(v)), ns+"/") {
+				_ = command("docker", "rm", "-f", id).Run()
+			}
+		}
+	}
+	if out, err := command("docker", "network", "ls", "-q", "--filter", "name=icaro-egress-"+ns+"-").Output(); err == nil {
+		for _, id := range strings.Fields(string(out)) {
+			_ = command("docker", "network", "rm", id).Run()
+		}
+	}
 }
 
 // stopDaemon sends SIGTERM and waits for a clean exit, which is also when

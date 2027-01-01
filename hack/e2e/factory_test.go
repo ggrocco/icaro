@@ -19,8 +19,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"icaro/internal/container"
 )
 
 // FactoryAgentImage is the claude profile of the software factory's
@@ -340,12 +338,6 @@ integrations:
 `)
 	// The daemon, and git in it, trust the fake GitHub's certificate.
 	h.env = append(h.env, "SSL_CERT_FILE="+gh.caFile, "GIT_SSL_CAINFO="+gh.caFile)
-	t.Cleanup(func() {
-		ns := container.Namespace(h.home)
-		for _, p := range []string{"workflow", "claude"} {
-			_ = command("docker", "network", "rm", "icaro-egress-"+ns+"-"+p).Run()
-		}
-	})
 	h.icaro(context.Background(), "serve", "--background")
 	d := &checksDaemon{harness: h, forge: gh.forge, sock: filepath.Join(h.home, "run", "icaro.sock")}
 	d.credential("github", "webhook_secret", forgeHookToken)

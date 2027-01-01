@@ -19,7 +19,6 @@ import (
 
 	"icaro/internal/apiclient"
 	"icaro/internal/apiclient/rest"
-	"icaro/internal/container"
 	"icaro/internal/daemon"
 	"icaro/internal/desktop"
 	"icaro/internal/update"
@@ -164,15 +163,6 @@ previews:
 assistant:
   idle_timeout: 5m
 `)
-	ns := container.Namespace(h.home)
-	t.Cleanup(func() {
-		if out, err := command("docker", "ps", "-aq", "--filter", "label="+container.LabelEgress+"="+ns+"/claude").Output(); err == nil {
-			for _, id := range strings.Fields(string(out)) {
-				_ = command("docker", "rm", "-f", id).Run()
-			}
-		}
-		_ = command("docker", "network", "rm", "icaro-egress-"+ns+"-claude").Run()
-	})
 	const next = "v99.0.0"
 	mirror := newReleaseMirror(t)
 	mirror.publish(t, next, buildVersion(t, next), flawNone)

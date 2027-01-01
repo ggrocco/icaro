@@ -110,8 +110,7 @@ assistant:
 				_ = command("docker", "rm", "-f", id).Run()
 			}
 		}
-		ns := container.Namespace(home)
-		_ = command("docker", "network", "rm", "icaro-egress-"+ns+"-claude").Run()
+		removeEgress(home)
 		_ = os.RemoveAll(home)
 	})
 

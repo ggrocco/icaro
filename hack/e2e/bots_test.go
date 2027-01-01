@@ -91,7 +91,7 @@ previews:
 				_ = command("docker", "volume", "rm", "-f", v).Run()
 			}
 		}
-		_ = command("docker", "network", "rm", "icaro-egress-"+container.Namespace(home)+"-helper").Run()
+		removeEgress(home)
 		_ = os.RemoveAll(home)
 	})
 	ask := func(bot, text, want string) {

@@ -27,8 +27,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"icaro/internal/container"
 )
 
 // The fake forge's credentials, as a test configures them. They open
@@ -414,9 +412,6 @@ integrations:
     base_url: %s/api/v4
     allow_private: true
 `, maxRuns, f.URL, f.URL))
-	t.Cleanup(func() {
-		_ = command("docker", "network", "rm", "icaro-egress-"+container.Namespace(h.home)+"-workflow").Run()
-	})
 	h.icaro(context.Background(), "serve", "--background")
 	d := &checksDaemon{harness: h, forge: f, sock: filepath.Join(h.home, "run", "icaro.sock")}
 	d.credential("github", "webhook_secret", forgeHookToken)
