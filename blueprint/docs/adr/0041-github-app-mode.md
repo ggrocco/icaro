@@ -127,6 +127,15 @@ Before the step access part is built, S13 checks which common tools work unchang
 
 Pass: git and at least one API client work, with the token never visible in the container. Fallback: for tools that cannot take a base URL, a step may opt into a **short-lived token in its environment**, still minted per step with its permissions and revoked at the end, behind an explicit `github.token_in_env: true` that validation flags.
 
+**Result against a fake GitHub (2026-12-24): pass.** [`hack/spike-s13`](../../../hack/spike-s13/main.go) runs the real tools against a fake GitHub over TLS (git smart HTTP through `git http-backend`, and a REST API) and a prototype of this relay ([results](../../../hack/spike-s13/RESULTS.md)). Versions tested: git 2.43, gh 2.89, `@octokit/rest` 22 on Node 22, and curl 8.5. git worked for clone, fetch and a 64 MiB push. curl, Octokit and gh each did a read and a write. The token was never seen in output, files, environments or command lines. The run settles four points:
+
+- **git gets the placeholder in an `extraHeader`.** The rewrite alone draws a 401, because git sends a credential only after a challenge and only from a helper. So the step's `GIT_CONFIG_*` also sets `http.http://icaro-egress:3129/github/git/.extraHeader` to `Authorization: Bearer <placeholder>`. The relay also accepts the placeholder as a Basic password, for a credential helper.
+- **The relay streams request bodies unchanged.** Large pushes arrive chunked. Responses it filters lose `Content-Length`.
+- **gh is supported only through `github.localhost`.** gh cannot take a plain-HTTP base URL. It works with `GH_HOST=github.localhost`, `GH_ENTERPRISE_TOKEN=<placeholder>` and `HTTP_PROXY` set to the egress proxy, which hands plain-HTTP requests for `api.github.localhost` to the relay. That is gh's development host, not a documented interface. Step access sets it, but git, curl and Octokit are the clients it promises.
+- **`github.token_in_env` is not needed by any tool tested.** It stays the fallback for tools that cannot take a base URL.
+
+The live run, with a test App, a scratch repository and the tools in a step container behind a run's egress proxy, is still open. Phase 18 Part C is built on the fake result and is not marked done until the live run passes.
+
 ## Alternatives considered
 
 - **Keep PATs only.** No setup, but the problems in the context stay: a person's identity on every action, per-repository webhooks, and no safe step access.
