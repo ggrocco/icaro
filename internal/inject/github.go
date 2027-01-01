@@ -172,11 +172,13 @@ func (h *Handler) serveGitHub(w http.ResponseWriter, r *http.Request) {
 	grant, err := h.GitHub.AuthorizeGitHub(r.Context(), h.Profile, githubClientToken(r.Header))
 	if err != nil {
 		if errors.Is(err, ErrRefused) {
-			h.log().Warn("github relay refused: bad or stale step token", "profile", h.Profile, "path", r.URL.Path, "reason", err)
+			// The reason is not logged: it is derived from the client's token.
+			// The grants side logs what it knows without it.
+			h.log().Warn("github relay refused: bad or stale step token", "profile", h.Profile, "path", r.URL.Path)
 			refuse(http.StatusUnauthorized, "this step's GitHub token is not valid (has the step ended?)")
 			return
 		}
-		h.log().Error("github relay: authorize", "profile", h.Profile, "err", err)
+		h.log().Error("github relay: cannot authorize the step's token", "profile", h.Profile)
 		refuse(http.StatusServiceUnavailable, "cannot check the step's GitHub token now")
 		return
 	}

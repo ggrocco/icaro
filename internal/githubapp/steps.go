@@ -242,6 +242,7 @@ func (s *Steps) AuthorizeGitHub(ctx context.Context, profile, token string) (inj
 		return inject.GitHubGrant{}, refused("no grant %s", id)
 	}
 	if err != nil {
+		s.log().Error("github step access: read grant", "err", err)
 		return inject.GitHubGrant{}, err
 	}
 	if g.Profile != profile {
@@ -252,9 +253,11 @@ func (s *Steps) AuthorizeGitHub(ctx context.Context, profile, token string) (inj
 	}
 	sr, err := s.Store.GetStepRun(ctx, g.RunID, g.StepID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.log().Error("github step access: read step run", "run", g.RunID, "step", g.StepID, "err", err)
 		return inject.GitHubGrant{}, err
 	}
 	if err != nil || sr.Status != store.StepRunning || sr.Attempt != g.Attempt {
+		s.log().Info("github step access: refused a request from an attempt that is not running", "run", g.RunID, "step", g.StepID, "attempt", g.Attempt)
 		return inject.GitHubGrant{}, refused("step %s attempt %d of run %s is not running", g.StepID, g.Attempt, g.RunID)
 	}
 	return inject.GitHubGrant{ID: g.ID, RunID: g.RunID, StepID: g.StepID, Attempt: g.Attempt, Repositories: g.Repositories}, nil
