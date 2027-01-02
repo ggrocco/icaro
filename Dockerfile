@@ -45,7 +45,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags 
 # commands that open a terminal in a container (icaro login, sh, claude,
 # session attach): run through `docker exec -it`, they reach the engine by
 # the same mounted socket as the daemon.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates docker-cli git tini \
  && rm -rf /var/lib/apt/lists/*
